@@ -1,0 +1,401 @@
+// MCP: a connected agent drives the app in the user's seat. Rust (mcp.rs) forwards JSON-RPC received on 127.0.0.1 and it is answered here.
+// Tools take the same path as the user (chatHost · send): view (look · see) → choose (act) · talk (say) · mark (mark) → wait (wait)
+import { t } from "../i18n/i18n.js";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
+import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, touch } from "./files.js";
+import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName } from "./flow.js";
+import { renderAll, addMark } from "./view.js";
+import { chatHost } from "./host.js";
+import { snapshot } from "./main.js";
+import { ENGINE_NAMES, withInstall } from "./agent.js";
+import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
+import * as io from "./io.js";
+
+const VERSION = "0.1.0";
+const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+export let mcpPort = null;
+
+const INSTRUCTIONS = `Sprite studio: describe something in words and the in-app agent makes candidate images → a voxel model → directional animated sprites. You sit in the user's seat, talk with the in-app agent and make the choices.
+Loop: use look to see the current question, panel and available actions (asking is the verbatim text of the last question; trust panel and doc for current values) → answer with act (choose in the panel) or say (talk) → while a job runs, use wait until it finishes → use see to look at images and judge them.
+Steps: description (say) → palette → view angle → size → pick a candidate image → review the voxel model (export directions · height) → pick animations → version (sprite sheet). After a version exists, send fixes with say (use mark to point at a spot if needed).
+The user sees the same conversation on screen; your messages are shown as "Connected agent". Each image or voxel job takes a few minutes and costs money.`;
+
+// ---------- Current state: what the user sees, as text ----------
+function stepOf(d) {
+	if (d.job) return "busy";
+	if (!d.created) return d.setupStep ?? "brief";
+	if (d.phase === "pick") return "pick";
+	if (d.phase === "voxel") return "voxel";
+	if (d.phase === "sprite") return "sprite";
+	return d.versions.length ? "done" : "idle";
+}
+const palInfo = (p) => (p ? { id: p.id, name: p.name, colors: p.colors.length } : null);
+// What can be done at the current step: { act, args, how }
+function actionsOf(d) {
+	const s = stepOf(d);
+	const A = [];
+	if (s === "brief") A.push({ act: null, how: "describe what to make with say (e.g. \"a small slime\")" });
+	if (s === "palette")
+		A.push(
+			{ act: "palette.use", args: { id: "library palette id, or \"free\" (the agent picks the colors)" } },
+			{ act: "palette.confirm", how: "confirm the current palette and go next (view angle)" },
+			{ act: null, how: "you can also name a palette with say (e.g. \"PICO-8\")" },
+		);
+	if (s === "view") A.push({ act: "view.set", args: { preset: "side (side-scroller · 2 directions, left/right) | quarter (3/4 view 30° · 8 directions) | top (top-down 90° · 4 directions). Sets the view angle and directions together", turn: "for side: how far the profile is turned toward the front: 0 | 15 | 30", elev: "angle only, instead of preset (degrees, -90 to 90)" } }, { act: "view.confirm", how: "confirm the current view angle and go next (size)" });
+	if (s === "size") A.push({ act: "size.set", args: { height: "height in px (8-256)" } }, { act: "size.confirm", how: "start making candidate images at this size (a few minutes)" });
+	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start making the voxel model from that candidate (a few minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
+	if (s === "voxel")
+		A.push(
+			{ act: "voxel.angles", args: { angles: "list of export direction angles (degrees). 0 = front, 90 = facing left, 180 = back. e.g. [0,45,90,135,180,225,270,315]" } },
+			{ act: "voxel.height", args: { height: "height in px. Only changes the value; a following voxel.approve refits the model to that height (a few minutes)" } },
+			{ act: "voxel.approve", how: "if the height changed, refit the voxels to it; otherwise confirm these directions and height and go next (animations)" },
+			{ act: null, how: "send model fixes with say (point at a spot with mark on=voxel)" },
+		);
+	if (s === "sprite" || s === "done")
+		A.push(
+			{ act: "view.set", args: { preset: "side | quarter | top (changes view angle and directions together; used for the next version)", turn: "for side: 0 | 15 | 30" } },
+			{ act: "sprite.anims", args: { anims: `list of animations; empty list = still image. Available: ${animIds(d).join(", ")}. For a new animation, describe it with say and the agent adds it to the model` } },
+			{ act: "sprite.make", how: s === "done" ? "make a new version with the current settings (a few minutes)" : "make the sprites (a few minutes)" },
+		);
+	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" });
+	if (s === "busy") A.push({ act: null, how: "use wait until the job finishes" });
+	if (s !== "busy") A.push({ act: "engine.set", args: { agent: Object.keys(AGENT_LABEL).join(" | ") + " | null (app default)", image: Object.keys(ENGINE_NAMES).join(" | ") + " | null" }, how: "agent and image engine for this file only" });
+	return A;
+}
+function panelOf(d) {
+	const s = stepOf(d);
+	if (s === "palette") return { kind: "palette", now: palInfo(d.palette) ?? "free", library: library().map(palInfo) };
+	if (s === "view") return { kind: "view", elev: d.elev, name: viewName(d.elev) };
+	if (s === "size") return { kind: "size", height: d.height };
+	if (s === "pick") return { kind: "cands", count: d.cands.length, cands: d.cands.map((i) => i + 1), suggest: d.suggest != null ? d.suggest + 1 : null, why: d.why || null, see: "see what=candidates" };
+	if (s === "voxel") return { kind: "voxel", height: d.height, elev: d.elev, angles: d.angles, parts: d.model?.parts.map((p) => p.name) ?? [], see: "see what=voxel" };
+	if (s === "sprite" || s === "done") return { kind: "sprite", anims: d.anims, height: d.height, angles: d.angles };
+	return null;
+}
+const lastAsk = (d) => [...d.thread].reverse().find((e) => e.who === "agent")?.text ?? null;
+function look(d, n = 8) {
+	if (!d) return { doc: null, how: "no file is open. Create one with docs op=new" };
+	const v = curVer(d);
+	return {
+		doc: { id: d.id, name: d.path ? d.name : `${d.name} (unsaved)`, path: d.path ?? null, brief: d.brief || null, palette: palInfo(d.palette) ?? "free", view: viewName(d.elev), elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, versions: d.versions.map((x) => ({ n: x.n, note: x.note })), current: d.current, engine: { agent: withInstall(AGENT_LABEL)[effAgent(d)], image: effAgent(d) === "mock" ? "not used (mock uses sample images)" : withInstall(ENGINE_NAMES)[effEngine(d)] } },
+		step: stepOf(d),
+		busy: d.job ? { kind: d.job.kind, steps: d.job.steps.slice(-5).map((s) => s.label) } : null,
+		asking: lastAsk(d), // verbatim last question; values changed since then are in panel · doc
+		panel: panelOf(d),
+		actions: actionsOf(d),
+		marks: d.marks.map((m, i) => `${i + 1}. ${m.label}`),
+		recent: d.thread.slice(-n).filter((e) => e.who !== "panel").map(talk),
+		sprite: v ? { version: v.n, ...(() => { const m = sheetOf(v.src); return { frame: [m.w, m.h], frames: m.frames, tags: m.tags.map((t) => t.name) }; })() } : null,
+	};
+}
+const talk = (e) => ({ who: e.who === "user" ? (e.via ? "connected-agent" : "user") : e.who, text: e.text ?? "", ...(e.marks?.length ? { marks: e.marks.map((m) => m.label) } : {}), ...(e.error ? { error: true } : {}) });
+
+// ---------- Actions ----------
+const err = (msg) => Object.assign(new Error(msg), { user: true });
+function need(d, steps) {
+	const s = stepOf(d);
+	if (s === "busy") throw err("a job is running. Use wait");
+	if (!steps.includes(s)) throw err(`not allowed at the current step (${s}). Use look to see what is available`);
+}
+const ACTS = {
+	"palette.use": (d, a) => {
+		need(d, ["palette"]);
+		if (a.id === "free" || a.id == null) return chatHost.usePalette(null);
+		const p = library().find((x) => x.id === a.id || x.name === a.id);
+		if (!p) throw err(`no palette ${a.id}. Pick one from panel.library in look`);
+		chatHost.usePalette(p);
+	},
+	"palette.confirm": (d) => (need(d, ["palette"]), chatHost.confirmPalette()),
+	"view.set": (d, a) => {
+		need(d, ["view", "sprite", "done"]);
+		if (a.preset != null) {
+			if (!["side", "quarter", "top"].includes(a.preset)) throw err("preset must be side | quarter | top");
+			const turn = a.turn == null ? undefined : Number(a.turn);
+			if (turn != null && ![0, 15, 30].includes(turn)) throw err("turn must be 0 | 15 | 30");
+			return chatHost.setViewPreset(a.preset, turn);
+		}
+		const e = Number(a.elev);
+		if (!Number.isFinite(e) || e < -90 || e > 90) throw err("elev must be -90 to 90 degrees");
+		chatHost.set("elev", Math.round(e));
+	},
+	"view.confirm": (d) => (need(d, ["view"]), chatHost.create()),
+	"size.set": (d, a) => (need(d, ["size", "voxel", "sprite", "done"]), chatHost.set("height", clampH(a.height))),
+	"size.confirm": (d) => (need(d, ["size"]), chatHost.confirmSize()),
+	"cands.choose": (d, a) => {
+		need(d, ["pick"]);
+		const i = Number(a.n) - 1;
+		if (!d.cands.includes(i)) throw err(`no candidate ${a.n}. Available candidates: ${d.cands.map((x) => x + 1).join(", ")}`);
+		chatHost.chooseCand(i);
+	},
+	"voxel.angles": (d, a) => {
+		need(d, ["voxel", "sprite", "done"]);
+		const list = [...new Set((a.angles ?? []).map(Number).filter(Number.isFinite).map((x) => +(((x % 360) + 360) % 360).toFixed(1)))].sort((x, y) => x - y);
+		if (!list.length) throw err("angles needs at least one angle");
+		chatHost.set("angles", list);
+	},
+	"voxel.height": (d, a) => (need(d, ["voxel"]), chatHost.set("height", clampH(a.height))),
+	"voxel.approve": (d) => (need(d, ["voxel"]), chatHost.approveVoxel()),
+	"sprite.anims": (d, a) => {
+		need(d, ["sprite", "done"]);
+		const ok = animIds(d);
+		const list = (a.anims ?? []).filter((x) => ok.includes(x));
+		if ((a.anims ?? []).length !== list.length) throw err(`unknown animation. Available: ${ok.join(", ")}. For a new animation, describe it with say and the agent adds it to the model`);
+		d.anims = list;
+		touch(d);
+		renderAll();
+	},
+	"sprite.make": (d) => (need(d, ["sprite", "done"]), chatHost.makeSprite()),
+	"engine.set": (d, a) => {
+		if (d.job) throw err("cannot change while a job is running");
+		if ("agent" in a) {
+			if (a.agent != null && !AGENT_LABEL[a.agent]) throw err(`agent must be ${Object.keys(AGENT_LABEL).join(", ")} or null`);
+			chatHost.setEngine("agent", a.agent ?? null);
+		}
+		if ("image" in a) {
+			if (a.image != null && a.image !== "codex") throw err("image engine currently supports only codex (or null)");
+			chatHost.setEngine("engine", a.image ?? null);
+		}
+	},
+};
+const clampH = (v) => {
+	const n = Math.round(Number(v));
+	if (!Number.isFinite(n) || n < 8 || n > 256) throw err("height must be 8 to 256 px");
+	return n;
+};
+
+// Marks: a spot on a candidate image · a voxel cell · a spot on a version frame
+function mark(d, a) {
+	if (d.job) throw err("a job is running. Use wait");
+	const pct = (v) => Math.max(0, Math.min(100, Math.round(Number(v))));
+	if (a.on === "candidate") {
+		const i = Number(a.n) - 1;
+		if (!d.cands.includes(i)) throw err(`no candidate ${a.n}`);
+		const px = pct(a.x), py = pct(a.y);
+		addMark(d, { kind: "image", cand: i, px, py, label: t("{name} · x {px}% · y {py}%", { name: i === d.concept ? t("Reference image") : t("Candidate {n}", { n: i + 1 }), px, py }) + (a.note ? ` · ${a.note}` : "") });
+	} else if (a.on === "voxel") {
+		if (!d.model) throw err("no voxel model");
+		const p = d.model.parts.find((x) => x.name === a.part);
+		if (!p) throw err(`no part ${a.part}. Available parts: ${d.model.parts.map((x) => x.name).join(", ")}`);
+		const [x, y, z] = (a.voxel ?? []).map(Math.round);
+		const v = p.voxels.find((q) => q[0] === x && q[1] === y && q[2] === z);
+		if (!v) throw err(`part ${a.part} has no cell (${x}, ${y}, ${z})`);
+		const M = partMatrices(d.model).get(p.name);
+		const c = [x + 0.5, y + 0.5, z + 0.5];
+		const world = [M[0] * c[0] + M[1] * c[1] + M[2] * c[2] + M[3], M[4] * c[0] + M[5] * c[1] + M[6] * c[2] + M[7], M[8] * c[0] + M[9] * c[1] + M[10] * c[2] + M[11]];
+		addMark(d, { kind: "voxel", part: p.name, voxel: [x, y, z], world, label: t("Voxel · part {part} · cell ({x}, {y}, {z}) · color {color}", { part: p.name, x, y, z, color: d.model.colors[v[3] - 1] }) + (a.note ? ` · ${a.note}` : "") });
+	} else if (a.on === "sprite") {
+		const v = curVer(d);
+		if (!v) throw err("no version");
+		const anim = a.anim ?? d.anims[0] ?? "idle", dir = a.dir ?? "s", f = Math.max(0, Math.round(Number(a.frame ?? 1)) - 1);
+		if (!DIRS.includes(dir)) throw err(`dir must be one of ${DIRS.join(", ")}`);
+		const m = sheetOf(v.src);
+		const x = Math.max(0, Math.min(m.w - 1, Math.round(Number(a.x)))), y = Math.max(0, Math.min(m.h - 1, Math.round(Number(a.y))));
+		addMark(d, { kind: "sprite", ver: v.n, anim, dir, frame: f, x, y, label: t("{anim} · {dir} · frame {f} · pixel ({x}, {y}) · v{n}", { anim: animLabel(d, anim), dir: t(DIR_NAME[dir]), f: f + 1, x, y, n: v.n }) + (a.note ? ` · ${a.note}` : "") });
+	} else throw err('on must be "candidate" · "voxel" · "sprite"');
+	return look(d).marks;
+}
+
+// ---------- Images ----------
+const pngPart = (url) => ({ type: "image", data: url.split(",")[1], mimeType: "image/png" });
+function canvasUrl(w, h, data, k = 1) {
+	const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+	c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
+	if (k === 1) return c.toDataURL("image/png");
+	const big = Object.assign(document.createElement("canvas"), { width: w * k, height: h * k });
+	const g = big.getContext("2d");
+	g.imageSmoothingEnabled = false;
+	g.drawImage(c, 0, 0, w * k, h * k);
+	return big.toDataURL("image/png");
+}
+function see(d, a) {
+	const what = a.what ?? "candidates";
+	if (what === "candidates" || what === "concept") {
+		const list = what === "concept" ? (d.concept != null ? [d.concept] : []) : d.cands;
+		if (!list.length) throw err(what === "concept" ? "no reference image yet" : "no candidate images yet");
+		return list.flatMap((i) => [{ type: "text", text: `${i === d.concept ? "Reference image · " : ""}Candidate ${i + 1}${i === d.suggest ? " (suggested by app agent)" : ""}` }, pngPart(ASSETS.get(candKey(i, d)).url)]);
+	}
+	if (what === "voxel") {
+		if (!d.model) throw err("no voxel model yet");
+		const angles = (a.angles ?? [0, 45, 90, 180]).map(Number);
+		const elev = a.elev != null ? Number(a.elev) : d.elev;
+		const scale = d.height / restHeight(d.model);
+		return angles.flatMap((ang) => {
+			const t = renderVoxel(d.model, { angle: ang, elev, scale, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
+			return [{ type: "text", text: `Voxel · ${ang}° · view ${elev}° · ${t.w}×${t.h}px (8x zoom)` }, pngPart(canvasUrl(t.w, t.h, t.data, 8))];
+		});
+	}
+	if (what === "sprite") {
+		const v = curVer(d);
+		if (!v) throw err("no version yet");
+		const m = sheetOf(v.src);
+		// With anim or dir, show only those frames, enlarged
+		if (a.anim || a.dir) return spriteFrames(v, m, a);
+		return [{ type: "text", text: `Version v${v.n} sheet: frames ${m.w}×${m.h}px · ${m.frames} in one row. Tags (anim_dir: frame range): ${m.tags.map((t) => `${t.name} ${t.from}-${t.to}`).join(", ")}` }, pngPart(ASSETS.get(v.src).url)];
+	}
+	throw err('what must be "candidates" · "concept" · "voxel" · "sprite"');
+}
+
+async function spriteFrames(v, m, a) {
+	const dirs = a.dir ? [a.dir] : DIRS;
+	const tags = m.tags.filter((t) => (!a.anim || t.name.startsWith(`${a.anim}_`)) && dirs.some((x) => t.name.endsWith(`_${x}`)));
+	if (!tags.length) throw err(`that animation/direction is not in the version. Available: ${m.tags.map((t) => t.name).join(", ")}`);
+	const im = await new Promise((res, rej) => {
+		const i = new Image();
+		i.onload = () => res(i);
+		i.onerror = rej;
+		i.src = ASSETS.get(v.src).url;
+	});
+	const k = Math.max(2, Math.min(10, Math.floor(480 / Math.max(m.w, m.h))));
+	const cols = Math.max(...tags.map((t) => t.to - t.from + 1));
+	const c = Object.assign(document.createElement("canvas"), { width: cols * m.w * k, height: tags.length * m.h * k });
+	const g = c.getContext("2d");
+	g.imageSmoothingEnabled = false;
+	tags.forEach((t, r) => {
+		for (let f = t.from; f <= t.to; f++) g.drawImage(im, f * m.w, 0, m.w, m.h, (f - t.from) * m.w * k, r * m.h * k, m.w * k, m.h * k);
+	});
+	return [{ type: "text", text: `Version v${v.n} · ${k}x zoom · rows = ${tags.map((t) => t.name).join(", ")} · columns = frames from 1` }, pngPart(c.toDataURL("image/png"))];
+}
+
+// ---------- Wait ----------
+async function wait(d, a) {
+	const limit = Math.min(300, Math.max(5, Number(a.timeout_s ?? 240))) * 1000;
+	const from = d.thread.length;
+	const t0 = Date.now();
+	while (d.job && Date.now() - t0 < limit) await new Promise((r) => setTimeout(r, 1000));
+	const out = look(d);
+	return { done: !d.job, waited_s: Math.round((Date.now() - t0) / 1000), new: d.thread.slice(from).filter((e) => e.who !== "panel").map(talk), ...(d.job ? { how: "still working. Call wait again" } : {}), step: out.step, asking: out.asking, actions: out.actions };
+}
+
+// ---------- Files ----------
+async function docs(a) {
+	const op = a.op ?? "list";
+	if (op === "list") return S.docs.filter((d) => !d.blank).map((d) => ({ id: d.id, name: d.name, path: d.path ?? null, brief: d.brief || null, step: stepOf(d), active: d.id === S.active }));
+	if (op === "new") {
+		newDoc();
+		if (a.brief) chatHost.send(String(a.brief));
+		return look(doc());
+	}
+	if (op === "open") {
+		if (!a.path) throw err("path is required");
+		await openPath(String(a.path));
+		return look(doc());
+	}
+	if (op === "switch") {
+		if (!S.docs.some((d) => d.id === a.id)) throw err(`no open file with id ${a.id}`);
+		activate(a.id);
+		return look(doc());
+	}
+	if (op === "save") {
+		const d = doc();
+		const p = a.path ? io.normPath(String(a.path)) : d.path;
+		if (!p) throw err("file has never been saved. Give a path (…/name.zpx)");
+		if (!p.endsWith(".zpx")) throw err("path must end with .zpx");
+		const at = Date.now();
+		await io.writeText(p, snapshot({ ...d, savedAt: at }));
+		d.path = p;
+		d.name = p.split("/").pop().replace(/\.zpx$/, "");
+		d.savedAt = at;
+		d.dirty = 0;
+		pushRecent(p);
+		refreshFiles();
+		renderAll();
+		return { saved: p };
+	}
+	throw err('op must be "list" · "new" · "open" · "switch" · "save"');
+}
+
+// ---------- Tool list ----------
+const TOOLS = [
+	{ name: "look", description: "Current state: open file · step · the app agent's question · current panel · available actions (actions) · marks · recent conversation. Look first before doing anything.", inputSchema: { type: "object", properties: { messages: { type: "number", description: "how many recent messages (default 8)" } } } },
+	{ name: "act", description: "Choose in the panel (same as the user clicking a panel button). action and args are listed in look's actions.", inputSchema: { type: "object", properties: { action: { type: "string" }, args: { type: "object" } }, required: ["action"] } },
+	{ name: "say", description: "Talk to the app agent (same as the user typing in the chat). First the description of what to make, then fixes. Pending marks are sent along.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=voxel (part, voxel: [x,y,z]) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "voxel", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, part: { type: "string" }, voxel: { type: "array", items: { type: "number" } }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
+	{ name: "see", description: "View images. what=candidates (candidate images) · concept (reference image) · voxel (the voxel model at the given angles, rendered the same way as sprites) · sprite (the whole current version sheet, or only those frames enlarged when anim or dir is given).", inputSchema: { type: "object", properties: { what: { type: "string", enum: ["candidates", "concept", "voxel", "sprite"] }, angles: { type: "array", items: { type: "number" } }, elev: { type: "number" }, anim: { type: "string" }, dir: { type: "string", description: "s · sw · w · nw · n · ne · e · se" } }, required: ["what"] } },
+	{ name: "wait", description: "Wait until the app agent's job finishes (up to 300 seconds). When done, returns new messages and the next available actions. If not done, call again.", inputSchema: { type: "object", properties: { timeout_s: { type: "number" } } } },
+	{ name: "docs", description: "Files: op=list (open files) · new (new file; with brief, sends the description right away) · open (path) · switch (id) · save (path, required on first save).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "new", "open", "switch", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" } }, required: ["op"] } },
+	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
+];
+const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
+async function callTool(name, a = {}) {
+	const d = doc();
+	const needDoc = () => {
+		if (!d) throw err("no file is open. Use docs op=new");
+		return d;
+	};
+	S.via = "mcp";
+	try {
+		switch (name) {
+			case "look":
+				return json(look(d, a.messages ?? 8));
+			case "act": {
+				const f = ACTS[a.action];
+				if (!f) throw err(`unknown action: ${a.action}. See actions in look`);
+				await f(needDoc(), a.args ?? {});
+				await new Promise((r) => setTimeout(r, 50));
+				return json(look(doc()));
+			}
+			case "say": {
+				const x = needDoc();
+				if (x.job) throw err("a job is running. Use wait, then say");
+				const text = String(a.text ?? "").trim();
+				if (!text && !x.marks.length) throw err("text is empty");
+				chatHost.send(text);
+				await new Promise((r) => setTimeout(r, 50));
+				return json(look(doc()));
+			}
+			case "mark":
+				return json({ marks: mark(needDoc(), a) });
+			case "see":
+				return await see(needDoc(), a);
+			case "wait":
+				return json(await wait(needDoc(), a));
+			case "docs":
+				return json(await docs(a));
+			case "stop":
+				chatHost.cancel();
+				return json(look(doc()));
+		}
+		throw err(`unknown tool: ${name}`);
+	} finally {
+		S.via = null;
+	}
+}
+
+async function handle(msg) {
+	const { id, method, params } = msg;
+	const ok = (result) => ({ jsonrpc: "2.0", id, result });
+	if (id === undefined) return null; // notifications/*: no reply
+	if (method === "initialize") {
+		const want = params?.protocolVersion;
+		return ok({ protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "zoetropixel", version: VERSION }, instructions: INSTRUCTIONS });
+	}
+	if (method === "ping") return ok({});
+	if (method === "tools/list") return ok({ tools: TOOLS });
+	if (method === "tools/call") {
+		try {
+			return ok({ content: await callTool(params?.name, params?.arguments ?? {}) });
+		} catch (e) {
+			return ok({ content: [{ type: "text", text: String(e.message ?? e) }], isError: true });
+		}
+	}
+	return { jsonrpc: "2.0", id, error: { code: -32601, message: `unknown method: ${method}` } };
+}
+
+export async function startMcp() {
+	await listen("mcp-request", async (e) => {
+		const { id, body } = e.payload;
+		let out = "";
+		try {
+			const msg = JSON.parse(body);
+			const res = Array.isArray(msg) ? (await Promise.all(msg.map(handle))).filter(Boolean) : await handle(msg);
+			out = res && (!Array.isArray(res) || res.length) ? JSON.stringify(res) : "";
+		} catch {
+			out = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "not JSON" } });
+		}
+		invoke("mcp_reply", { id, body: out });
+	});
+	mcpPort = await invoke("mcp_port").catch(() => null);
+	return mcpPort;
+}
