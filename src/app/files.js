@@ -9,6 +9,13 @@ import { t } from "../i18n/i18n.js";
 // ---------- Files · docs ----------
 // .zpx: a single JSON holding doc (brief, settings, versions, chat) and the images it uses (data URLs)
 export const FORMAT = "zoetropixel";
+// Bump when the saved shape changes, and add a step to migrate() so older files still open.
+// A file from a newer app is refused instead of opened, so saving it here can't drop fields this version doesn't know
+export const FORMAT_VERSION = 1;
+function migrate(x) {
+	// if ((x.version ?? 1) < 2) { …; x.version = 2; }
+	return x;
+}
 export const RECENT_KEY = "zoetropixel-recent";
 export const recent = [...new Set(JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]").map(io.normPath))]; // recent file paths
 export const files = new Map(); // path → { modified, brief, savedAt, nver, src } (for the file explorer)
@@ -31,12 +38,14 @@ export function parseSprite(text, p) {
 		throw new Error(t("{path}: Not a project file (.zpx).", { path: p }));
 	}
 	if (x?.format !== FORMAT || !x.doc) throw new Error(t("{path}: Not a project file (.zpx).", { path: p }));
+	if ((x.version ?? 1) > FORMAT_VERSION) throw new Error(t("{path} was saved by a newer version of ZoetroPixel. Update the app to open it.", { path: p }));
+	migrate(x);
 	for (const [k, a] of Object.entries(x.assets ?? {})) addAsset(k, a.url, a.meta ?? null);
 	return x;
 }
 export function summarize(x, modified) {
 	const v = x.doc.versions?.find((k) => k.n === x.doc.current);
-	return { modified, brief: x.doc.brief ?? "", savedAt: x.savedAt ?? modified, nver: x.doc.versions?.length ?? 0, src: v && ASSETS.has(v.src) ? v.src : null };
+	return { modified, workId: x.doc.workId ?? null, brief: x.doc.brief ?? "", savedAt: x.savedAt ?? modified, nver: x.doc.versions?.length ?? 0, src: v && ASSETS.has(v.src) ? v.src : null };
 }
 // Re-read the project folder + recent files (changed files only)
 export let refreshing = null;
@@ -87,7 +96,12 @@ export async function openPath(p, { remember = true } = {}) {
 	} catch (err) {
 		return toast(t("Could not open: {err}", { err: err.message ?? err }));
 	}
-	const d = newDocState({ ...x.doc, path: p, name: p.split(/[\\/]/).pop().replace(/\.zpx$/, "") });
+	addDoc(x, p, p.split(/[\\/]/).pop().replace(/\.zpx$/, ""));
+	if (remember) pushRecent(p);
+}
+// A parsed project file becomes an open tab
+function addDoc(x, path, name) {
+	const d = newDocState({ ...x.doc, path, name });
 	d.savedAt = x.savedAt ?? null;
 	d.workId ??= crypto.randomUUID();
 	if (d.modelSrc)
@@ -98,8 +112,16 @@ export async function openPath(p, { remember = true } = {}) {
 	const cur = doc();
 	if (cur && pristine(cur)) S.docs.splice(S.docs.indexOf(cur), 1);
 	S.docs.push(d);
-	if (remember) pushRecent(p);
 	activate(d.id);
+	return d;
+}
+// An autosaved copy from a session that ended without quitting: open it as unsaved changes to its file (or as a new file)
+export function openRecovered(x) {
+	const r = x.recovery ?? {};
+	if (!r.path) untitled++;
+	const d = addDoc(x, r.path ?? null, r.path ? r.path.split("/").pop().replace(/\.zpx$/, "") : r.name || t("Untitled {n}", { n: untitled }));
+	touch(d);
+	return d;
 }
 export const pristine = (d) => !d.created && !d.thread.length && !d.path;
 // blank: hidden empty file kept when all tabs are closed. Only the input box shows; sending a message makes it a normal file via claimBlank
@@ -129,8 +151,10 @@ export const prevVer = (d) => {
 	const c = curVer(d);
 	return c ? d.versions.filter((v) => v.n < c.n).at(-1) ?? null : null;
 };
+// Every change: dirty counts unsaved changes (saving subtracts), rev only goes up (autosave compares it)
 export function touch(d) {
 	d.dirty++;
+	d.rev = (d.rev ?? 0) + 1;
 }
 
 // Move a saved project file to Trash. Closes its tab if open (stopping any running job)

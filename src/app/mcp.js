@@ -9,6 +9,7 @@ import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewN
 import { renderAll, addMark } from "./view.js";
 import { chatHost } from "./host.js";
 import { snapshot } from "./main.js";
+import { forgetRecovery } from "./recovery.js";
 import { ENGINE_NAMES, withInstall } from "./agent.js";
 import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
 import * as io from "./io.js";
@@ -298,6 +299,7 @@ async function docs(a) {
 		d.name = p.split("/").pop().replace(/\.zpx$/, "");
 		d.savedAt = at;
 		d.dirty = 0;
+		forgetRecovery(d);
 		pushRecent(p);
 		refreshFiles();
 		renderAll();

@@ -26,6 +26,16 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico", "icons/icon.icns"],
+    "category": "GraphicsAndDesign",
+    "fileAssociations": [
+      {
+        "ext": ["zpx"],
+        "name": "ZoetroPixel Project",
+        "description": "ZoetroPixel sprite project",
+        "role": "Editor",
+        "mimeType": "application/x-zoetropixel"
+      }
+    ]
   }
 }

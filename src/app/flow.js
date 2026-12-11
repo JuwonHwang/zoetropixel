@@ -184,6 +184,9 @@ export async function workDir(d) {
 	await io.ensureDir(`${dir}/cands`);
 	await Promise.all([io.writeText(`${dir}/AGENT.md`, AGENT_MD), io.writeText(`${dir}/tools/studio.mjs`, STUDIO_MJS), io.writeText(`${dir}/tools/voxel.js`, VOXEL_JS)]);
 	if (d.modelSrc) await io.writeText(`${dir}/model.mjs`, d.modelSrc);
+	// Work folders unused for a while are cleaned up at startup: put back the images the agent reads, from the project file
+	const restore = [...d.cands.map((i) => [`cands/cand-${i + 1}.png`, candKey(i, d)]), ...(d.concept != null ? [["concept.png", candKey(d.concept, d)]] : [])];
+	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
 export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, ...extra }, null, 1);

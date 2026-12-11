@@ -1,6 +1,6 @@
 // Files · windows: Tauri commands (src-tauri/src/lib.rs) and native file dialogs
 import { invoke } from "@tauri-apps/api/core";
-import { documentDir, join } from "@tauri-apps/api/path";
+import { appDataDir, documentDir, join } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { t } from "../i18n/i18n.js";
@@ -9,6 +9,9 @@ import { t } from "../i18n/i18n.js";
 export const normPath = (p) => p.replace(/\\/g, "/").normalize("NFC");
 const slash = normPath;
 
+// Dev builds (npm run app) use their own name, so their project folder never mixes with the installed app's
+export const APP_NAME = import.meta.env.DEV ? "ZoetroPixel Dev" : "ZoetroPixel";
+
 export const readText = (path) => invoke("read_text", { path });
 export const readBytes = async (path) => new Uint8Array(await invoke("read_bytes", { path }));
 export const writeText = (path, text) => invoke("write_text", { path, text });
@@ -16,12 +19,20 @@ export const writeBytes = (path, bytes) => invoke("write_bytes", { path, bytes: 
 export const exists = (path) => invoke("exists", { path });
 export const ensureDir = (path) => invoke("ensure_dir", { path });
 export const listSprites = async (dir) => (await invoke("list_sprites", { dir })).map((e) => ({ ...e, path: normPath(e.path) }));
+// Delete unused work folders older than maxAgeDays (returns how many were deleted)
+export const pruneWork = (keep, maxAgeDays) => invoke("prune_work", { keep, maxAgeDays });
+// Crash recovery copies (see recovery.js)
+export const recoveryDir = async () => slash(await join(await appDataDir(), "recovery"));
+export const removeRecovery = (name) => invoke("remove_recovery", { name });
+// Files the OS asked to open (double-click · Open With · second launch), taken once
+export const takeOpens = () => invoke("take_opens");
+export const openLogDir = () => invoke("open_log_dir");
 // Move to Trash (restorable)
 export const trashFile = (path) => invoke("trash_file", { path });
 
-// Default project folder: Documents/ZoetroPixel
+// Default project folder: Documents/ZoetroPixel (dev: Documents/ZoetroPixel Dev)
 export async function homeDir() {
-	const dir = slash(await join(await documentDir(), "ZoetroPixel"));
+	const dir = slash(await join(await documentDir(), APP_NAME));
 	await ensureDir(dir);
 	return dir;
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
-use tauri::{Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 // Files go wherever the user chooses (work folder · game folder), so use commands instead of fs plugin scopes
 
@@ -97,6 +97,115 @@ fn list_sprites(dir: String) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
+// ---------- Crash recovery ----------
+// Unsaved files are autosaved to <app data>/recovery/<name>.zpx. Only a plain file name is accepted, so nothing outside that folder can be deleted
+#[tauri::command]
+fn remove_recovery(app: AppHandle, name: String) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") || !name.ends_with(".zpx") {
+        return Err(format!("bad recovery file name: {name}"));
+    }
+    let p = app.path().app_data_dir().map_err(|e| e.to_string())?.join("recovery").join(&name);
+    match fs::remove_file(&p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", p.display())),
+        _ => Ok(()),
+    }
+}
+
+// ---------- Files the OS asks us to open ----------
+// Double-click · Open With · a second launch (Windows/Linux: command line; macOS: an "open documents" event).
+// They wait here until the page takes them, so none are lost while the page is still loading
+#[derive(Default)]
+struct Opens(Mutex<Vec<String>>);
+
+fn queue_opens(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    let paths: Vec<String> = paths
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zpx")))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    log::info!("asked to open {paths:?}");
+    app.state::<Opens>().0.lock().unwrap().extend(paths);
+    let _ = app.emit("open-files", ());
+}
+
+// Command line arguments as paths, relative ones taken from the launching process's folder
+fn arg_paths(args: &[String], cwd: &Path) -> Vec<PathBuf> {
+    args.iter().filter(|a| !a.starts_with('-')).map(|a| cwd.join(a)).collect()
+}
+
+#[tauri::command]
+fn take_opens(opens: State<Opens>) -> Vec<String> {
+    std::mem::take(&mut *opens.0.lock().unwrap())
+}
+
+fn focus_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+// ---------- Logs ----------
+// Windows: %LOCALAPPDATA%\<identifier>\logs · macOS: ~/Library/Logs/<identifier>
+#[tauri::command]
+fn open_log_dir(app: AppHandle) -> Result<(), String> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+    Command::new(opener).arg(&dir).spawn().map(|_| ()).map_err(|e| format!("{opener}: {e}"))
+}
+
+// ---------- Work folder cleanup ----------
+// Newest modification time of a folder and its direct entries (the app rewrites AGENT.md on every agent run)
+fn last_touched(dir: &Path) -> Option<std::time::SystemTime> {
+    let mut newest = fs::metadata(dir).and_then(|m| m.modified()).ok()?;
+    for ent in fs::read_dir(dir).ok()?.flatten() {
+        if let Ok(t) = ent.metadata().and_then(|m| m.modified()) {
+            newest = newest.max(t);
+        }
+    }
+    Some(newest)
+}
+
+// Delete <app data>/work/<id> folders that no known project file uses and that went untouched for max_age_days.
+// The path is built here, not taken from the page, so only work folders can ever be deleted
+#[tauri::command]
+fn prune_work(app: tauri::AppHandle, keep: Vec<String>, max_age_days: u64) -> Result<u32, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("work");
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(max_age_days * 86_400);
+    prune_dir(&root, &keep, cutoff)
+}
+
+fn prune_dir(root: &Path, keep: &[String], cutoff: std::time::SystemTime) -> Result<u32, String> {
+    let rd = match fs::read_dir(root) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("{}: {e}", root.display())),
+    };
+    let mut removed = 0;
+    for ent in rd.flatten() {
+        let p = ent.path();
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if !p.is_dir() || keep.contains(&name) {
+            continue;
+        }
+        if last_touched(&p).is_some_and(|t| t < cutoff) && fs::remove_dir_all(&p).is_ok() {
+            log::info!("removed unused work folder {name}");
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 // ---------- Agent and image engine processes (Claude Code CLI · Codex CLI) ----------
 // Output is emitted line by line as "proc-line" events, then "proc-exit" when done
 #[derive(Default)]
@@ -127,7 +236,11 @@ fn proc_run(app: tauri::AppHandle, procs: State<Procs>, id: String, program: Str
     }
     #[cfg(unix)]
     own_group(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        log::error!("{id}: could not start {program}: {e}");
+        format!("{program}: {e}")
+    })?;
+    log::info!("{id}: started {program} (pid {}) in {cwd}", child.id());
     for (pipe, err) in [(child.stdout.take().map(|x| Box::new(x) as Box<dyn std::io::Read + Send>), false), (child.stderr.take().map(|x| Box::new(x) as Box<dyn std::io::Read + Send>), true)] {
         let Some(pipe) = pipe else { continue };
         let (app, id) = (app.clone(), id.clone());
@@ -147,6 +260,10 @@ fn proc_run(app: tauri::AppHandle, procs: State<Procs>, id: String, program: Str
         match ch.try_wait() {
             Ok(Some(status)) => {
                 map.remove(&id);
+                match status.code() {
+                    Some(0) => log::info!("{id}: exited"),
+                    code => log::warn!("{id}: exited with {code:?}"),
+                }
                 drop(map);
                 // brief wait so remaining output lines are sent first
                 std::thread::sleep(std::time::Duration::from_millis(200));
@@ -154,7 +271,8 @@ fn proc_run(app: tauri::AppHandle, procs: State<Procs>, id: String, program: Str
                 return;
             }
             Ok(None) => {}
-            Err(_) => {
+            Err(e) => {
+                log::error!("{id}: lost track of the process: {e}");
                 map.remove(&id);
                 let _ = app2.emit("proc-exit", ProcExit { id, code: None });
                 return;
@@ -208,6 +326,32 @@ fn own_group(cmd: &mut Command) {
 #[cfg(unix)]
 fn kill_group(pid: u32) {
     let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn prunes_only_unknown_old_folders() {
+        let root = std::env::temp_dir().join(format!("zpx-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for id in ["kept", "unknown"] {
+            fs::create_dir_all(root.join(id).join("cands")).unwrap();
+            fs::write(root.join(id).join("AGENT.md"), "x").unwrap();
+        }
+        fs::write(root.join("stray.txt"), "x").unwrap();
+        let keep = vec!["kept".to_string()];
+        // Cutoff in the past: everything is newer, nothing is removed
+        assert_eq!(prune_dir(&root, &keep, SystemTime::now() - Duration::from_secs(3600)).unwrap(), 0);
+        // Cutoff in the future: everything counts as old, only the unknown folder goes
+        assert_eq!(prune_dir(&root, &keep, SystemTime::now() + Duration::from_secs(3600)).unwrap(), 1);
+        assert!(root.join("kept").exists() && !root.join("unknown").exists() && root.join("stray.txt").exists());
+        // Missing root is not an error
+        assert_eq!(prune_dir(&root.join("nope"), &keep, SystemTime::now()).unwrap(), 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -268,13 +412,63 @@ mod tests {
     }
 }
 
+// macOS: apps opened from Finder · Dock get a bare PATH (/usr/bin:/bin:…), so agent CLIs installed with Homebrew · npm · the
+// Claude installer (~/.local/bin) are not found. Take PATH from the user's login shell, as a terminal would see it.
+// Bounded wait: a shell profile that hangs must not block startup
+#[cfg(target_os = "macos")]
+fn adopt_shell_path() {
+    const MARK: &str = "__ZPX_PATH__";
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let child = Command::new(&shell)
+        .args(["-ilc", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(child) = child else { return };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let Ok(Ok(out)) = rx.recv_timeout(std::time::Duration::from_secs(5)) else { return };
+    let text = String::from_utf8_lossy(&out.stdout);
+    // Profiles may print their own text: take what is between the marks
+    if let Some(path) = text.split(MARK).nth(1).filter(|p| !p.is_empty()) {
+        std::env::set_var("PATH", path);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    adopt_shell_path();
     tauri::Builder::default()
+        // First: a second launch hands its files to this window and quits (the dev build has its own identifier, so it runs beside the installed app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            queue_opens(app, arg_paths(args.get(1..).unwrap_or_default(), Path::new(&cwd)));
+            focus_main(app);
+        }))
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: None }))
+                .level(log::LevelFilter::Info)
+                .max_file_size(2_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
+                .build(),
+        )
+        // Window size · position · maximized are restored on launch and saved on exit
+        .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(Procs::default())
+        .manage(Opens::default())
         .manage(mcp::Mcp::default())
         .setup(|app| {
+            log::info!("{} {} starting", app.package_info().name, app.package_info().version);
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            queue_opens(app.handle(), arg_paths(&args, &cwd));
             mcp::start(app.handle().clone(), &app.state::<mcp::Mcp>());
             Ok(())
         })
@@ -290,14 +484,26 @@ pub fn run() {
             proc_run,
             proc_kill,
             program_exists,
+            prune_work,
+            remove_recovery,
+            take_opens,
+            open_log_dir,
             mcp::mcp_reply,
             mcp::mcp_port
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the sprite studio app")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
+                log::info!("exiting");
                 kill_all(&app.state::<Procs>());
             }
+            // macOS: double-click · Open With · drop on the Dock icon arrive here, not on the command line
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                queue_opens(app, urls.iter().filter_map(|u| u.to_file_path().ok()));
+                focus_main(app);
+            }
+            _ => {}
         });
 }

@@ -29,26 +29,72 @@ Because the model is code, feedback such as "make the arms longer" or "add a spi
 - **MCP server.** External agents can drive the app from the user's seat. They use the same chat and panel actions as you do.
 - **Languages.** English and Korean UI (Settings menu). The in-app agent replies in the language you write in.
 
+## Install
+
+First install an agent CLI and log in (see [Requirements](#requirements)). Then download the installer for your system from the [Releases](https://github.com/JuwonHwang/zoetropixel/releases) page. The builds are not signed by a registered developer, so your system warns the first time you open them.
+
+### Windows
+
+1. Download `ZoetroPixel_<version>_x64-setup.exe` and run it. If SmartScreen says it protected your PC, choose **More info → Run anyway**.
+2. It installs for the current user only (no admin rights needed) into `%LOCALAPPDATA%\ZoetroPixel`, adds a Start menu shortcut, and opens `.zpx` files on double-click.
+3. Start **ZoetroPixel** from the Start menu.
+
+To update, run the newer installer over the old one. To uninstall, use **Settings → Apps → Installed apps → ZoetroPixel**.
+
+### macOS (11 or later)
+
+1. Download `ZoetroPixel_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel), open it, and drag **ZoetroPixel** to **Applications**.
+2. Open it from Applications. macOS refuses the first time because the developer is not verified. Go to **System Settings → Privacy & Security**, scroll to the message about ZoetroPixel, and choose **Open Anyway**. Alternatively, run `xattr -dr com.apple.quarantine /Applications/ZoetroPixel.app` in Terminal once.
+3. Allow access to the Documents folder when asked: projects are saved there.
+
+The app finds `claude` and `codex` through your login shell's `PATH` (as Terminal does), so CLIs installed with Homebrew, npm, or the Claude installer work when the app is opened from Finder or the Dock.
+
+To update, replace the app in Applications. To uninstall, move it to the Trash.
+
+### What stays on your computer
+
+Updating or uninstalling never touches your projects in `Documents/ZoetroPixel`. The app also keeps:
+
+| | Windows | macOS |
+|---|---|---|
+| Work folders, crash-recovery copies, window position | `%APPDATA%\io.github.juwonhwang.zoetropixel` | `~/Library/Application Support/io.github.juwonhwang.zoetropixel` |
+| Logs (**Help → Open log folder**) | `%LOCALAPPDATA%\io.github.juwonhwang.zoetropixel\logs` | `~/Library/Logs/io.github.juwonhwang.zoetropixel` |
+
+Work folders that no project uses are deleted after 30 days. If the app ends without quitting (a crash or power loss), unsaved files are offered for recovery on the next start; they are copied every 30 seconds while they have unsaved changes. Only one copy of the app runs at a time: opening a `.zpx` file while it is running opens it in the existing window.
+
 ## Requirements
 
 - An agent CLI, installed and logged in:
   - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), or
   - [Codex CLI](https://github.com/openai/codex) (`codex`)
 - Image engine: Codex, using its image generation tool. A local (Stable Diffusion) engine is planned but not implemented yet.
-- Build tools: Node.js LTS and Rust (rustup). On Windows, also Visual Studio Build Tools (C++) and WebView2. On macOS and Linux, see the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+- Windows 10/11 (WebView2 is built in; the installer adds it if it is missing) or macOS 11 or later.
 
 zpx runs the agent CLI you already use, with your own login. It doesn't need an API key of its own.
 
 ## Development
 
+Build tools: Node.js LTS and Rust (rustup). On Windows, also Visual Studio Build Tools (C++). On macOS, Xcode Command Line Tools (`xcode-select --install`). See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+
 ```bash
 npm install
-npm run app      # dev window (Vite dev server + Tauri)
-npm run bundle   # installer (src-tauri/target/release/bundle/)
+npm run app      # dev window (Vite dev server + Tauri), runs as "ZoetroPixel Dev"
+npm run bundle   # installer for the current OS (see below)
 npm test         # exporter, palette, and voxel tests
 ```
 
-The bundle target is the Windows installer (NSIS). The code has macOS and Linux paths (a macOS window config, process-tree shutdown), but builds on those platforms have not been tested yet.
+`npm run bundle` builds for the system it runs on, into `src-tauri/target/release/bundle/`: `nsis/*.exe` on Windows, `dmg/*.dmg` and `macos/ZoetroPixel.app` on macOS. A Mac builds for its own chip; for the other one, `rustup target add x86_64-apple-darwin` (or `aarch64-apple-darwin`) and run `npm run bundle -- --target <that target>`. The macOS app is ad-hoc signed (`signingIdentity: "-"` in `src-tauri/tauri.macos.conf.json`), which Apple silicon needs to run it at all.
+
+The dev window and the installed app keep separate data (folders above, settings, recent files, palettes), so you can run both at once without one touching the other's files:
+
+| | Installed app | Dev window (`npm run app`) |
+|---|---|---|
+| App identifier | `io.github.juwonhwang.zoetropixel` | `io.github.juwonhwang.zoetropixel.dev` |
+| Default project folder | `Documents/ZoetroPixel` | `Documents/ZoetroPixel Dev` |
+
+The dev identity comes from `src-tauri/tauri.dev.conf.json`, which `npm run app` passes to `tauri dev`. Both serve MCP from port 7319 upward, so whichever starts second takes the next free port; check the **MCP** button for the actual URL.
+
+Project files carry a format version (`FORMAT_VERSION` in `src/app/files.js`). When the saved shape changes, bump it and add a step to `migrate()`; the app refuses files from a newer version instead of dropping what it doesn't understand.
 
 ## Choosing the agent and image engine
 
@@ -62,7 +108,7 @@ Each project file gets its own work folder in the app data directory, under `wor
 - `job.json`: brief, palette, camera, height, directions, animations, and user feedback
 - `prompts.json`, `cands/`, `concept.png`, `pick.json`, `layers.md`, `model.mjs`
 
-The instructions and tools are rewritten each time the agent starts. The agent session is stored in the project, so later steps continue the same conversation.
+The instructions and tools are rewritten each time the agent starts, and the candidate and reference images are restored from the project file if they are missing. On startup the app deletes work folders that no open, recent, or project-folder file uses and that have not been touched for 30 days. The agent session is stored in the project, so later steps continue the same conversation.
 
 ## Connecting an external agent (MCP)
 
