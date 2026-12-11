@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "tauri": "tauri",
-    "app": "tauri dev",
+    "app": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "bundle": "tauri build",
     "test": "node --test tests/"
   },
@@ -16,6 +16,7 @@
     "@assistant-ui/react-markdown": "^0.14.26",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
+    "@tauri-apps/plugin-log": "^2.10.2",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "gifenc": "^1.0.3",

@@ -5,6 +5,7 @@ import { render as renderVoxel, renderSheet } from "./voxel.js";
 import { createViewer } from "./voxel3d.js";
 import { VOX_TOOLS, canUndoVox, editVoxel, undoVoxel, voxColor, voxColors } from "./voxel-edit.js";
 import { COMPASS, STAGES, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, img, put, sheetOf, verAnims } from "./state.js";
+import { APP_NAME } from "./io.js";
 import { files, activate, curVer, fileName, newDoc, openPath, prevVer, pristine, touch, trashSprite } from "./files.js";
 import { lightHandle, paintFrame, renderPending, shownSheet } from "./render-panel.js";
 import { AGENT_LABEL, effAgent, lightOf, nextVer, outlineColor, renderKey, shadingOf, verLabel, saveSettings, say, settings, styleOf } from "./flow.js";
@@ -45,12 +46,12 @@ export function renderTitle() {
 	const d = doc();
 	if (S.quit) {
 		put($("#menus"));
-		document.title = "ZoetroPixel";
+		document.title = APP_NAME;
 		return;
 	}
 	if (IS_MAC) syncNativeMenu(MENUS, quit, menuBlocked);
 	else put($("#menus"), ...MENUS().map((m) => h("button", { type: "button", className: "menu-btn", "aria-haspopup": "menu", "aria-expanded": String(S.menu === m.name), onclick: (e) => openMenu(m, e.currentTarget), onmouseenter: (e) => S.menu && S.menu !== m.name && openMenu(m, e.currentTarget) }, t(m.name))));
-	document.title = d && !d.blank ? `${fileName(d)}${d.dirty ? ` — ${t("Edited")}` : ""} — ${"ZoetroPixel"}` : "ZoetroPixel";
+	document.title = d && !d.blank ? `${fileName(d)}${d.dirty ? ` — ${t("Edited")}` : ""} — ${APP_NAME}` : APP_NAME;
 }
 
 export function renderStatus() {

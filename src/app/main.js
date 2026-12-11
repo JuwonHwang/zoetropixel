@@ -1,5 +1,6 @@
 // Sprite-making app — starts with a chat; you work through tool panels the agent opens in it. Save and export files work like Photoshop.
 // This file: dialogs · menus · toasts · keys · playback · startup
+import "./log.js";
 import "./app.css";
 import { startMcp } from "./mcp.js";
 import { IS_MAC } from "./native-menu.js";
@@ -10,8 +11,11 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
 import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, h, img, kbd, put, sheetOf } from "./state.js";
-import { FORMAT, curVer, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
+import { FORMAT, FORMAT_VERSION, curVer, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
 import { exportDirs, say, shadingOf, stopJob } from "./flow.js";
+import { forgetRecovery, recoverSession, startAutosave } from "./recovery.js";
+import { info } from "./log.js";
+import { listen } from "@tauri-apps/api/event";
 import { canUndoVox, undoVoxel } from "./voxel-edit.js";
 import { SIZES, drawers, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
@@ -63,10 +67,11 @@ export async function openFile() {
 }
 
 // Save
-export function snapshot(d) {
+// extra: more top-level fields (recovery copies note which file they belong to)
+export function snapshot(d, extra = {}) {
 	const keep = ["workId", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
-	return JSON.stringify({ format: FORMAT, version: 1, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
+	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
 }
 export async function save(d, as = false) {
 	closeMenu();
@@ -91,6 +96,7 @@ export async function save(d, as = false) {
 	d.savedAt = at;
 	// Changes made while saving stay marked unsaved
 	d.dirty = Math.max(0, d.dirty - was);
+	if (!d.dirty) forgetRecovery(d);
 	pushRecent(path);
 	refreshFiles();
 	renderAll();
@@ -229,13 +235,15 @@ export async function closeDoc(d) {
 	}
 	const i = S.docs.indexOf(d);
 	S.docs.splice(i, 1);
+	forgetRecovery(d);
 	if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;
 	renderAll();
 }
 export async function quit() {
 	closeMenu();
 	S.closingAll = true;
-	for (const d of [...S.docs]) {
+	// The hidden blank file has nothing to save, and closeDoc skips it, so leaving it in would read as "cancelled"
+	for (const d of S.docs.filter((x) => !x.blank)) {
 		S.active = d.id;
 		renderAll();
 		const before = S.docs.length;
@@ -259,7 +267,7 @@ export function MENUS() {
 		{ name: t("View"), items: [[S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("Image"), "1", () => setStage(d, "image"), !d], [t("Voxel"), "2", () => setStage(d, "voxel"), !d], [t("Animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => d && ((d.view.zoom = 0), (d.view.pan = { x: 0, y: 0 }), renderAll()), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
 		{ name: t("Settings"), items: Object.entries(LANGS).map(([k, n]) => [`${k === lang ? "✓ " : "　"}${n}`, "", () => setLang(k)]) },
-		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys]] },
+		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys], ["-"], [t("Open log folder"), "", () => io.openLogDir().catch((err) => toast(t("Could not open the log folder: {err}", { err })))]] },
 	];
 }
 export function openMenu(m, btn) {
@@ -354,8 +362,8 @@ io.win.onCloseRequested((e) => {
 // Language: update index.html's static text and redraw the whole UI
 function staticLabels() {
 	document.documentElement.lang = lang;
-	document.title = "ZoetroPixel";
-	$("#window").setAttribute("aria-label", "ZoetroPixel");
+	document.title = io.APP_NAME;
+	$("#window").setAttribute("aria-label", io.APP_NAME);
 	$("#menus").setAttribute("aria-label", t("Menu"));
 	$("#win-min").setAttribute("aria-label", t("Minimize"));
 	$("#win-max").setAttribute("aria-label", t("Maximize"));
@@ -395,11 +403,32 @@ addEventListener("dragstart", (e) => {
 	if (!el?.closest('[draggable="true"], input, textarea')) e.preventDefault();
 });
 addEventListener("contextmenu", (e) => !e.target.closest("input, textarea") && e.preventDefault());
+// Work folders (<app data>/work/<id>) pile up: one per file the agent ever ran on, saved or not.
+// Keep those of open files and of files in the project folder · recent files; delete the rest after 30 days untouched.
+// A project file opened later from elsewhere gets its folder back: workDir rewrites the tools and restores images from the file
+const WORK_MAX_AGE_DAYS = 30;
+async function pruneWork(alsoKeep = []) {
+	const keep = [...S.docs.map((d) => d.workId), ...[...files.values()].map((f) => f.workId), ...alsoKeep].filter(Boolean);
+	try {
+		await io.pruneWork(keep, WORK_MAX_AGE_DAYS);
+	} catch (err) {
+		console.error("Could not clean up work folders", err);
+	}
+}
 // Startup: read the project folder, then open a blank new file
 (async () => {
+	info(`UI started (${navigator.userAgent})`);
 	setHomeDir(await io.homeDir());
 	renderAll();
-	refreshFiles();
+	// Files from double-click · Open With · a second launch: those that came before the page was ready, then each new batch
+	const openAsked = async () => {
+		for (const p of await io.takeOpens()) await openPath(p);
+	};
+	listen("open-files", openAsked);
+	openAsked();
+	// Clean up work folders only once every file that may need one is known (including copies the user chose to restore later)
+	Promise.all([refreshFiles(), recoverSession().catch((err) => (console.error("Crash recovery failed", err), []))]).then(([, kept]) => pruneWork(kept));
+	startAutosave();
 	await startMcp();
 	renderAll();
 })();

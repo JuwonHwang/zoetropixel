@@ -109,4 +109,11 @@ export default {
 	"{s}s": "{s}초",
 	"{m}m {s}s": "{m}분 {s}초",
 	"{n} frames": "{n}프레임",
+	"{path} was saved by a newer version of ZoetroPixel. Update the app to open it.": "{path}은 더 새 버전의 ZoetroPixel에서 저장한 파일이다. 열려면 앱을 업데이트한다.",
+	"ZoetroPixel did not quit normally": "ZoetroPixel이 정상적으로 종료되지 않았다",
+	"Unsaved changes to {n} file(s) were kept: {files}. Restore them?": "저장하지 않은 파일 {n}개의 변경 내용이 남아 있다: {files}. 복구할까?",
+	"Later": "나중에",
+	"Restore": "복구",
+	"Open log folder": "로그 폴더 열기",
+	"Could not open the log folder: {err}": "로그 폴더를 열지 못했다: {err}",
 };
