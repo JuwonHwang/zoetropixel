@@ -1,5 +1,6 @@
 // Create flow: setup steps (palette → view angle → size) · agent steps
 import * as io from "./io.js";
+import { packCols, sheetSize, toGrid } from "./sheet.js";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, requireEngine } from "./agent.js";
 import { render as renderVoxel, renderSheet } from "./voxel.js";
@@ -8,12 +9,34 @@ import AGENT_MD from "../agent/AGENT.md?raw";
 import STUDIO_MJS from "../agent/studio.mjs?raw";
 import VOXEL_JS from "./voxel.js?raw";
 import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, h, library, palCopy } from "./state.js";
-import { activate, evenAngles, fileName, touch } from "./files.js";
+import { activate, claimBlank, evenAngles, fileName, touch } from "./files.js";
 import { renderAll, side, step } from "./view.js";
 import { toast } from "./main.js";
-import { t, lang } from "../i18n/i18n.js";
+import { t, lang, everyLang } from "../i18n/i18n.js";
 const LANG_NAME = { en: "English", ko: "Korean" };
 const replyRule = () => `Reply to the user in the language they write in (the user's last message, the brief in job.json, or their feedback). If there is no user text to go by, use ${LANG_NAME[lang]}.`;
+// Messages the app wrote for buttons and setup steps, saved before they were marked auto (older files).
+// Recognized by their wording in any language, so the history shows only the conversation
+const SCRIPTED = [
+	"Palette: {name} ({n} colors).",
+	"Palette: free.",
+	"View angle: {view}.",
+	"Height: {h}px.",
+	"Use candidate {n} as the reference image.",
+	"Make the sprite at {h}px · {dirs} directions · {anims}.",
+	"Export at {h}px · {dirs}.",
+	"Change the size to {h}px.",
+	"Restore version v{n}.",
+	"I changed the palette. Draw more candidates with the new palette.",
+	'Let\'s set the palette for "{brief}". Pick one from the library, make a new one, or choose "Free" and I will pick the colors. You can also type it (for example "PICO-8" or "dark forest 12 colors").',
+	"Which view angle should I use? Choose side view (from the side), quarter view (from above at an angle), or top-down (from directly above), or give an angle. A view looking up from below uses a negative angle.",
+	"What size (height in px) should it be? I will draw the candidates with shapes that stay readable at that size and set the voxel density to match. You can change it later while checking the voxels. It is {h}px now.",
+	'Which animations should I make? For an object that does not move, choose "None" and I will export one image per direction.',
+	'Height set to {h}px. Press "Make candidates at this height" to make candidate images.',
+	"I could not read the size. Give a number (for example 32 or 24px).",
+	"I could not read the view angle. Say side view, quarter view, top-down, or an angle (for example 45 degrees).",
+].flatMap(everyLang).map((s) => new RegExp(`^${s.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".*?")}$`, "s"));
+export const isAuto = (e) => !!e.auto || ((e.who === "user" || e.who === "agent") && SCRIPTED.some((r) => r.test((e.text ?? "").trim())));
 export function say(d, entry) {
 	// "User" messages sent while a connected agent (MCP) is driving are tagged as such
 	if (entry.who === "user" && S.via) entry = { ...entry, via: S.via };
@@ -94,7 +117,7 @@ export function reachedPanels(d) {
 	return PANEL_ORDER.filter((k) => seen.has(k));
 }
 export function redrawCands(d, text) {
-	say(d, { who: "user", text, stage: "image" });
+	say(d, { who: "user", text, stage: "image", auto: true });
 	realCands(d, text);
 }
 // Version numbers are never reused after deletion (so a "v3" left in the chat never points to another version)
@@ -131,7 +154,7 @@ export const startVoxel = (d, i) => realVoxel(d, i);
 // After the height is changed in the voxel panel, the refit button rebuilds the voxels at that height
 export function refitVoxel(d) {
 	if (d.job || !d.voxel) return;
-	say(d, { who: "user", text: t("Change the size to {h}px.", { h: d.height }), stage: "voxel" });
+	say(d, { who: "user", text: t("Change the size to {h}px.", { h: d.height }), stage: "voxel", auto: true });
 	realVoxelFix(d, "", [], `The height was changed to ${d.height}px. Refit model.mjs to ${d.height} cells tall (keep proportions · features · parts).`);
 }
 // Export directions: sheet key and export name (nearest of 8 directions; if two share a slot, the key itself)
@@ -139,10 +162,12 @@ export const exportDirs = (d) => d.angles.map((a) => ({ angle: a, key: dirKeyOf(
 export const viewName = (e) => (Math.abs(e) <= 5 ? t("Side view") : e >= 80 ? t("Top-down") : e <= -80 ? t("From below") : e >= 20 && e <= 45 ? t("Quarter view {e}°", { e }) : e > 0 ? t("Looking down {e}°", { e }) : t("Looking up {e}°", { e: -e }));
 // Confirming the voxels opens the sprite settings (height · directions · animations). Initial directions follow the view angle
 export function openSprite(d) {
-	say(d, { who: "user", text: t("Export at {h}px · {dirs}.", { h: d.height, dirs: dirSummary(d) }), stage: "voxel" });
+	say(d, { who: "user", text: t("Export at {h}px · {dirs}.", { h: d.height, dirs: dirSummary(d) }), stage: "voxel", auto: true });
 	d.phase = "sprite";
-	say(d, { who: "agent", text: t('Which animations should I make? For an object that does not move, choose "None" and I will export one image per direction.') });
+	say(d, { who: "agent", text: t('Which animations should I make? For an object that does not move, choose "None" and I will export one image per direction.'), auto: true });
 	openPanel(d, "sprite");
+	// The sprite settings (animations · frames · rendering) live in the animation stage
+	d.stage = "anim";
 	touch(d);
 	renderAll();
 }
@@ -244,16 +269,23 @@ function liveModel(d, job, dir) {
 		})
 		.catch(() => {}); // a half-edited file may not run → keep the previous model
 }
-export const outlineColor = (d) => d.palette?.colors?.[0] ?? "#1b1726";
+// Outline: the palette's darkest color (palettes keep their own order, so the first color is not always dark)
+const luma = (c) => { const n = parseInt(c.slice(1), 16); return 0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255); };
+export const outlineColor = (d) => (d.palette?.colors?.length ? d.palette.colors.reduce((a, b) => (luma(b) < luma(a) ? b : a)) : "#1b1726");
 // Draw a sprite sheet from the current model as a new version
 export function renderVersion(d, note) {
 	const sheet = renderSheet(d.model, { angles: d.angles, elev: d.elev, height: d.height, anims: d.anims, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), maps: true });
 	const n = nextVer(d);
 	const key = `${d.workId}:v${n}`;
-	addAsset(key, rgbaUrl(sheet.width, sheet.height, sheet.data), sheet.meta);
+	// Stored wrapped into rows: one long row of many directions × animations can pass the canvas width limit and break the image
+	const m = sheet.meta;
+	const meta = { ...m, cols: packCols(m.w, m.frames) };
+	const { width, height } = sheetSize(meta);
+	const url = (row) => rgbaUrl(width, height, toGrid(row, m.w, m.h, m.frames, meta.cols));
+	addAsset(key, url(sheet.data), meta);
 	// For export: unshaded color · normal map (same layout)
-	addAsset(`${key}:alb`, rgbaUrl(sheet.width, sheet.height, sheet.albedo), sheet.meta);
-	addAsset(`${key}:nm`, rgbaUrl(sheet.width, sheet.height, sheet.normal), sheet.meta);
+	addAsset(`${key}:alb`, url(sheet.albedo), meta);
+	addAsset(`${key}:nm`, url(sheet.normal), meta);
 	if (!d.anims.length || !d.anims.includes(d.view.anim)) d.view.anim = d.anims[0] ?? "idle";
 	if (!d.angles.some((a) => slotOf(a) === d.view.dir)) d.view.dir = slotOf(d.angles[0] ?? 0);
 	addVersion(d, note, key);
@@ -302,7 +334,8 @@ export async function realJob(d, kind, stage, body) {
 		if (job.cancelled) return restoreJob(d, job);
 		job.before = null;
 		d.job = null;
-		say(d, { who: "agent", text: final, cost: job.cost ? +job.cost.toFixed(2) : null, log: job.steps });
+		// A task with nothing to tell (null) leaves only its log
+		say(d, { who: "agent", text: final ?? "", auto: final == null, cost: job.cost ? +job.cost.toFixed(2) : null, log: job.steps });
 		if (d.id !== S.active) toast(t("{name}: The agent finished the task.", { name: fileName(d) }), { label: t("View"), run: () => activate(d.id) });
 	} catch (err) {
 		restoreJob(d, job);
@@ -319,9 +352,11 @@ export const readJson = async (p) => JSON.parse((await io.readText(p)).replace(/
 export const candPrompt = (d, feedback) =>
 	`Read AGENT.md first. Task: candidate image prompts.
 Decide on 4 looks that each interpret the job.json description ("${d.brief}") differently, and write English prompts for the image engine to prompts.json as a JSON array of 4 items [{"prompt": "..."}].
-Put these in each prompt: single subject, full body, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
-The sprite height is small at ${d.height}px. Have it drawn with big chunks · a clear silhouette · a big head that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
-Do not make images. Write only prompts.json, then reply with a single word: "Done".`;
+Put these in each prompt: single subject, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
+Draw exactly what the description says; do not add anything it does not mention.
+The sprite height is small at ${d.height}px. Have it drawn with big chunks and a clear silhouette that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
+Also write title.txt: a short title for this file (1 to 3 words) in the language of the description.
+Do not make images. Write only prompts.json and title.txt, then reply with a single word: "Done".`;
 export const pickPrompt = (nums) => `Task: pick a candidate. Open all the candidate images ${nums.map((n) => `cands/cand-${n}.png`).join(", ")}, weigh the description · palette · how readable each is at a small height, choose one, and write {"suggest": number (one of ${nums.join(", ")}), "why": "one sentence on why you chose it, in the same language as your reply"} to pick.json. Reply in 2–3 sentences comparing the candidates, ending by asking the user to choose in the candidates panel.`;
 
 // Candidate images: agent writes prompts → engine draws (in parallel) → agent recommends
@@ -332,6 +367,9 @@ export function realCands(d, feedback) {
 		await io.writeText(`${x.dir}/job.json`, jobJson(d, { feedback: feedback ?? null }));
 		x.step(t("{agent}: write candidate prompts", { agent: t(AGENT_LABEL[effAgent(d)]) }));
 		await x.agent(candPrompt(d, feedback));
+		// Short title for an unsaved file the user has not renamed
+		const title = await io.readText(`${x.dir}/title.txt`).then((s) => tempTitle(s.replace(/^\uFEFF/, "").split("\n")[0]), () => "");
+		if (title && !d.path && d.name === d.autoName) (d.name = title), (d.autoName = title), renderAll();
 		const prompts = (await readJson(`${x.dir}/prompts.json`)).map((p) => p.prompt ?? p).filter(Boolean).slice(0, 4);
 		if (!prompts.length) throw new Error(t("prompts.json has no prompts"));
 		const round = (d.candRound = (d.candRound ?? 0) + 1);
@@ -376,17 +414,41 @@ export function realCands(d, feedback) {
 
 export const modelPrompt = (d) => `Task: voxel model. The user chose concept.png as the reference image. Open it and make model.mjs following AGENT.md.
 Height about ${d.height} cells, face toward z+. Following "Splitting into layers" in AGENT.md, write layers.md first, then split the parts (pivots at joints). Do not add animations yet.
+${animsJsonRule}
 Make node tools/studio.mjs check show no warnings, make preview.png with node tools/studio.mjs preview, open it, compare it with the reference image per direction, and revise at least three times.
 Reply: 2 sentences on what you made and where the user should look. Do not mention the check tool · warnings · files.`;
+// Motions that would suit this model, offered in the animation stage (none selected)
+const animsJsonRule = `Also write anims.json: a JSON array of 3 to 6 motions for a game sprite that suit this subject and its parts, [{"id": "lowercase_english_id", "name": "short name in the language of your reply", "desc": "one sentence on the motion, same language"}]. Do not add them to model.mjs.`;
+async function readSuggest(d, dir) {
+	const list = await readJson(`${dir}/anims.json`).catch(() => null);
+	if (!Array.isArray(list)) return;
+	d.animSuggest = list
+		.filter((x) => x && /^[a-z][a-z0-9_]{0,31}$/.test(x.id) && x.name)
+		.slice(0, 8)
+		.map((x) => ({ id: x.id, name: String(x.name).slice(0, 24), desc: String(x.desc ?? "").slice(0, 200) }));
+}
+// For a model made before suggestions existed, or to ask again
+export function realSuggestAnims(d) {
+	// Suggesting does not move the pipeline: keep the step it was on (realJob clears it)
+	const phase = d.phase;
+	realJob(d, "anims", null, async (x) => {
+		x.step(t("{agent}: suggest motions", { agent: t(AGENT_LABEL[effAgent(d)]) }));
+		await x.agent(`Task: suggest motions. Look at concept.png and model.mjs. ${animsJsonRule} Do not change any other file. Reply with a single word: "Done".`);
+		await readSuggest(d, x.dir);
+		d.phase = phase;
+		return null;
+	});
+}
 export async function afterModel(d, x) {
 	x.step(t("Load voxel model"), "voxel");
 	await loadModel(d, x.dir);
+	await readSuggest(d, x.dir);
 	d.fitHeight = d.height; // the height this model was built for
 	d.phase = "voxel";
 	openPanel(d, "voxel");
 }
 export function realVoxel(d, i) {
-	say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image" });
+	say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image", auto: true });
 	realJob(d, "voxel", "voxel", async (x) => {
 		d.concept = i;
 		d.why = i === d.suggest ? d.why : t("Chosen by the user");
@@ -412,13 +474,13 @@ Fix model.mjs, verify with check · preview, then reply in 2 sentences on what y
 }
 export function realAnim(d) {
 	const still = !d.anims.length;
-	say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: still ? t("Still image") : animList(d) }), stage: "anim" });
+	say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: still ? t("Still image") : animList(d) }), stage: "anim", auto: true });
 	realJob(d, "anim", "anim", async (x) => {
 		await io.writeText(`${x.dir}/job.json`, jobJson(d));
 		let text = "";
 		if (!still) {
 			x.step(t("{agent}: make animations ({anims})", { agent: t(AGENT_LABEL[effAgent(d)]), anims: animList(d) }), "anim");
-			const r = await x.agent(`Task: animations. Add the animations ${d.anims.map((a) => `${a} (${animLabel(d, a)}: ${animDesc(d, a)})`).join(", ")} to model.mjs with k.anim (refine them if they already exist). Do not change the shape.
+			const r = await x.agent(`Task: animations. Add the animations ${d.anims.map((a) => `${a} (${animLabel(d, a)}: ${animDesc(d, a)})`).join(", ")} to model.mjs with k.anim (refine them if they already exist). For an id not in the default list of AGENT.md, pass the given name and description as name and desc. Do not change the shape.
 For each animation, make an image with node tools/studio.mjs preview <anim>, open it, check that it loops seamlessly · that no parts come apart or poke through, and fix it. Reply: one sentence per animation.`);
 			text = r.text;
 			x.step(t("Reload model"), "anim");
@@ -451,64 +513,48 @@ Fix whatever is needed among shape · color · animation in model.mjs, and verif
 	});
 }
 
-// ---------- Setup steps before creating: palette → view angle → create. Asked one at a time ----------
-export function askPalette(d) {
-	d.setupStep = "palette";
-	say(d, { who: "agent", text: t('Let\'s set the palette for "{brief}". Pick one from the library, make a new one, or choose "Free" and I will pick the colors. You can also type it (for example "PICO-8" or "dark forest 12 colors").', { brief: d.brief }) });
-	openPanel(d, "palette");
+// ---------- Setup before creating: one form (description · palette · view angle · size) ----------
+// Everything stays editable until the candidates are made; after that the same settings are in the image stage
+// A random subject from the agent, with no context (no brief, palette or settings). The seed keeps repeated asks from coming back the same
+export function realSuggestBrief(d) {
+	if (d.created || d.job) return;
+	claimBlank(d);
+	realJob(d, "brief", null, async (x) => {
+		x.step(t("{agent}: suggest something to make", { agent: t(AGENT_LABEL[effAgent(d)]) }));
+		await x.agent(`Task: pick one thing at random to make as a game sprite (random seed ${Math.floor(Math.random() * 1e6)}). Write it to brief.txt as one short descriptive phrase in ${LANG_NAME[lang]}. Do not read or write any other file. Reply with a single word: "Done".`);
+		const text = (await io.readText(`${x.dir}/brief.txt`)).replace(/^\uFEFF/, "").trim().split("\n")[0].slice(0, 200);
+		if (!text) throw new Error(t("The agent did not write a suggestion"));
+		d.brief = text;
+		touch(d);
+		return null;
+	});
 }
-export function confirmPalette(d) {
-	if (d.created || d.job || d.setupStep !== "palette") return;
-	say(d, { who: "user", text: d.palette ? t("Palette: {name} ({n} colors).", { name: t(d.palette.name), n: d.palette.colors.length }) : t("Palette: free.") });
-	d.setupStep = "view";
-	say(d, { who: "agent", text: t("Which view angle should I use? Choose side view (from the side), quarter view (from above at an angle), or top-down (from directly above), or give an angle. A view looking up from below uses a negative angle.") });
-	openPanel(d, "view");
+// File-safe, short: the first words of the description
+export function tempTitle(text) {
+	const s = text.replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+	if (s.length <= 24) return s || t("Untitled");
+	const cut = s.slice(0, 24);
+	return (cut.lastIndexOf(" ") > 8 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).trim();
+}
+export function setBrief(d, text) {
+	if (d.created) return;
+	claimBlank(d);
+	d.brief = text;
 	touch(d);
-	renderAll();
 }
-export function confirmView(d) {
-	if (d.created || d.job || d.setupStep !== "view") return;
-	say(d, { who: "user", text: t("View angle: {view}.", { view: viewName(d.elev) }) });
+export function startFromForm(d) {
+	if (d.created || d.job || !d.brief.trim()) return;
+	claimBlank(d);
+	d.brief = d.brief.trim();
+	// The description is what the user typed, so it stays in the history
+	say(d, { who: "user", text: d.brief, stage: "image" });
 	// Initial directions follow the view angle; adjusted later while checking the voxels
 	if (!d.spriteSet) (d.angles = Math.abs(d.elev) <= 5 ? [90, 270] : evenAngles(8, 0)), (d.dirs = d.angles.length);
-	d.setupStep = "size";
-	say(d, { who: "agent", text: t("What size (height in px) should it be? I will draw the candidates with shapes that stay readable at that size and set the voxel density to match. You can change it later while checking the voxels. It is {h}px now.", { h: d.height }) });
-	openPanel(d, "size");
-	touch(d);
-	renderAll();
-}
-export function confirmSize(d) {
-	if (d.created || d.job || d.setupStep !== "size") return;
-	say(d, { who: "user", text: t("Height: {h}px.", { h: d.height }) });
 	d.setupStep = null;
+	// A temporary title from the description until the file is saved (the agent gives a shorter one with the candidates)
+	if (!d.path) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
+	for (const k of ["palette", "view", "size"]) openPanel(d, k);
 	startCreate(d);
-}
-export function setupSizeSay(d, text) {
-	d.draft = "";
-	const m = /(\d+)/.exec(text);
-	if (!m) {
-		say(d, { who: "user", text });
-		say(d, { who: "agent", text: t("I could not read the size. Give a number (for example 32 or 24px).") });
-		return renderAll();
-	}
-	// Typing a size does not start right away: it only sets the panel value; candidates are made when the button is pressed
-	d.height = Math.max(8, Math.min(256, +m[1]));
-	d.spriteSet = true;
-	say(d, { who: "user", text });
-	say(d, { who: "agent", text: t('Height set to {h}px. Press "Make candidates at this height" to make candidate images.', { h: d.height }) });
-	touch(d);
-	renderAll();
-}
-// Text typed at the palette step: a library name picks that palette, otherwise the agent makes one from the words
-export function setupPaletteSay(d, text) {
-	d.draft = "";
-	if (/^(자유|알아서|아무거나|(?:free|any|anything|auto|you choose|your choice)\b)/i.test(text.trim())) return (d.palette = null), confirmPalette(d);
-	// Library names match both the source name and the translated name
-	const flat = (s) => s.toLowerCase().replace(/\s/g, "");
-	const hit = library().find((p) => [p.name, t(p.name)].some((name) => flat(text).includes(flat(name))));
-	if (hit) return (d.palette = palCopy(hit)), confirmPalette(d);
-	say(d, { who: "user", text });
-	realPalette(d, text);
 }
 const HEX = /^#[0-9a-f]{6}$/i;
 export const palettePrompt = (text) => `Task: palette. The user described the palette they want: "${text}". Read the brief in job.json for context.
@@ -524,23 +570,10 @@ export function realPalette(d, text) {
 		const colors = (Array.isArray(p.colors) ? p.colors : []).map((c) => String(c).trim()).filter((c) => HEX.test(c)).map((c) => c.toLowerCase()).slice(0, 32);
 		if (colors.length < 2) throw new Error(t("palette.json has no usable colors"));
 		d.palette = { name: String(p.name || text).slice(0, 40), colors };
-		openPanel(d, "palette");
-		return `${r.text}\n\n${t('Check it in the panel and click "Use this palette" if it works. To keep it in the library, save it in the palette editor.')}`;
+		if (d.created) openPanel(d, "palette");
+		return r.text;
 	});
 }
-export function setupViewSay(d, text) {
-	d.draft = "";
-	const deg = /(-?\d+)\s*(?:도|°)?/.exec(text);
-	const e = /횡|옆|사이드|side/i.test(text) ? 0 : /탑|위에서|바로 위|top/i.test(text) ? 90 : /쿼터|비스듬|quarter/i.test(text) ? 30 : /아래에서|올려|below|look(?:ing)? up/i.test(text) && !deg ? -30 : deg ? Math.max(-90, Math.min(90, +deg[1])) : null;
-	if (e === null) {
-		say(d, { who: "user", text });
-		say(d, { who: "agent", text: t("I could not read the view angle. Say side view, quarter view, top-down, or an angle (for example 45 degrees).") });
-		return renderAll();
-	}
-	d.elev = e;
-	confirmView(d);
-}
-
 // If the text asks for a tool rather than a fix, open that panel (mock: decided by keywords)
 export function askedPanel(text) {
 	if (/내보내|\bexport/i.test(text)) return "export";

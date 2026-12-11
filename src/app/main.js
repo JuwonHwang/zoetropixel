@@ -9,6 +9,7 @@ if (IS_MAC) document.documentElement.classList.add("mac");
 import { checkInstalled } from "./agent.js";
 import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
+import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
 import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, h, img, kbd, put, sheetOf } from "./state.js";
 import { FORMAT, FORMAT_VERSION, curVer, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
@@ -17,7 +18,7 @@ import { forgetRecovery, recoverSession, startAutosave } from "./recovery.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
 import { canUndoVox, undoVoxel } from "./voxel-edit.js";
-import { SIZES, drawers, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
+import { SIZES, drawers, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -69,7 +70,7 @@ export async function openFile() {
 // Save
 // extra: more top-level fields (recovery copies note which file they belong to)
 export function snapshot(d, extra = {}) {
-	const keep = ["workId", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget"];
+	const keep = ["workId", "autoName", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
 	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
 }
@@ -104,8 +105,8 @@ export async function save(d, as = false) {
 	return true;
 }
 // Example buttons send text in the UI language, so match translated briefs too
-const EXAMPLE_FILE = { "Mysterious adventurer": "adventurer", "Small slime": "slime", "Skeleton archer": "skeleton-archer", "Treasure chest": "chest" };
-export const suggestName = (d) => Object.entries(EXAMPLE_FILE).find(([k]) => k === d.brief || t(k) === d.brief)?.[1] ?? "untitled";
+// Unsaved files suggest their temporary title (from the description); untouched ones "untitled"
+export const suggestName = (d) => (d.autoName && d.name === d.autoName ? d.name : "untitled");
 // Suggested export names: file name · version · version name · single anim. Godot convention is snake_case file names, so lowercase
 const fileSafe = (s, engine) => {
 	const x = s.trim().replace(/[\\/:*?"<>|.]+/g, "").replace(/\s+/g, "_");
@@ -165,10 +166,11 @@ export function closeExport(d) {
 export function sheetPixels(src) {
 	const m = sheetOf(src);
 	const im = img(src);
-	const cv = Object.assign(document.createElement("canvas"), { width: m.w * m.frames, height: m.h });
+	const cv = Object.assign(document.createElement("canvas"), sheetSize(m));
 	const ctx = cv.getContext("2d", { willReadFrequently: true });
 	ctx.drawImage(im, 0, 0);
-	return { ...m, rgba: ctx.getImageData(0, 0, cv.width, cv.height).data };
+	// Exporters read frames side by side in one row (plain memory, so no size limit)
+	return { ...m, rgba: fromGrid(ctx.getImageData(0, 0, cv.width, cv.height).data, m) };
 }
 export async function pngBytes({ w, h: hh, rgba }) {
 	const cv = Object.assign(document.createElement("canvas"), { width: w, height: hh });
@@ -245,7 +247,12 @@ export async function quit() {
 	// The hidden blank file has nothing to save, and closeDoc skips it, so leaving it in would read as "cancelled"
 	for (const d of S.docs.filter((x) => !x.blank)) {
 		S.active = d.id;
-		renderAll();
+		// A redraw error (e.g. a broken image) must not leave the app unable to quit
+		try {
+			renderAll();
+		} catch (err) {
+			console.error("Redraw failed while quitting", err);
+		}
 		const before = S.docs.length;
 		await closeDoc(d);
 		if (S.docs.length === before) {
@@ -446,4 +453,6 @@ if (import.meta.env.DEV)
 	};
 for (const k of Object.keys(SIZES)) if (sizeOf(k)) setSize(k, sizeOf(k), false);
 mountChat(chatEl, chatHost);
+// The request bar grows with its text and answer: refit the canvas to the space left
+new ResizeObserver(() => doc() && chatEl.isConnected && layoutStage(doc())).observe(chatEl);
 mountInspector(inspEl, chatHost);

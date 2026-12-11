@@ -74,3 +74,16 @@ test("Godot SpriteFrames: one animation per tag · frame regions · normal map",
 	const plain = toSpriteFrames(sh, sel, { image: "hero.png" });
 	assert.doesNotMatch(plain, /normal_texture/);
 });
+
+test("Sheet layout: wide sheets wrap into rows and round-trip", async () => {
+	const { packCols, framePos, sheetSize, toGrid, fromGrid, SHEET_MAX } = await import("../src/app/sheet.js");
+	const m = { w: 100, h: 3, frames: 200 };
+	m.cols = packCols(m.w, m.frames);
+	assert.equal(m.cols, Math.floor(SHEET_MAX / 100));
+	assert.ok(sheetSize(m).width <= SHEET_MAX);
+	assert.deepEqual(framePos(m, m.cols + 1), { x: 100, y: 3 });
+	// Old sheets (no cols) stay one row
+	assert.deepEqual(framePos({ w: 100, h: 3, frames: 200 }, 5), { x: 500, y: 0 });
+	const row = new Uint8ClampedArray(m.w * m.frames * m.h * 4).map((_, i) => i % 251);
+	assert.deepEqual(fromGrid(toGrid(row, m.w, m.h, m.frames, m.cols), m), row);
+});

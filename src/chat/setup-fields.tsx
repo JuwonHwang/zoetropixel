@@ -234,7 +234,6 @@ export const DirField: FC<{ angles: number[]; disabled?: boolean; onChange: (a: 
 			<div className="flex items-start gap-3">
 				<Dial angles={angles} size={124} disabled={disabled} onAdd={(a) => set([...angles, a])} onRemove={(a) => angles.length > 1 && set(angles.filter((x) => x !== a))} />
 				<div className="flex min-w-0 flex-col gap-2">
-					<span className="text-muted-foreground text-[12.5px] leading-snug">{t("Click the rim to add a direction. Click a dot to remove it. Steps of 5°, or 1° with Shift.")}</span>
 					<div className="flex flex-wrap gap-1">
 						{[4, 8, 16].map((n) => (
 							<Pill key={n} on={sameSet(angles, evenAngles(n))} disabled={disabled} onClick={() => set(evenAngles(n))}>

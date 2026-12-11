@@ -1,34 +1,20 @@
 import "../index.css";
-import { AssistantRuntimeProvider, useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useMemo, useSyncExternalStore, type FC } from "react";
 import { createRoot } from "react-dom/client";
-import { AgentThread } from "./agent-thread";
+import { RequestBar } from "./request-bar";
 import { ExportDialog, Inspector } from "./panels";
 import { HostContext } from "./ctx";
-import { toMessages } from "./convert";
 import { getLang, onLang } from "./i18n";
 import type { Host, Snapshot } from "./host";
 
-const DocChat: FC<{ host: Host; snap: Snapshot; lang: string }> = ({ host, snap, lang }) => {
-	const messages = useMemo(() => toMessages(snap), [snap]);
-	const runtime = useExternalStoreRuntime({
-		messages,
-		isRunning: !!snap.job,
-		convertMessage: (m) => m,
-		onNew: async (m: AppendMessage) => host.send(m.content.map((p) => (p.type === "text" ? p.text : "")).join("")),
-		onCancel: async () => host.cancel(),
-	});
+const DocBar: FC<{ host: Host; snap: Snapshot; lang: string }> = ({ host, snap, lang }) => {
 	// A lang change also creates a new context value, so every useHost consumer re-renders
 	const ctx = useMemo(() => ({ host, snap, lang }), [host, snap, lang]);
 	return (
-		<AssistantRuntimeProvider runtime={runtime}>
-			<TooltipProvider delayDuration={300}>
-				<HostContext.Provider value={ctx}>
-					<AgentThread />
-				</HostContext.Provider>
-			</TooltipProvider>
-		</AssistantRuntimeProvider>
+		<HostContext.Provider value={ctx}>
+			<RequestBar />
+		</HostContext.Provider>
 	);
 };
 
@@ -36,10 +22,10 @@ const App: FC<{ host: Host }> = ({ host }) => {
 	const snap = useSyncExternalStore(host.subscribe, host.get);
 	// Re-render text on a language change even before host emits a new state
 	const lang = useSyncExternalStore(onLang, getLang);
-	return snap ? <DocChat key={snap.id} host={host} snap={snap} lang={lang} /> : null;
+	return snap ? <DocBar key={snap.id} host={host} snap={snap} lang={lang} /> : null;
 };
 
-// Called by app/main.js: mounts the chat into el
+// Called by app/main.js: mounts the request bar into el
 export function mount(el: HTMLElement, host: Host) {
 	createRoot(el).render(<App host={host} />);
 }

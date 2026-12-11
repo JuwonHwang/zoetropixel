@@ -13,6 +13,7 @@ import { forgetRecovery } from "./recovery.js";
 import { ENGINE_NAMES, withInstall } from "./agent.js";
 import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
 import * as io from "./io.js";
+import { framePos } from "./sheet.js";
 
 const VERSION = "0.1.0";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -20,13 +21,13 @@ export let mcpPort = null;
 
 const INSTRUCTIONS = `Sprite studio: describe something in words and the in-app agent makes candidate images → a voxel model → directional animated sprites. You sit in the user's seat, talk with the in-app agent and make the choices.
 Loop: use look to see the current question, panel and available actions (asking is the verbatim text of the last question; trust panel and doc for current values) → answer with act (choose in the panel) or say (talk) → while a job runs, use wait until it finishes → use see to look at images and judge them.
-Steps: description (say) → palette → view angle → size → pick a candidate image → review the voxel model (export directions · height) → pick animations → version (sprite sheet). After a version exists, send fixes with say (use mark to point at a spot if needed).
+Steps: description (say) → setup form (palette · view angle · size, any order, then start) → pick a candidate image → review the voxel model (export directions · height) → pick animations → version (sprite sheet). After a version exists, send fixes with say (use mark to point at a spot if needed).
 The user sees the same conversation on screen; your messages are shown as "Connected agent". Each image or voxel job takes a few minutes and costs money.`;
 
 // ---------- Current state: what the user sees, as text ----------
 function stepOf(d) {
 	if (d.job) return "busy";
-	if (!d.created) return d.setupStep ?? "brief";
+	if (!d.created) return d.brief?.trim() ? "setup" : "brief";
 	if (d.phase === "pick") return "pick";
 	if (d.phase === "voxel") return "voxel";
 	if (d.phase === "sprite") return "sprite";
@@ -38,14 +39,15 @@ function actionsOf(d) {
 	const s = stepOf(d);
 	const A = [];
 	if (s === "brief") A.push({ act: null, how: "describe what to make with say (e.g. \"a small slime\")" });
-	if (s === "palette")
+	if (s === "setup")
 		A.push(
+			{ act: null, how: "say replaces the description" },
 			{ act: "palette.use", args: { id: "library palette id, or \"free\" (the agent picks the colors)" } },
-			{ act: "palette.confirm", how: "confirm the current palette and go next (view angle)" },
-			{ act: null, how: "you can also name a palette with say (e.g. \"PICO-8\")" },
+			{ act: "palette.make", args: { text: "the palette in words (e.g. \"dark forest 12 colors\")" }, how: "the agent makes a palette and selects it (about a minute)" },
+			{ act: "view.set", args: { preset: "side (side-scroller · 2 directions, left/right) | quarter (3/4 view 30° · 8 directions) | top (top-down 90° · 4 directions). Sets the view angle and directions together", turn: "for side: how far the profile is turned toward the front: 0 | 15 | 30", elev: "angle only, instead of preset (degrees, -90 to 90)" } },
+			{ act: "size.set", args: { height: "height in px (8-256)" } },
+			{ act: "start", how: "make candidate images with these settings (a few minutes)" },
 		);
-	if (s === "view") A.push({ act: "view.set", args: { preset: "side (side-scroller · 2 directions, left/right) | quarter (3/4 view 30° · 8 directions) | top (top-down 90° · 4 directions). Sets the view angle and directions together", turn: "for side: how far the profile is turned toward the front: 0 | 15 | 30", elev: "angle only, instead of preset (degrees, -90 to 90)" } }, { act: "view.confirm", how: "confirm the current view angle and go next (size)" });
-	if (s === "size") A.push({ act: "size.set", args: { height: "height in px (8-256)" } }, { act: "size.confirm", how: "start making candidate images at this size (a few minutes)" });
 	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start making the voxel model from that candidate (a few minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
 	if (s === "voxel")
 		A.push(
@@ -67,9 +69,7 @@ function actionsOf(d) {
 }
 function panelOf(d) {
 	const s = stepOf(d);
-	if (s === "palette") return { kind: "palette", now: palInfo(d.palette) ?? "free", library: library().map(palInfo) };
-	if (s === "view") return { kind: "view", elev: d.elev, name: viewName(d.elev) };
-	if (s === "size") return { kind: "size", height: d.height };
+	if (s === "setup") return { kind: "setup", brief: d.brief, palette: palInfo(d.palette) ?? "free", library: library().map(palInfo), elev: d.elev, view: viewName(d.elev), height: d.height };
 	if (s === "pick") return { kind: "cands", count: d.cands.length, cands: d.cands.map((i) => i + 1), suggest: d.suggest != null ? d.suggest + 1 : null, why: d.why || null, see: "see what=candidates" };
 	if (s === "voxel") return { kind: "voxel", height: d.height, elev: d.elev, angles: d.angles, parts: d.model?.parts.map((p) => p.name) ?? [], see: "see what=voxel" };
 	if (s === "sprite" || s === "done") return { kind: "sprite", anims: d.anims, height: d.height, angles: d.angles };
@@ -102,15 +102,19 @@ function need(d, steps) {
 }
 const ACTS = {
 	"palette.use": (d, a) => {
-		need(d, ["palette"]);
+		need(d, ["setup"]);
 		if (a.id === "free" || a.id == null) return chatHost.usePalette(null);
 		const p = library().find((x) => x.id === a.id || x.name === a.id);
 		if (!p) throw err(`no palette ${a.id}. Pick one from panel.library in look`);
 		chatHost.usePalette(p);
 	},
-	"palette.confirm": (d) => (need(d, ["palette"]), chatHost.confirmPalette()),
+	"palette.make": (d, a) => {
+		need(d, ["setup"]);
+		if (!String(a.text ?? "").trim()) throw err("text is required");
+		chatHost.makePalette(String(a.text));
+	},
 	"view.set": (d, a) => {
-		need(d, ["view", "sprite", "done"]);
+		need(d, ["setup", "sprite", "done"]);
 		if (a.preset != null) {
 			if (!["side", "quarter", "top"].includes(a.preset)) throw err("preset must be side | quarter | top");
 			const turn = a.turn == null ? undefined : Number(a.turn);
@@ -121,9 +125,8 @@ const ACTS = {
 		if (!Number.isFinite(e) || e < -90 || e > 90) throw err("elev must be -90 to 90 degrees");
 		chatHost.set("elev", Math.round(e));
 	},
-	"view.confirm": (d) => (need(d, ["view"]), chatHost.create()),
-	"size.set": (d, a) => (need(d, ["size", "voxel", "sprite", "done"]), chatHost.set("height", clampH(a.height))),
-	"size.confirm": (d) => (need(d, ["size"]), chatHost.confirmSize()),
+	"size.set": (d, a) => (need(d, ["setup", "voxel", "sprite", "done"]), chatHost.set("height", clampH(a.height))),
+	start: (d) => (need(d, ["setup"]), chatHost.create()),
 	"cands.choose": (d, a) => {
 		need(d, ["pick"]);
 		const i = Number(a.n) - 1;
@@ -254,7 +257,7 @@ async function spriteFrames(v, m, a) {
 	const g = c.getContext("2d");
 	g.imageSmoothingEnabled = false;
 	tags.forEach((t, r) => {
-		for (let f = t.from; f <= t.to; f++) g.drawImage(im, f * m.w, 0, m.w, m.h, (f - t.from) * m.w * k, r * m.h * k, m.w * k, m.h * k);
+		for (let f = t.from; f <= t.to; f++) g.drawImage(im, framePos(m, f).x, framePos(m, f).y, m.w, m.h, (f - t.from) * m.w * k, r * m.h * k, m.w * k, m.h * k);
 	});
 	return [{ type: "text", text: `Version v${v.n} · ${k}x zoom · rows = ${tags.map((t) => t.name).join(", ")} · columns = frames from 1` }, pngPart(c.toDataURL("image/png"))];
 }

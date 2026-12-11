@@ -27,5 +27,7 @@ export function t(en, vars) {
 	if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 	return s;
 }
+// A source string in every language (to recognize text saved while the app was in another language)
+export const everyLang = (en) => [en, ...Object.values(DICTS).map((d) => d[en]).filter(Boolean)];
 // Source strings with no entry in the current language (shown in English)
 export const missing = (en) => lang !== "en" && !(en in (DICTS[lang] ?? {}));

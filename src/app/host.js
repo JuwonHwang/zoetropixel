@@ -2,12 +2,12 @@
 import * as io from "./io.js";
 import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { ASSETS, VIEW_PRESETS, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXAMPLES, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
+import { ASSETS, VIEW_PRESETS, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
 import { claimBlank, curVer, prevVer, touch } from "./files.js";
 import { RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
 import { rendererName, rendererPart, rerender, revertRender, setPreset, shadingPart } from "./render-panel.js";
 import { anglesChanged, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
-import { AGENT_LABEL, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, askPalette, askedPanel, confirmPalette, confirmSize, confirmView, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, setupPaletteSay, setupSizeSay, setupViewSay, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob } from "./flow.js";
+import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm } from "./flow.js";
 import { renderAll, setStage, side, voxInspector } from "./view.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
@@ -17,11 +17,13 @@ const previewCache = { model: null, key: "", list: [] };
 const tr = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, t(v)]));
 // Built-in palette names and sources show in the UI language. User palette names stay as written
 const shownPalette = (p) => (BUILTIN_PALETTES.includes(p) ? { ...p, name: t(p.name), origin: t(p.origin) } : p);
-export const chatEl = h("div", { className: "chat-host" });
+// React root for the request bar under the canvas: moved, not recreated, so typing and focus survive redraws
+export const chatEl = h("div", { className: "req-host" });
 // React root for the inspector (left column): moved, not recreated, when the explorer redraws, to keep its state
 export const inspEl = h("div", { className: "insp-host" });
 export function agentPanel() {
-	return h("section", { className: "panel agent", role: "tabpanel", id: "side-panel-agent", "aria-labelledby": "side-tab-agent", hidden: S.sideTab !== "agent" }, chatEl);
+	// The current stage's settings: the one place to change them
+	return h("section", { className: "panel agent", role: "tabpanel", id: "side-panel-agent", "aria-labelledby": "side-tab-agent", hidden: S.sideTab !== "agent" }, inspEl);
 }
 export const chatSubs = new Set();
 export let chatSnap = null;
@@ -64,6 +66,7 @@ export const chatHost = {
 	clearMarks: () => ((doc().marks = []), renderAll()),
 	setTarget: (k) => ((doc().target = k), renderAll()),
 	setDraft: (t) => doc() && (doc().draft = t),
+	showHistory: () => ((S.sideTab = "ver"), renderAll()),
 	// Mood only before creating. View, height and palette can change after; affected stages rebuild via the redo button
 	set: (k, v) => {
 		const d = doc();
@@ -90,7 +93,27 @@ export const chatHost = {
 	toggleAnim: (a) => {
 		const d = doc();
 		if (!d || d.job) return;
-		d.anims = d.anims.includes(a) ? d.anims.filter((x) => x !== a) : [...d.anims, a];
+		const off = d.anims.includes(a);
+		d.anims = off ? d.anims.filter((x) => x !== a) : [...d.anims, a];
+		// An added animation the model does not have yet goes away when unselected
+		if (off && d.customAnims?.[a] && !d.model?.anims?.[a]) delete d.customAnims[a];
+		touch(d);
+		renderAll();
+	},
+	suggestAnims: () => doc() && !doc().job && doc().model && realSuggestAnims(doc()),
+	// A new animation by name (and optional description): selected now, made by the agent with the next sprite
+	addAnim: (name, desc) => {
+		const d = doc();
+		name = name.trim();
+		if (!d || d.job || !name) return;
+		const known = (id) => animIds(d).includes(id);
+		const same = animIds(d).find((id) => animLabel(d, id).toLowerCase() === name.toLowerCase());
+		if (same) return d.anims.includes(same) || (d.anims = [...d.anims, same]), touch(d), renderAll();
+		const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "motion";
+		let id = base;
+		for (let n = 2; known(id); n++) id = `${base}_${n}`;
+		d.customAnims = { ...d.customAnims, [id]: { name, desc: desc.trim() } };
+		d.anims = [...d.anims, id];
 		touch(d);
 		renderAll();
 	},
@@ -122,9 +145,16 @@ export const chatHost = {
 		touch(d);
 		renderAll();
 	},
-	confirmPalette: () => doc() && confirmPalette(doc()),
-	create: () => doc() && confirmView(doc()),
-	confirmSize: () => doc() && confirmSize(doc()),
+	setBrief: (text) => doc() && (setBrief(doc(), text), renderAll()),
+	suggestBrief: () => doc() && realSuggestBrief(doc()),
+	create: () => doc() && startFromForm(doc()),
+	// Palette from words: the agent makes one and it is selected
+	makePalette: (text) => {
+		const d = doc();
+		if (!d || d.job || !text.trim()) return;
+		claimBlank(d);
+		realPalette(d, text.trim());
+	},
 	// Engine override for this doc only (null = app default)
 	setEngine: (kind, value) => {
 		const d = doc();
@@ -226,9 +256,14 @@ export const chatHost = {
 	usePalette: (p) => {
 		const d = doc();
 		if (!d || d.job) return;
-		// Use the original names of built-in and current palettes so translated display names don't end up in the doc
-		const orig = BUILTIN_PALETTES.find((x) => x.id === p.id) ?? (d.palette && p.id === d.palette.id && p.colors.join() === d.palette.colors.join() ? d.palette : null);
-		d.palette = palCopy(orig ? { ...p, name: orig.name } : p);
+		claimBlank(d);
+		// Free (null): the agent picks the colors
+		if (!p) d.palette = null;
+		else {
+			// Use the original names of built-in and current palettes so translated display names don't end up in the doc
+			const orig = BUILTIN_PALETTES.find((x) => x.id === p.id) ?? (d.palette && p.id === d.palette.id && p.colors.join() === d.palette.colors.join() ? d.palette : null);
+			d.palette = palCopy(orig ? { ...p, name: orig.name } : p);
+		}
 		touch(d);
 		// Voxel colors are palette indices, so rebuild the model with the new palette (a few ms)
 		if (d.modelSrc) buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null).then((m) => ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll())).catch((err) => toast(t("Could not build the voxel model with the new palette: {err}", { err: err.message ?? err })));
@@ -315,6 +350,7 @@ export function docVM(d) {
 	return {
 		created: !!d.created,
 		setupStep: d.setupStep ?? null,
+		brief: d.brief ?? "",
 		phase: d.phase ?? null,
 		elev: d.elev,
 		viewPreset: presetOf(d).k,
@@ -361,15 +397,15 @@ export function chatPublish() {
 	chatSnap = d
 		? {
 				id: d.id,
-				thread: [...d.thread],
+				// Older files have setup messages without the auto mark: mark them here so the request bar skips them too
+				thread: d.thread.map((e) => (!e.auto && isAuto(e) ? { ...e, auto: true } : e)),
 				job: d.job ? { started: d.job.started, steps: [...d.job.steps], cancellable: !d.job.quick } : null,
 				marks: [...d.marks],
 				target: d.target,
 				draft: d.draft,
 				hasVersion: d.versions.length > 0,
 				current: d.current,
-				placeholder: d.created ? t("Changes to make") : d.setupStep === "palette" ? t("Describe the palette (e.g. PICO-8, dark forest 12 colors, free)") : d.setupStep === "view" ? t("Describe the view angle (e.g. side view, top-down, 45 degrees)") : d.setupStep === "size" ? t("Height as a number (e.g. 32)") : t("What should we make?"),
-				examples: EXAMPLES.map((x) => t(x)),
+				placeholder: d.created ? t("What to change? Click the canvas to mark a spot") : t("What should we make?"),
 				library: library().map(shownPalette),
 				doc: docVM(d),
 			}
@@ -384,13 +420,9 @@ export function send(d) {
 	const text = d.draft.trim();
 	// Before creating: the message becomes the brief, and the agent opens creation settings
 	if (!d.created) {
-		if (d.setupStep === "palette") return setupPaletteSay(d, text);
-		if (d.setupStep === "view") return setupViewSay(d, text);
-		if (d.setupStep === "size") return setupSizeSay(d, text);
+		// Before creating, words are the description (the rest of the setup is in the form)
 		d.brief = text;
 		d.draft = "";
-		say(d, { who: "user", text });
-		askPalette(d);
 		touch(d);
 		return renderAll();
 	}
