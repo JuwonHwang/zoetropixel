@@ -1,6 +1,7 @@
 // Version sprite sheet → game files (.pix · PNG sheet + JSON · GIF). UI-agnostic: works on pixel arrays only
 import * as gifenc from "gifenc";
 import { t } from "../i18n/i18n.js";
+import { framePos, packCols, sheetSize } from "./sheet.js";
 
 // gifenc loads as CommonJS in Node (tests) and as ESM in Vite
 const GIFEncoder = gifenc.GIFEncoder ?? gifenc.default.GIFEncoder;
@@ -74,16 +75,18 @@ export function toPix(sheet, sel) {
 	return `${out.join("\n")}\n`;
 }
 
-// Chosen frames side by side as RGBA (scaled by `scale`)
+// Chosen frames as RGBA (scaled by `scale`): left to right, wrapping into rows so the image stays within SHEET_MAX (sheet.js)
+const exportLayout = (sheet, n, scale) => ({ w: sheet.w * scale, h: sheet.h * scale, frames: n, cols: packCols(sheet.w * scale, n) });
 export function stripRGBA(sheet, sel, scale = 1) {
-	const W = sheet.w * sel.frames.length * scale;
-	const H = sheet.h * scale;
+	const L = exportLayout(sheet, sel.frames.length, scale);
+	const { width: W, height: H } = sheetSize(L);
 	const out = new Uint8ClampedArray(W * H * 4);
 	sel.frames.forEach((f, i) => {
-		for (let y = 0; y < H; y++)
-			for (let x = 0; x < sheet.w * scale; x++) {
+		const o = framePos(L, i);
+		for (let y = 0; y < L.h; y++)
+			for (let x = 0; x < L.w; x++) {
 				const p = pixel(sheet, f.src, Math.floor(x / scale), Math.floor(y / scale));
-				out.set(p, (y * W + i * sheet.w * scale + x) * 4);
+				out.set(p, ((o.y + y) * W + o.x + x) * 4);
 			}
 	});
 	return { w: W, h: H, rgba: out };
@@ -97,7 +100,7 @@ export function sheetJson(sheet, sel, image, maps = {}) {
 			...(maps.normal ? { normal: maps.normal, normalSpace: "x right · y up · z out of screen (OpenGL · Godot convention)" } : {}),
 			frameWidth: sheet.w,
 			frameHeight: sheet.h,
-			frames: sel.frames.map((f, i) => ({ x: i * sheet.w, y: 0, ms: f.ms })),
+			frames: sel.frames.map((f, i) => ({ ...framePos(exportLayout(sheet, sel.frames.length, 1), i), ms: f.ms })),
 			tags: sel.tags.map((t) => ({ name: t.name, from: t.from, to: t.to })),
 		},
 		null,

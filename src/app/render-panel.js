@@ -7,6 +7,7 @@ import { touch } from "./files.js";
 import { drawers, renderAll } from "./view.js";
 import { toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
+import { framePos, sheetSize } from "./sheet.js";
 
 export const GLIGHT = { x: -4, y: -4, h: 14, range: 56, amb: 0.3, energy: 1.4 };
 
@@ -135,13 +136,15 @@ export function paintFrame(cv, sh, idx, scale, gl) {
 	const ctx = cv.getContext("2d");
 	ctx.imageSmoothingEnabled = false;
 	ctx.clearRect(0, 0, cv.width, cv.height);
-	const W = m.w * m.frames;
+	// Stored sheets are wrapped into rows (sheet.js); a fresh preview (raw) is one row, which its meta (no cols) also describes
+	const W = sheetSize(m).width;
+	const p = framePos(m, idx);
 	const lit = !!gl && sh.maps;
 	const A = lit ? (sh.raw ? sh.raw.albedo : pixelsOf(`${sh.src}:alb`)) : null;
 	const N = lit ? (sh.raw ? sh.raw.normal : pixelsOf(`${sh.src}:nm`)) : null;
 	if (!sh.raw && !(lit && A && N)) {
 		const im = img(sh.src);
-		if (im?.complete) ctx.drawImage(im, idx * m.w, 0, m.w, m.h, 0, 0, m.w * scale, m.h * scale);
+		if (im?.complete) im.naturalWidth && ctx.drawImage(im, p.x, p.y, m.w, m.h, 0, 0, m.w * scale, m.h * scale);
 		else im?.addEventListener("load", () => paintFrame(cv, sh, idx, scale, gl), { once: true });
 		return;
 	}
@@ -149,7 +152,7 @@ export function paintFrame(cv, sh, idx, scale, gl) {
 	const C = sh.raw?.data;
 	for (let y = 0; y < m.h; y++)
 		for (let x = 0; x < m.w; x++) {
-			const o = (y * W + idx * m.w + x) * 4, q = (y * m.w + x) * 4;
+			const o = ((p.y + y) * W + p.x + x) * 4, q = (y * m.w + x) * 4;
 			if (lit && A && N) {
 				if (!A[o + 3]) continue;
 				const nx = N[o] / 127.5 - 1, ny = N[o + 1] / 127.5 - 1, nz = N[o + 2] / 127.5 - 1;

@@ -11,9 +11,10 @@ import { t } from "../i18n/i18n.js";
 export const FORMAT = "zoetropixel";
 // Bump when the saved shape changes, and add a step to migrate() so older files still open.
 // A file from a newer app is refused instead of opened, so saving it here can't drop fields this version doesn't know
-export const FORMAT_VERSION = 1;
+// 2: version sheets wrap into rows (meta.cols, see sheet.js). Version 1 sheets are one row, which no cols already means
+export const FORMAT_VERSION = 2;
 function migrate(x) {
-	// if ((x.version ?? 1) < 2) { …; x.version = 2; }
+	// if ((x.version ?? 1) < 3) { …; x.version = 3; }
 	return x;
 }
 export const RECENT_KEY = "zoetropixel-recent";
@@ -129,7 +130,7 @@ export function newDoc({ blank = false } = {}) {
 	closeMenu();
 	for (const x of S.docs.filter((x) => x.blank)) S.docs.splice(S.docs.indexOf(x), 1);
 	if (!blank) untitled++;
-	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: ["idle", "walk"], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
+	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
 	d.blank = blank;
 	S.docs.push(d);
 	S.sideTab = "agent";

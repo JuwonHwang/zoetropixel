@@ -19,12 +19,15 @@ export type Entry = {
 	log?: Step[];
 	error?: boolean;
 	panel?: PanelKind;
+	// Made by a button or a pipeline step, not typed: kept in the log but not shown in the chat
+	auto?: boolean;
 };
 export type Palette = { id: string; name: string; colors: string[]; builtin?: boolean; origin?: string };
 export type PaletteDraft = { name: string; colors: string[] };
 export type DocVM = {
 	created: boolean;
 	setupStep: "palette" | "view" | "size" | null;
+	brief: string;
 	has3d: boolean;
 	engine: { agent: string; image: string; agentDefault: string; imageDefault: string; agentOverride: string | null; imageOverride: string | null; agents: Record<string, string>; images: Record<string, string> };
 	phase: "pick" | "voxel" | "sprite" | null;
@@ -75,7 +78,6 @@ export type Snapshot = {
 	hasVersion: boolean;
 	current: number | null;
 	placeholder: string;
-	examples: string[];
 	library: Palette[];
 	doc: DocVM;
 };
@@ -89,6 +91,7 @@ export type Host = {
 	clearMarks(): void;
 	setTarget(t: Stage | null): void;
 	setDraft(text: string): void;
+	showHistory(): void;
 	// Tool panels
 	set(key: "style" | "elev" | "height" | "dirs" | "angles", value: string | number | number[]): void;
 	setStill(): void;
@@ -98,9 +101,12 @@ export type Host = {
 	setViewPreset(k: "side" | "quarter" | "top" | "custom", turn?: number): void;
 	makeSprite(): void;
 	toggleAnim(anim: string): void;
+	addAnim(name: string, desc: string): void;
+	suggestAnims(): void;
 	create(): void;
-	confirmPalette(): void;
-	confirmSize(): void;
+	setBrief(text: string): void;
+	suggestBrief(): void;
+	makePalette(text: string): void;
 	setEngine(kind: "agent" | "engine", value: string | null): void;
 	toggleAngle(a: number): void;
 	pickCand(i: number): void;

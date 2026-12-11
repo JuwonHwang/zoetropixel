@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ArrowLeftIcon, CopyIcon, DownloadIcon, FileUpIcon, Loader2Icon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, CopyIcon, SparklesIcon, DownloadIcon, FileUpIcon, Loader2Icon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useHost } from "./ctx";
@@ -211,6 +211,33 @@ const Editor: FC<{ start: Draft; fresh: boolean; onDone: (p: Draft | null) => vo
 };
 
 // ---------- Palette field: pick from the library list; create and edit happen here too ----------
+// No palette fits: describe it, and the agent makes one and selects it
+const Describe: FC<{ disabled?: boolean }> = ({ disabled }) => {
+	const { host, snap } = useHost();
+	const [text, setText] = useState("");
+	const making = !!snap.job && snap.doc.jobStage == null;
+	const go = () => text.trim() && (host.makePalette(text), setText(""));
+	return (
+		<div className="flex flex-col gap-1">
+			<div className="flex items-center gap-1.5">
+				<input
+					value={text}
+					disabled={disabled || !!snap.job}
+					onChange={(e) => setText(e.target.value)}
+					onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), go())}
+					placeholder={t("None fits? Describe it (e.g. dark forest, 12 colors)")}
+					aria-label={t("Palette in words")}
+					className="border-input bg-well placeholder:text-muted-foreground/70 h-8 min-w-0 flex-1 rounded-md border px-2.5 text-[13px] outline-none focus:border-primary/70"
+				/>
+				<button type="button" onClick={go} disabled={disabled || !!snap.job || !text.trim()} className="border-input bg-well flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium enabled:hover:bg-white/6 disabled:opacity-40">
+					{making ? <Loader2Icon className="size-3.5 animate-spin" /> : <SparklesIcon className="size-3.5" />}
+					{making ? t("Making") : t("Make")}
+				</button>
+			</div>
+		</div>
+	);
+};
+
 export const PaletteField: FC<{ disabled?: boolean; footer?: ReactNode }> = ({ disabled, footer }) => {
 	const { host, snap } = useHost();
 	const cur = snap.doc.palette;
@@ -366,11 +393,11 @@ export const PaletteField: FC<{ disabled?: boolean; footer?: ReactNode }> = ({ d
 						<Loader2Icon className="size-3.5 animate-spin" />
 						{busy}
 					</span>
-				) : (
-					<span className="text-muted-foreground text-[12px]">{t("You can also drop a file or image here. To describe a palette in words, use the box below.")}</span>
-				)}
+				) : null}
 			</div>
+			<Describe disabled={disabled} />
 			{footer}
 		</div>
 	);
 };
+

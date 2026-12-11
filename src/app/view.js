@@ -8,7 +8,7 @@ import { COMPASS, STAGES, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, 
 import { APP_NAME } from "./io.js";
 import { files, activate, curVer, fileName, newDoc, openPath, prevVer, pristine, touch, trashSprite } from "./files.js";
 import { lightHandle, paintFrame, renderPending, shownSheet } from "./render-panel.js";
-import { AGENT_LABEL, effAgent, lightOf, nextVer, outlineColor, renderKey, shadingOf, verLabel, saveSettings, say, settings, styleOf } from "./flow.js";
+import { AGENT_LABEL, effAgent, isAuto, lightOf, nextVer, outlineColor, renderKey, shadingOf, verLabel, saveSettings, say, settings, styleOf } from "./flow.js";
 import { agentPanel, chatEl, chatPublish, inspEl } from "./host.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openFile, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
@@ -23,6 +23,45 @@ export function renderAll() {
 	chatPublish();
 }
 
+// Tab drag: reorder by dragging, like VS Code. The bar is rebuilt on every render, so the drag lives here and on window, not on a tab element.
+// Pointer events, not HTML drag and drop: the window takes native drops for files
+let tabDrag = null; // { id, x0, moved }
+function tabPointerDown(e, id) {
+	tabDrag = { id, x0: e.clientX, moved: false };
+	addEventListener("pointermove", tabPointerMove);
+	addEventListener("pointerup", tabPointerUp);
+	addEventListener("pointercancel", tabPointerUp);
+}
+function tabPointerMove(e) {
+	const g = tabDrag;
+	if (!g) return;
+	if (!g.moved && Math.abs(e.clientX - g.x0) < 5) return;
+	if (!g.moved) (g.moved = true), document.body.classList.add("tab-dragging");
+	// Insert before the first other tab whose middle is right of the pointer
+	const tabs = [...document.querySelectorAll(".tabs .tab")].filter((el) => +el.dataset.id !== g.id);
+	const before = tabs.find((el) => {
+		const r = el.getBoundingClientRect();
+		return e.clientX < r.left + r.width / 2;
+	});
+	const d = S.docs.find((x) => x.id === g.id);
+	if (!d) return tabPointerUp();
+	const rest = S.docs.filter((x) => x !== d);
+	const at = before ? rest.findIndex((x) => x.id === +before.dataset.id) : rest.length;
+	if (S.docs[at] === d) return;
+	rest.splice(at, 0, d);
+	S.docs.splice(0, S.docs.length, ...rest);
+	$(".tabs")?.replaceWith(tabsBar());
+	// Keep the dragged tab in view while the bar scrolls
+	$(`.tabs .tab[data-id="${g.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function tabPointerUp() {
+	if (tabDrag?.moved) document.body.classList.remove("tab-dragging");
+	tabDrag = null;
+	removeEventListener("pointermove", tabPointerMove);
+	removeEventListener("pointerup", tabPointerUp);
+	removeEventListener("pointercancel", tabPointerUp);
+}
+
 // Open file tabs: right of the file explorer, spanning the center image and right chat (one tab = image + chat)
 export function tabsBar() {
 	return h(
@@ -33,7 +72,7 @@ export function tabsBar() {
 			.map((x) =>
 				h(
 					"div",
-					{ className: `tab${x.id === S.active ? " on" : ""}${x.dirty ? " dirty" : ""}`, role: "tab", "aria-selected": String(x.id === S.active), tabindex: "0", title: x.path ?? t("New unsaved file"), onclick: () => activate(x.id), onkeydown: (e) => e.key === "Enter" && activate(x.id) },
+					{ className: `tab${x.id === S.active ? " on" : ""}${x.dirty ? " dirty" : ""}${tabDrag?.moved && tabDrag.id === x.id ? " dragging" : ""}`, role: "tab", "aria-selected": String(x.id === S.active), tabindex: "0", "data-id": x.id, title: x.path ?? t("New unsaved file"), onpointerdown: (e) => e.button === 0 && !e.target.closest(".tab-x") && (tabPointerDown(e, x.id), activate(x.id)), onauxclick: (e) => e.button === 1 && (e.preventDefault(), closeDoc(x)), onkeydown: (e) => e.key === "Enter" && activate(x.id) },
 					x.job ? h("span", { className: "tab-busy", "aria-label": t("Agent working") }) : icon("file", 13),
 					h("span", { className: "tab-name" }, fileName(x)),
 					h("button", { type: "button", className: "tab-x", "aria-label": t("Close {name}", { name: fileName(x) }), title: x.dirty ? t("This file has unsaved changes.") : t("Close"), onclick: (e) => (e.stopPropagation(), closeDoc(x)) }, h("i", { className: "dot" }), icon("x", 12)),
@@ -123,13 +162,11 @@ export function renderApp() {
 	if (!d) return S.closingAll ? put(app) : newDoc({ blank: true });
 	const keep = captureFocus();
 	if ($(".doc", app) && chatEl.isConnected) {
-		// The chat (React) loses scroll and focus if detached, so keep it in place and replace only the rest
+		// The request bar (React) loses focus if detached, so keep it in place and replace only the rest
 		$(".rail", app).replaceWith(toolRail(d));
-		// The inspector (React) loses input focus if moved, so between inspector tabs only the header changes
-		const ex = $(".explorer", app);
-		if (S.leftTab === "inspect" && ex.classList.contains("inspect")) ((ex.hidden = !S.explorer), $(":scope > header", ex).replaceWith(explorerHead()));
-		else ex.replaceWith(explorer());
+		$(".explorer", app).replaceWith(explorer());
 		$(".tabs", app).replaceWith(tabsBar());
+		$(".stage-bar", app).replaceWith(stageBar(d));
 		$(".split", app).classList.toggle("solo", !showCanvas(d));
 		$(".work", app).classList.toggle("exp-open", S.explorer);
 		$(".canvas-area", app).replaceWith(canvasArea(d));
@@ -137,6 +174,7 @@ export function renderApp() {
 		$(".versions", app).replaceWith(versionsPanel(d));
 		$(".agent", app).hidden = S.sideTab !== "agent";
 	} else put(app, docScreen(d));
+	placeInspector(d);
 	restoreFocus(keep);
 	requestAnimationFrame(() => layoutStage(d));
 }
@@ -179,13 +217,16 @@ export function docScreen(d) {
 			"div",
 			{ className: `work${S.explorer ? " exp-open" : ""}` },
 			toolRail(d),
-			explorer(),
 			tabsBar(),
-			h("div", { className: `split${showCanvas(d) ? "" : " solo"}`, ontransitionend: (e) => e.propertyName === "flex-grow" && e.target.classList.contains("canvas-area") && doc() && layoutStage(doc()) }, canvasArea(d), side(d)),
+			stageBar(d),
+			explorer(),
+			h("div", { className: `split${showCanvas(d) ? "" : " solo"}` }, h("div", { className: "canvas-col" }, canvasArea(d), chatEl, h("div", { className: "start-slot" })), side(d)),
 		),
 	);
 }
 
+// A stage can be opened once what it is made from exists, even before it has a result of its own
+const stageOpen = (d, s) => s === "image" || (s === "voxel" ? d.voxel || d.job?.stage === "voxel" : !!d.model || d.versions.length > 0);
 export function stageState(d, s) {
 	if (d.job?.stage === s) return "working";
 	if (s === "image") return d.cands.length ? "done" : "none";
@@ -200,18 +241,58 @@ const voxTools = () => [
 ];
 // Voxel tools only work while the voxel 3D view is visible
 export const voxEditing = (d) => !!d && d.stage === "voxel" && !!d.model && VOX_TOOLS.includes(S.tool);
+// Left toolbox: files on top, then the view tools, then the current stage's own tools (voxel editing in the voxel stage)
 export function toolRail(d) {
 	const tools = [
 		["mark", "pin", t("Mark"), "M", t("Attaches the clicked spot to your feedback.")],
 		["hand", "hand", t("Hand"), "H", t("Drag to move the view.")],
 		["zoom", "zoom", t("Zoom"), "Z", t("Click to zoom in. Alt-click to zoom out.")],
 	];
+	const btn = ([k, ic, name, key, tip], off = false) => h("button", { type: "button", className: `rail-btn${S.tool === k ? " on" : ""}`, "aria-pressed": String(S.tool === k), disabled: off, title: `${name} (${key}) — ${tip}`, "aria-label": name, onclick: () => toggleTool(k) }, icon(ic, 18));
+	const vox = !!d && !d.blank && d.stage === "voxel" && !!d.model;
 	return h(
 		"div",
 		{ className: "rail", role: "toolbar", "aria-label": t("Tools"), "aria-orientation": "vertical" },
-		h("button", { type: "button", className: `rail-btn${S.explorer ? " on" : ""}`, "aria-pressed": String(S.explorer), title: `${t("File explorer")} (${MOD}B)`, "aria-label": t("File explorer"), onclick: toggleExplorer }, icon("folder", 18)),
+		h("button", { type: "button", className: `rail-btn rail-files${S.explorer ? " on" : ""}`, "aria-pressed": String(S.explorer), title: `${t("File explorer")} (${MOD}B)`, "aria-label": t("File explorer"), onclick: toggleExplorer }, icon("folder", 18)),
 		h("div", { className: "rail-sep", role: "separator" }),
-		...tools.map(([k, ic, name, key, tip]) => h("button", { type: "button", className: `rail-btn${S.tool === k ? " on" : ""}`, "aria-pressed": String(S.tool === k), title: `${name} (${key}) — ${tip}`, "aria-label": name, onclick: () => toggleTool(k) }, icon(ic, 18))),
+		...tools.map((x) => btn(x)),
+		vox ? h("div", { className: "rail-sep", role: "separator" }) : null,
+		...(vox ? voxTools().map((x) => btn(x, !!d.job)) : []),
+	);
+}
+
+// Stage bar: the file's three results (reference image → voxel → animation), each a tab; save and export on the right.
+// The dot shows whether a stage has a result; the name of its state is in the tooltip
+// The settings live in the right panel; on the start screen (nothing to show yet) the right panel is hidden
+// and the first settings (palette · view angle · size) sit under the request bar instead
+function placeInspector(d) {
+	const slot = showCanvas(d) ? $("#side-panel-agent") : $(".start-slot");
+	if (slot && inspEl.parentNode !== slot) slot.append(inspEl);
+}
+export function stageBar(d) {
+	if (!d || d.blank || !showCanvas(d)) return h("div", { className: "stage-bar", hidden: true });
+	const v = curVer(d);
+	const info = { image: d.concept != null ? t("Reference image: candidate {n}", { n: d.concept + 1 }) : d.cands.length ? t("Candidates: {n}", { n: d.cands.length }) : "", voxel: d.voxel ? t("Rest pose") : "", anim: v ? `v${v.n} · ${sheetOf(v.src).w}×${sheetOf(v.src).h}` : "" }[d.stage];
+	const STATE = { working: t("In progress"), done: t("Has a result"), none: t("Empty") };
+	return h(
+		"nav",
+		{ className: "stage-bar", "aria-label": t("Stages") },
+		...STAGES.flatMap(([s, name], i) => {
+			const st = stageState(d, s);
+			return [
+				i ? h("span", { className: "stage-arrow", "aria-hidden": "true" }, icon("right", 12)) : null,
+				h(
+					"button",
+					{ type: "button", className: `stage-pill ${st}`, "aria-current": d.stage === s ? "step" : null, disabled: !stageOpen(d, s), title: `${t(name)} · ${STATE[st]} (${i + 1})`, onclick: () => setStage(d, s) },
+					st === "working" ? h("span", { className: "spinner" }) : h("i", { className: "stage-dot", "aria-hidden": "true" }),
+					t(name),
+				),
+			];
+		}),
+		h("span", { className: "ct-info" }, info, d.stage === "anim" && v && renderPending(d) && d.viewing == null ? h("em", { className: "ct-preview", title: t("Settings differ from the current version, so only the first frame is drawn. The other frames are drawn when you make a new version.") }, t("Preview · first frame")) : null),
+		h("span", { className: "grow" }),
+		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
+		h("button", { type: "button", className: d.dirty ? "primary" : "", onclick: () => save(d), disabled: pristine(d), title: `${t("Save")} (${MOD}S)` }, icon("save", 15), t("Save")),
 	);
 }
 
@@ -225,8 +306,6 @@ export function setStage(d, s) {
 // ---------- Center board ----------
 export function canvasArea(d) {
 	if (d.blank) return h("section", { className: "canvas-area", "aria-label": t("No open file") });
-	const v = curVer(d);
-	const info = { image: d.cands.length ? `${t("Candidates: {n}", { n: d.cands.length })}${d.concept != null ? ` · ${t("Reference image: candidate {n}", { n: d.concept + 1 })}` : ""}` : "", voxel: d.voxel ? t("Rest pose") : "", anim: v ? `v${v.n} · ${sheetOf(v.src).w}×${sheetOf(v.src).h}` : "" }[d.stage];
 	const bgs = [
 		["check", t("Checkered background")],
 		["light", t("Gray background (18%)")],
@@ -235,27 +314,6 @@ export function canvasArea(d) {
 	return h(
 		"section",
 		{ className: `canvas-area bg-${d.view.bg} tool-${S.tool}`, "aria-label": t("{stage} view", { stage: t(STAGE_NAME[d.stage]) }) },
-		h(
-			"div",
-			{ className: "canvas-top" },
-			h(
-				"div",
-				{ className: "seg stage-seg", role: "radiogroup", "aria-label": t("View") },
-				...STAGES.map(([s, name], i) => {
-					const st = stageState(d, s);
-					return h(
-						"button",
-						{ type: "button", role: "radio", "aria-checked": String(d.stage === s), className: `stage-btn ${st}`, disabled: st === "none", title: `${t(name)} (${i + 1})`, onclick: () => setStage(d, s) },
-						st === "working" ? h("span", { className: "spinner" }) : st === "done" ? icon("check", 13) : null,
-						t(name),
-					);
-				}),
-			),
-			h("span", { className: "ct-info" }, info, d.stage === "anim" && v && renderPending(d) && d.viewing == null ? h("em", { className: "ct-preview", title: t("Settings differ from the current version, so only the first frame is drawn. The other frames are drawn when you make a new version.") }, t("Preview · first frame")) : null),
-			h("span", { className: "grow" }),
-			h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
-			h("button", { type: "button", className: d.dirty ? "primary" : "", onclick: () => save(d), disabled: pristine(d), title: `${t("Save")} (${MOD}S)` }, icon("save", 15), t("Save")),
-		),
 		h("div", { className: "stage", id: "stage" }, h("div", { className: "stage-inner", id: "stage-inner", style: `transform:translate(${d.view.pan.x}px,${d.view.pan.y}px)` })),
 		// Background and zoom float at the canvas's bottom right
 		h(
@@ -358,7 +416,6 @@ export function spriteBox(d, v, scale, dir, label) {
 	const wrap = h(
 		"div",
 		{ className: "sprite-wrap", style: `width:${m.w * scale}px;height:${m.h * scale}px` },
-		h("i", { className: "floor", style: `width:${m.w * scale * 0.9}px` }),
 		cv,
 		shadingOf(d) === "live" && !v.raw && first.maps ? lightHandle(d, scale) : null,
 		...pinsFor(
@@ -762,17 +819,16 @@ export function sideTabs(d) {
 	return h(
 		"div",
 		{ className: "side-tabs", role: "tablist", "aria-label": t("Right panel") },
-		tab("agent", t("Agent"), d.job ? h("i", { className: "tab-busy", "aria-label": t("Working") }) : null),
-		tab("ver", t("Version"), h("span", { className: "count" }, String(d.versions.length))),
+		tab("agent", t("Settings"), d.job ? h("i", { className: "tab-busy", "aria-label": t("Working") }) : null),
+		tab("ver", t("History"), h("span", { className: "count" }, String(d.versions.length))),
 		h("span", { className: "grow" }),
-		S.sideTab === "agent" && spent ? h("span", { className: "muted small mono", title: t("Usage spent on this file") }, `$${spent.toFixed(2)}`) : null,
+		S.sideTab === "ver" && spent ? h("span", { className: "muted small mono", title: t("Usage spent on this file") }, `$${spent.toFixed(2)}`) : null,
 	);
 }
 
 // ---------- Left: file explorer ----------
 export function toggleExplorer() {
 	S.explorer = !S.explorer;
-	localStorage.setItem("zoetropixel-explorer", S.explorer ? "1" : "0");
 	renderAll();
 }
 export function explorer() {
@@ -787,19 +843,18 @@ export function explorer() {
 	const order = [...dirs.keys()].sort((a, b) => (a === HOME_DIR ? -1 : b === HOME_DIR ? 1 : a.localeCompare(b)));
 	const fresh = S.docs.filter((d) => !d.path && (!q || fileName(d).toLowerCase().includes(q) || (d.brief ?? "").toLowerCase().includes(q)));
 	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search files"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });
-	const inspect = S.leftTab === "inspect";
+	const inspect = false;
 	return h(
 		"aside",
-		{ className: `explorer${inspect ? " inspect" : ""}`, "aria-label": t("Left panel"), hidden: !S.explorer },
+		{ className: "explorer", "aria-label": t("File explorer"), hidden: !S.explorer },
 		splitter("exp"),
 		explorerHead(),
-		inspect ? h("div", { className: "inspector", id: "left-body", role: "tabpanel", "aria-labelledby": "left-tab-inspect" }, inspEl) : null,
-		inspect ? null : h("div", { className: "exp-search" }, icon("zoom", 13), search),
+		h("div", { className: "exp-search" }, icon("zoom", 13), search),
 		inspect
 			? null
 			: h(
 					"div",
-					{ className: "exp-body", id: "left-body", role: "tabpanel", "aria-labelledby": "left-tab-files" },
+					{ className: "exp-body", id: "left-body" },
 					fresh.length ? h("section", { className: "exp-group" }, h("div", { className: "exp-group-head static" }, icon("file", 13), h("span", {}, t("New unsaved file"))), h("ul", {}, ...fresh.map((d) => h("li", {}, expRow({ name: fileName(d), brief: d.brief, doc: d, onclick: () => activate(d.id) }))))) : null,
 					...order.map((dir) => {
 						const closed = S.expClosed.has(dir) && !q;
@@ -838,17 +893,20 @@ export function explorer() {
 	);
 }
 function explorerHead() {
-	const inspect = S.leftTab === "inspect";
-	const tab = (k, label) => h("button", { type: "button", role: "tab", className: "left-tab", id: `left-tab-${k}`, "aria-selected": String(S.leftTab === k), "aria-controls": "left-body", onclick: () => setLeftTab(k) }, label);
 	return h(
 		"header",
 		{},
-		h("div", { className: "left-tabs", role: "tablist", "aria-label": t("Left panel") }, tab("files", t("File")), tab("inspect", t("Inspector"))),
+		h("h2", {}, t("File")),
 		h("span", { className: "grow" }),
-		inspect ? null : h("button", { type: "button", className: "icon small", title: `${t("New")} (${MOD}N)`, "aria-label": t("New"), onclick: () => newDoc() }, icon("plus", 15)),
-		inspect ? null : h("button", { type: "button", className: "icon small", title: `${t("Open a file from another folder")} (${MOD}O)`, "aria-label": t("Open"), onclick: () => openFile() }, icon("open", 15)),
+		h("button", { type: "button", className: "icon small", title: `${t("New")} (${MOD}N)`, "aria-label": t("New"), onclick: () => (closeExplorer(), newDoc()) }, icon("plus", 15)),
+		h("button", { type: "button", className: "icon small", title: `${t("Open a file from another folder")} (${MOD}O)`, "aria-label": t("Open"), onclick: () => (closeExplorer(), openFile()) }, icon("open", 15)),
 	);
 }
+// The file list floats over the work area: picking a file or clicking elsewhere closes it
+export function closeExplorer() {
+	if (S.explorer) toggleExplorer();
+}
+addEventListener("pointerdown", (e) => S.explorer && e.target instanceof Element && !e.target.closest(".explorer, .rail-files, #layer") && closeExplorer());
 export function setLeftTab(k) {
 	S.leftTab = k;
 	localStorage.setItem("zoetropixel-left-tab", k);
@@ -860,11 +918,6 @@ export function voxInspector(d) {
 	return h(
 		"div",
 		{ className: "rp" },
-		h(
-			"div",
-			{ className: "insp-tools", role: "toolbar", "aria-label": t("Voxel editing") },
-			...voxTools().map(([k, ic, name, key, tip]) => h("button", { type: "button", className: "insp-tool", "aria-pressed": String(S.tool === k), disabled: !!d.job, title: `${name} (${key}) — ${tip}`, onclick: () => toggleTool(k) }, icon(ic, 16), h("span", {}, name), h("kbd", {}, key))),
-		),
 		h("h3", {}, t("Paint color")),
 		h("div", { className: "insp-cur" }, h("span", { className: "v3-edit-cur", style: `background:${cur}` }), h("code", {}, cur)),
 		h(
@@ -875,7 +928,8 @@ export function voxInspector(d) {
 		h("div", { className: "rp-actions" }, h("button", { type: "button", disabled: !canUndoVox(d) || !!d.job, title: `${t("Undo voxel edit")} (${MOD}Z)`, onclick: () => undoVoxel(d) }, t("Undo"))),
 	);
 }
-export function expRow({ name, brief, src, info, path, doc: d, onclick }) {
+export function expRow({ name, brief, src, info, path, doc: d, onclick: pick }) {
+	const onclick = () => (closeExplorer(), pick());
 	const active = d && d.id === S.active;
 	return h(
 		"button",
@@ -948,9 +1002,21 @@ export function splitter(k) {
 		},
 	});
 }
+// History: the versions, and between them what was asked and what the agent answered, newest first
+const isTalk = (m) => !isAuto(m) && (m.who === "user" || m.who === "agent" || (m.who === "system" && m.error));
+const plain = (s) => (s ?? "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^#+\s*/gm, "").trim();
+function talkRow(m) {
+	const who = m.who === "user" ? (m.via ? t("Connected agent") : t("Me")) : m.who === "agent" ? t("Agent") : t("Error");
+	return h(
+		"li",
+		{ className: `talk ${m.who}${m.error ? " error" : ""}` },
+		h("div", { className: "talk-head" }, h("b", {}, who), m.stage ? h("span", { className: "talk-stage" }, t(STAGE_NAME[m.stage])) : null, m.marks?.length ? h("span", { className: "talk-stage" }, t("{n} marks", { n: m.marks.length })) : null, h("span", { className: "grow" }), h("time", {}, clock(m.at))),
+		h("p", { className: "selectable" }, plain(m.text)),
+	);
+}
 export function versionsPanel(d) {
-	const rows = [...d.versions].reverse();
 	const viewing = d.viewing ?? d.current;
+	const items = [...d.versions.map((v) => ({ at: v.at, v })), ...d.thread.filter(isTalk).map((m) => ({ at: m.at, m }))].sort((a, b) => b.at - a.at);
 	return h(
 		"section",
 		{ className: "panel versions", role: "tabpanel", id: "side-panel-ver", "aria-labelledby": "side-tab-ver", hidden: S.sideTab !== "ver" },
@@ -958,7 +1024,7 @@ export function versionsPanel(d) {
 			"ol",
 			{ className: "ver-list" },
 			d.job ? h("li", { className: "ver working" }, h("div", { className: "ver-thumb" }, h("span", { className: "spinner" })), h("div", { className: "ver-meta" }, h("b", {}, `v${nextVer(d)}`), h("span", {}, d.job.steps.at(-1)?.label ?? t("Starting")))) : null,
-			...rows.map((v) =>
+			...items.map(({ v, m }) => !v ? talkRow(m) :
 				S.verEdit === v.n
 					? h(
 							"li",
@@ -1000,7 +1066,7 @@ export function versionsPanel(d) {
 							),
 						),
 			),
-			!rows.length && !d.job ? h("li", { className: "muted small empty" }, t("No versions yet.")) : null,
+			!items.length && !d.job ? h("li", { className: "muted small empty" }, t("Nothing yet. Versions and your requests show here.")) : null,
 		),
 	);
 }
@@ -1042,7 +1108,7 @@ async function deleteVersion(d, n) {
 export function restore(d, n) {
 	d.current = n;
 	d.viewing = null;
-	say(d, { who: "user", text: t("Restore version v{n}.", { n }), version: n });
+	say(d, { who: "user", text: t("Restore version v{n}.", { n }), version: n, auto: true });
 	touch(d);
 	renderAll();
 	toast(t("Set v{n} as the current version. The next feedback continues from v{n}.", { n }));

@@ -1,5 +1,6 @@
 // App-wide state, constants, palette library, image keys, small helpers. Imports no other app module
 import { lang, t } from "../i18n/i18n.js";
+import { framePos } from "./sheet.js";
 export const DIRS = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
 export const DIR_NAME = { s: "Front", sw: "Front left", w: "Left", nw: "Back left", n: "Back", ne: "Back right", e: "Right", se: "Front right" };
 export const COMPASS = [["nw", "n", "ne"], ["w", null, "e"], ["sw", "s", "se"]];
@@ -37,10 +38,13 @@ export const ANIM_DESC = {
 	down: "Loses strength and falls to the ground.",
 };
 // Built-in anims use the app's name and description; anims added in chat use the model's (k.anim name · desc)
-export const animLabel = (d, a) => (ANIM_NAME[a] ? t(ANIM_NAME[a]) : (d?.model?.anims?.[a]?.name ?? a));
-export const animDesc = (d, a) => (ANIM_DESC[a] ? t(ANIM_DESC[a]) : (d?.model?.anims?.[a]?.desc ?? ""));
-// Selectable anims: built-ins + anims only the model has
-export const animIds = (d) => [...Object.keys(ANIM_NAME), ...Object.keys(d?.model?.anims ?? {}).filter((a) => !ANIM_NAME[a])];
+// Where an animation's name and description come from: the model, the agent's suggestions for this model
+// (d.animSuggest = [{ id, name, desc }]) or what the user added (d.customAnims = { id: { name, desc } }); old ids fall back to the built-in names
+const animMeta = (d, a) => d?.model?.anims?.[a]?.name ? d.model.anims[a] : (d?.animSuggest?.find((x) => x.id === a) ?? d?.customAnims?.[a] ?? null);
+export const animLabel = (d, a) => animMeta(d, a)?.name ?? (ANIM_NAME[a] ? t(ANIM_NAME[a]) : a);
+export const animDesc = (d, a) => animMeta(d, a)?.desc || (ANIM_DESC[a] ? t(ANIM_DESC[a]) : "");
+// Selectable anims: what the model has, what the agent suggested for it, what the user added, and what is selected
+export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? {}), ...(d?.animSuggest ?? []).map((x) => x.id), ...Object.keys(d?.customAnims ?? {}), ...(d?.anims ?? [])])];
 export const STAGES = [["image", "Image"], ["voxel", "Voxel"], ["anim", "Animation"]];
 export const STAGE_NAME = Object.fromEntries(STAGES);
 export let HOME_DIR = ""; // Documents/ZoetroPixel (set at startup)
@@ -52,7 +56,9 @@ export const ENGINE_KEY = "zoetropixel-export-engine";
 export const BUILTIN_PALETTES = [
 	{ id: "pico8", name: "PICO-8", origin: "PICO-8 default palette (Lexaloffle)", colors: ["#000000", "#1d2b53", "#7e2553", "#008751", "#ab5236", "#5f574f", "#c2c3c7", "#fff1e8", "#ff004d", "#ffa300", "#ffec27", "#00e436", "#29adff", "#83769c", "#ff77a8", "#ffccaa"] },
 	{ id: "sweetie16", name: "Sweetie 16", origin: "GrafxKid (Lospec)", colors: ["#1a1c2c", "#5d275d", "#b13e53", "#ef7d57", "#ffcd75", "#a7f070", "#38b764", "#257179", "#29366f", "#3b5dc9", "#41a6f6", "#73eff7", "#f4f4f4", "#94b0c2", "#566c86", "#333c57"] },
-	{ id: "db16", name: "DawnBringer 16", origin: "DawnBringer (Lospec)", colors: ["#140c1c", "#442434", "#30346d", "#4e4a4e", "#854c30", "#346524", "#d04648", "#757161", "#597dce", "#d27d2c", "#8595a1", "#6daa2c", "#d2aa99", "#6dc2ca", "#dad45e", "#deeed6"] },
+	{ id: "endesga32", name: "Endesga 32", origin: "ENDESGA (Lospec)", colors: ["#be4a2f", "#d77643", "#ead4aa", "#e4a672", "#b86f50", "#733e39", "#3e2731", "#a22633", "#e43b44", "#f77622", "#feae34", "#fee761", "#63c74d", "#3e8948", "#265c42", "#193c3e", "#124e89", "#0099db", "#2ce8f5", "#ffffff", "#c0cbdc", "#8b9bb4", "#5a6988", "#3a4466", "#262b44", "#181425", "#ff0044", "#68386c", "#b55088", "#f6757a", "#e8b796", "#c28569"] },
+	{ id: "resurrect64", name: "Resurrect 64", origin: "Kerrie Lake (Lospec)", colors: ["#2e222f", "#3e3546", "#625565", "#966c6c", "#ab947a", "#694f62", "#7f708a", "#9babb2", "#c7dcd0", "#ffffff", "#6e2727", "#b33831", "#ea4f36", "#f57d4a", "#ae2334", "#e83b3b", "#fb6b1d", "#f79617", "#f9c22b", "#7a3045", "#9e4539", "#cd683d", "#e6904e", "#fbb954", "#4c3e24", "#676633", "#a2a947", "#d5e04b", "#fbff86", "#165a4c", "#239063", "#1ebc73", "#91db69", "#cddf6c", "#313638", "#374e4a", "#547e64", "#92a984", "#b2ba90", "#0b5e65", "#0b8a8f", "#0eaf9b", "#30e1b9", "#8ff8e2", "#323353", "#484a77", "#4d65b4", "#4d9be6", "#8fd3ff", "#45293f", "#6b3e75", "#905ea9", "#a884f3", "#eaaded", "#753c54", "#a24b6f", "#cf657f", "#ed8099", "#831c5d", "#c32454", "#f04f78", "#f68181", "#fca790", "#fdcbb0"] },
+	{ id: "slso8", name: "SLSO8", origin: "Luis Miguel Maldonado (Lospec)", colors: ["#0d2b45", "#203c56", "#544e68", "#8d697a", "#d08159", "#ffaa5e", "#ffd4a3", "#ffecd6"] },
 ].map((p) => ({ ...p, builtin: true }));
 export const PAL_KEY = "zoetropixel-palettes";
 export const myPalettes = JSON.parse(localStorage.getItem(PAL_KEY) ?? "[]");
@@ -62,7 +68,6 @@ export const paletteById = (id) => library().find((p) => p.id === id) ?? null;
 export const palCopy = (p) => (p ? { id: p.id, name: p.name, colors: [...p.colors] } : null);
 export let palSeq = Date.now();
 export const nextPalSeq = () => ++palSeq;
-export const EXAMPLES = ["Mysterious adventurer", "Small slime", "Skeleton archer", "Treasure chest"];
 export const PANEL_STAGE = { cands: "image", voxel: "voxel", sprite: "anim", anim: "anim" };
 export const EXT = { pix: ".pix", png: ".png", gif: ".gif" };
 export const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
@@ -104,7 +109,9 @@ export function drawFrame(cv, src, idx, scale) {
 	ctx.clearRect(0, 0, cv.width, cv.height);
 	const im = img(src);
 	cv._want = `${src}|${idx}|${scale}`;
-	if (im?.complete) ctx.drawImage(im, idx * m.w, 0, m.w, m.h, 0, 0, m.w * scale, m.h * scale);
+	const p = framePos(m, idx);
+	// complete is also true for a broken image, which drawImage rejects: draw nothing then
+	if (im?.complete) im.naturalWidth && ctx.drawImage(im, p.x, p.y, m.w, m.h, 0, 0, m.w * scale, m.h * scale);
 	// A just-made version is still loading its images: redraw once loaded (unless another image was drawn meanwhile)
 	else im?.addEventListener("load", () => cv._want === `${src}|${idx}|${scale}` && drawFrame(cv, src, idx, scale), { once: true });
 }
@@ -173,7 +180,7 @@ export const clock = (t) => new Date(t).toLocaleTimeString(lang, { hour: "2-digi
 export const secs = (ms) => (ms < 60000 ? t("{s}s", { s: Math.round(ms / 1000) }) : t("{m}m {s}s", { m: Math.floor(ms / 60000), s: Math.round((ms % 60000) / 1000) }));
 export const kbd = (k) => h("kbd", {}, k);
 
-export const S = { docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: localStorage.getItem("zoetropixel-explorer") !== "0", expQuery: "", expClosed: new Set(), leftTab: localStorage.getItem("zoetropixel-left-tab") ?? "files", dragging: false, verEdit: null };
+export const S = { docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: false, expQuery: "", expClosed: new Set(), leftTab: localStorage.getItem("zoetropixel-left-tab") ?? "files", dragging: false, verEdit: null };
 export const doc = () => S.docs.find((d) => d.id === S.active) ?? null;
 // Anims in a version's sheet (empty for a still): shows what was actually drawn, not what settings chose
 export function verAnims(src) {

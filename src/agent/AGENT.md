@@ -33,16 +33,17 @@ export default function build(k) {
 }
 ```
 
-- Coordinates: one cell = integer (x, y, z). **y up** (soles at y = 0), **z+ front** (face side), x+ is screen right when seen from the front.
-- Make the model as many cells tall as the sprite height (`height` px). One cell becomes roughly 1px. So at small heights you need pixel art judgment: big chunks · clear color boundaries · 1–2 cell eyes. A big head (chibi proportions) reads well at small heights.
-- Pick colors from the `job.json` palette (`k.c(index)`). If the palette is empty, use any hex. When drawn, lit faces keep their color, faces turned away become a similar darker color from the palette, and an outline (palette index 0) is added outside.
+- Coordinates: one cell = integer (x, y, z). **y up** (the bottom at y = 0), **z+ front** (face side), x+ is screen right when seen from the front.
+- Make the model as many cells tall as the sprite height (`height` px). One cell becomes roughly 1px. So at small heights you need pixel art judgment: big chunks · clear color boundaries.
+- Make what the description and the reference image show, as they are. Do not add anything they do not have.
+- Pick colors from the `job.json` palette (`k.c(index)`). If the palette is empty, use any hex. When drawn, lit faces keep their color, faces turned away become a similar darker color from the palette, and an outline (the darkest palette color) is added outside.
 - Where two different parts touch, one line of outline is drawn on the part that is more than 0.5 cells further back. There are no lines within the same part.
 
 ### Splitting into layers
 1. First look at the reference image, write a "layer list" from front to back (part name · parent · color · rough size), and save it as `layers.md`.
 2. Part = a chunk separated by lines or moving on its own. Small patterns within a part (buckles · rim colors · patterns) are painted as color. Very small chunks such as a one-cell hand are not separate parts; leave them as color on the part they are attached to.
 3. An upper layer must be at least 1 cell in front of (outside) the layer below for a line to appear. Each cell belongs to one part only (define layers as functions in front-to-back order and fill with "the layer that claims a cell first owns it", and nothing overlaps). Bands · straps on the surface are best defined as "a shell 1 cell outside the surface of the layer below".
-4. Pivots go at the joints (shoulders · hips · neck). Parts that follow along are children of the body.
+4. Pivots go at the joints. Parts that follow along are children of the main part.
 5. To read at small heights: at a 30° view, 1-cell-tall bands often disappear, so make rims · bands 2 cells and eyes about 1×3. Carve holes (eye sockets · faces) from the front face per row of cells instead of at a fixed depth.
 - Animation names: `idle` (standing, about breathing) · `walk` (walking) · `run` · `attack` · `hit` · `down`. 4–8 frames, with start and end joining in a loop.
 - New animations: if the user asks in chat for an animation not listed above (e.g. a spin slash), add `k.anim("spin_slash", { frames: 8, fps: 12, name: "Spin Slash", desc: "Holds the blade out to the side and spins once in place, slashing." }, (t, i) => ...)` with an id of lowercase English letters · underscores. `name` is what the user called it, `desc` is one sentence on what the motion is (if the user did not describe it, write one and mention it in your reply). The app shows these two as the animation chip's name · description. Do not use the default ids above for new animations. Even a one-shot animation returns from its end pose to its start pose so it loops.
