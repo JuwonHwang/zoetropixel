@@ -1,0 +1,411 @@
+// Bridge between the chat panel (React) and the app: doc view the panel reads (docVM) · actions the panel calls (chatHost)
+import * as io from "./io.js";
+import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
+import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
+import { ASSETS, VIEW_PRESETS, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXAMPLES, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
+import { claimBlank, curVer, prevVer, touch } from "./files.js";
+import { RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
+import { rendererName, rendererPart, rerender, revertRender, setPreset, shadingPart } from "./render-panel.js";
+import { anglesChanged, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
+import { AGENT_LABEL, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, askPalette, askedPanel, confirmPalette, confirmSize, confirmView, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, setupPaletteSay, setupSizeSay, setupViewSay, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob } from "./flow.js";
+import { renderAll, setStage, side, voxInspector } from "./view.js";
+import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
+import { t } from "../i18n/i18n.js";
+
+const previewCache = { model: null, key: "", list: [] };
+// Only the table values (names) are in the UI language
+const tr = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, t(v)]));
+// Built-in palette names and sources show in the UI language. User palette names stay as written
+const shownPalette = (p) => (BUILTIN_PALETTES.includes(p) ? { ...p, name: t(p.name), origin: t(p.origin) } : p);
+export const chatEl = h("div", { className: "chat-host" });
+// React root for the inspector (left column): moved, not recreated, when the explorer redraws, to keep its state
+export const inspEl = h("div", { className: "insp-host" });
+export function agentPanel() {
+	return h("section", { className: "panel agent", role: "tabpanel", id: "side-panel-agent", "aria-labelledby": "side-tab-agent", hidden: S.sideTab !== "agent" }, chatEl);
+}
+export const chatSubs = new Set();
+export let chatSnap = null;
+// Anim pipeline: per stage, whether it differs from the current version · anims missing from the model (the agent must make them)
+const PIPE_NAME = { anim: "Animation", frames: "Frames", view: "View angle", render: "Renderer", shade: "Shading" };
+const optOf = (style) => ({ ...RENDER_DEFAULTS, ...rendererOpt(style) });
+function pipeState(d) {
+	const spec = specOf(d) ?? {};
+	const [specStyle, specLight] = spec.render ? JSON.parse(spec.render) : [spec.renderer ?? "app", null];
+	const has = d.versions.length > 0;
+	const steps = {
+		anim: has && [...d.anims].sort().join() !== [...specAnims(d)].sort().join(),
+		frames: has && (spec.frames ?? "null") !== framesKey(d),
+		view: has && ((spec.elev != null && spec.elev !== d.elev) || anglesChanged(d)),
+		// Shading bands live in renderer settings but are edited in the shading stage, so count them there
+		render: has && JSON.stringify({ ...optOf(specStyle), bands: 0 }) !== JSON.stringify({ ...optOf(styleOf(d)), bands: 0 }),
+		shade: has && (JSON.stringify(specLight ?? null) !== JSON.stringify(lightOf(d)) || optOf(specStyle).bands !== optOf(styleOf(d)).bands),
+	};
+	const pending = has && redoList(d).includes("sprite");
+	return { steps, other: pending && !Object.values(steps).some(Boolean), pending, next: nextVer(d), shading: shadingOf(d), missing: d.model ? d.anims.filter((a) => !d.model.anims?.[a]) : [], inModel: Object.keys(d.model?.anims ?? {}) };
+}
+export const chatHost = {
+	subscribe: (fn) => (chatSubs.add(fn), () => chatSubs.delete(fn)),
+	get: () => chatSnap,
+	send: (text) => {
+		const d = doc();
+		if (!d) return;
+		d.draft = text;
+		send(d);
+	},
+	cancel: () => doc() && stopJob(doc()),
+	view: (n) => {
+		const d = doc();
+		if (!d.versions.some((v) => v.n === n)) return toast(t("v{n} was deleted.", { n }));
+		d.viewing = n === d.current ? null : n;
+		d.stage = "anim";
+		renderAll();
+	},
+	removeMark: (i) => (doc().marks.splice(i, 1), renderAll()),
+	clearMarks: () => ((doc().marks = []), renderAll()),
+	setTarget: (k) => ((doc().target = k), renderAll()),
+	setDraft: (t) => doc() && (doc().draft = t),
+	// Mood only before creating. View, height and palette can change after; affected stages rebuild via the redo button
+	set: (k, v) => {
+		const d = doc();
+		if (!d || d.job) return;
+		// Remember the height the voxels were fitted to: changing height alone doesn't refit; the button below does
+		if (k === "height" && d.voxel && d.fitHeight == null) d.fitHeight = d.height;
+		d[k] = v;
+		if (k === "angles") d.dirs = v.length;
+		if (k === "height" || k === "angles") d.spriteSet = true;
+		touch(d);
+		renderAll();
+	},
+	// View preset: changes view and directions together. custom only changes the label; values come from the sliders and voxel-stage directions
+	setViewPreset: (k, turn) => {
+		const d = doc();
+		if (!d || d.job) return;
+		d.viewPreset = k;
+		if (k === "side" && turn != null) d.sideTurn = turn;
+		const p = VIEW_PRESETS[k];
+		if (p) (d.elev = p.elev), (d.angles = p.angles(d.sideTurn ?? 15)), (d.dirs = d.angles.length), (d.spriteSet = true);
+		touch(d);
+		renderAll();
+	},
+	toggleAnim: (a) => {
+		const d = doc();
+		if (!d || d.job) return;
+		d.anims = d.anims.includes(a) ? d.anims.filter((x) => x !== a) : [...d.anims, a];
+		touch(d);
+		renderAll();
+	},
+	// Duration · fps: anim null = fps for all anims; v null clears the override
+	setTiming: (anim, key, v) => {
+		const d = doc();
+		if (!d || d.job || !d.modelSrc) return;
+		const f = { fps: d.frames?.fps ?? null, per: structuredClone(d.frames?.per ?? {}) };
+		v = v == null || !Number.isFinite(v) || v <= 0 ? null : key === "fps" ? Math.max(1, Math.min(60, Math.round(v))) : Math.max(0.05, Math.min(10, Math.round(v * 100) / 100));
+		if (anim == null) f.fps = v;
+		else {
+			const o = { ...f.per[anim], [key]: v };
+			if (v == null) delete o[key];
+			if (Object.keys(o).length) f.per[anim] = o;
+			else delete f.per[anim];
+		}
+		d.frames = f.fps == null && !Object.keys(f.per).length ? null : f;
+		touch(d);
+		const want = JSON.stringify(d.frames);
+		buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null)
+			.then((m) => JSON.stringify(d.frames) === want && ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll()))
+			.catch((err) => toast(err.message ?? String(err)));
+		renderAll();
+	},
+	setStill: () => {
+		const d = doc();
+		if (!d || d.job) return;
+		d.anims = [];
+		touch(d);
+		renderAll();
+	},
+	confirmPalette: () => doc() && confirmPalette(doc()),
+	create: () => doc() && confirmView(doc()),
+	confirmSize: () => doc() && confirmSize(doc()),
+	// Engine override for this doc only (null = app default)
+	setEngine: (kind, value) => {
+		const d = doc();
+		if (!d || d.job) return;
+		d.engineOverride = { ...d.engineOverride, [kind]: value ?? undefined };
+		if (value === null) delete d.engineOverride[kind];
+		touch(d);
+		renderAll();
+	},
+	toggleAngle: (a) => {
+		const d = doc();
+		if (!d || d.job) return;
+		const has = d.angles.includes(a);
+		if (has && d.angles.length <= 1) return;
+		d.angles = has ? d.angles.filter((x) => x !== a) : [...d.angles, a].sort((x, y) => x - y);
+		d.dirs = d.angles.length;
+		d.spriteSet = true;
+		touch(d);
+		renderAll();
+	},
+	makeSprite: () => {
+		const d = doc();
+		if (d && !d.job && d.voxel && (d.phase === "sprite" || d.versions.length)) startAnim(d);
+	},
+	pickCand: (i) => {
+		const d = doc();
+		d.candSel = i === d.concept ? null : i;
+		setStage(d, "image");
+	},
+	chooseCand: (i) => doc() && !doc().job && startVoxel(doc(), i),
+	approveVoxel: () => {
+		const d = doc();
+		if (!d || d.job || d.phase !== "voxel") return;
+		if (d.fitHeight != null && d.fitHeight !== d.height) return refitVoxel(d);
+		openSprite(d);
+	},
+	// Per-renderer thumbnail of the current model at 45° (not redrawn while model · palette · view · height are unchanged)
+	openExport: () => doc() && openExport(doc()),
+	inspectorPart: (part) => {
+		const d = doc();
+		if (!d) return document.createElement("div");
+		return part === "renderer" ? rendererPart(d) : part === "shading" ? shadingPart(d) : voxInspector(d);
+	},
+	// Rebuild stages affected by changed settings
+	// Run the pipeline: the agent if the model lacks an anim or it's the first version, else the app redraws directly
+	pipeRun: () => {
+		const d = doc();
+		if (!d || d.job || !d.voxel) return;
+		const p = pipeState(d);
+		if (!d.versions.length || p.missing.length) return startAnim(d);
+		const names = Object.entries(p.steps).filter(([, x]) => x).map(([k]) => t(PIPE_NAME[k]));
+		if (!rerender(d, names.length ? t("{steps} changed", { steps: names.join(" · ") }) : null)) startAnim(d);
+	},
+	pipeRevert: () => {
+		const d = doc();
+		if (!d || d.job || !d.versions.length) return;
+		d.anims = [...specAnims(d)];
+		const spec = specOf(d);
+		if (spec?.angles) (d.angles = [...spec.angles]), (d.dirs = d.angles.length), (d.viewPreset = spec.viewPreset ?? d.viewPreset);
+		const frames = JSON.parse(spec?.frames ?? "null");
+		if (JSON.stringify(frames) !== JSON.stringify(d.frames ?? null)) {
+			d.frames = frames;
+			buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null).then((m) => ((d._voxKeep = m), (d.model = m), renderAll()));
+		}
+		revertRender(d);
+	},
+	redo: (what) => {
+		const d = doc();
+		if (!d || d.job) return;
+		if (what === "refit") return refitVoxel(d);
+		// If the model has every anim, just redraw without the agent
+		if (what === "sprite") return d.voxel && (rerender(d) || startAnim(d));
+		if (what === "cands") return redrawCands(d, t("I changed the palette. Draw more candidates with the new palette."));
+	},
+	setTurn: (dir) => ((doc().view.turn = DIRS.indexOf(dir)), setStage(doc(), "voxel")),
+	exSet: (k, v) => {
+		const d = doc();
+		if (!d?.ex) return;
+		d.ex[k] = v;
+		if (k === "engine") localStorage.setItem(ENGINE_KEY, v);
+		// Until the name is edited by hand, it follows the suggested name when engine or version changes
+		if (k === "name") d.ex.auto = false;
+		else if (d.ex.auto && (k === "engine" || k === "ver")) d.ex.name = exportNames(d, d.ex)[0];
+		// Normal-map lighting needs unshaded color as the base: turning on the normal map turns it on too
+		if (k === "normal" && v) d.ex.albedo = true;
+		checkExport(d);
+		renderAll();
+	},
+	exPickDir: () => doc() && pickGameDir(doc()),
+	exClose: () => closeExport(doc()),
+	exToggleAnim: (a) => {
+		const e = doc()?.ex;
+		if (!e) return;
+		e.anims = e.anims.includes(a) ? e.anims.filter((x) => x !== a) : [...e.anims, a];
+		renderAll();
+	},
+	exRun: () => doc() && runExport(doc()),
+	// Palettes
+	usePalette: (p) => {
+		const d = doc();
+		if (!d || d.job) return;
+		// Use the original names of built-in and current palettes so translated display names don't end up in the doc
+		const orig = BUILTIN_PALETTES.find((x) => x.id === p.id) ?? (d.palette && p.id === d.palette.id && p.colors.join() === d.palette.colors.join() ? d.palette : null);
+		d.palette = palCopy(orig ? { ...p, name: orig.name } : p);
+		touch(d);
+		// Voxel colors are palette indices, so rebuild the model with the new palette (a few ms)
+		if (d.modelSrc) buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null).then((m) => ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll())).catch((err) => toast(t("Could not build the voxel model with the new palette: {err}", { err: err.message ?? err })));
+		renderAll();
+	},
+	savePalette: (p) => {
+		const colors = p.colors.filter((c) => /^#[0-9a-f]{6}$/.test(c));
+		const name = p.name.trim() || t("Untitled palette");
+		const i = myPalettes.findIndex((x) => x.id === p.id);
+		const out = { id: i >= 0 ? p.id : `my-${nextPalSeq()}`, name, colors };
+		if (i >= 0) myPalettes[i] = out;
+		else myPalettes.push(out);
+		savePalettes();
+		// If the current doc uses this palette, update its copy too
+		const d = doc();
+		if (d && !d.created && d.palette?.id === out.id) (d.palette = palCopy(out)), touch(d);
+		renderAll();
+		return out;
+	},
+	deletePalette: (id) => {
+		const i = myPalettes.findIndex((x) => x.id === id);
+		if (i < 0) return;
+		myPalettes.splice(i, 1);
+		savePalettes();
+		renderAll();
+	},
+	importPalette: async (path) => {
+		const p = path ?? (await io.pickPaletteFile());
+		if (!p) return null;
+		try {
+			return parsePaletteFile(await io.readText(p), p);
+		} catch (err) {
+			toast(t("Could not import: {err}", { err: err.message ?? err }));
+			return null;
+		}
+	},
+	paletteFromImage: async (n, path) => {
+		const p = path ?? (await io.pickImage());
+		if (!p) return null;
+		try {
+			const bmp = await createImageBitmap(new Blob([await io.readBytes(p)]));
+			const cv = Object.assign(document.createElement("canvas"), { width: bmp.width, height: bmp.height });
+			const ctx = cv.getContext("2d", { willReadFrequently: true });
+			ctx.drawImage(bmp, 0, 0);
+			const colors = extractColors(ctx.getImageData(0, 0, cv.width, cv.height).data, n);
+			if (!colors.length) throw new Error(t("The image has no opaque pixels."));
+			return { name: p.split(/[\\/]/).pop().replace(/\.[^.]+$/, ""), colors };
+		} catch (err) {
+			toast(t("Could not extract colors from the image: {err}", { err: err.message ?? err }));
+			return null;
+		}
+	},
+	paletteFromFile: async (n, path) => {
+		const p = path ?? (await io.pickPaletteSource());
+		if (!p) return null;
+		return /\.(gpl|hex|txt)$/i.test(p) ? chatHost.importPalette(p) : chatHost.paletteFromImage(n, p);
+	},
+	parseHex: (text) => parseHexList(text),
+	exportPalette: async (p) => {
+		const path = await io.pickPaletteSave(`${HOME_DIR}/${p.name.replace(/[\\/:*?"<>|]/g, "_")}.gpl`);
+		if (!path) return;
+		try {
+			await io.writeText(path, /\.hex$/i.test(path) ? toHexFile(p.colors) : toGpl(p.name, p.colors));
+			toast(t("Exported: {path}", { path }));
+		} catch (err) {
+			toast(t("Could not export: {err}", { err }));
+		}
+	},
+};
+// Doc state the panel reads
+export function docVM(d) {
+	const v = curVer(d);
+	const p = prevVer(d);
+	const e = d.ex;
+	let summary = "", exMaps = false;
+	if (e) {
+		const ev = d.versions.find((x) => x.n === e.ver) ?? v;
+		exMaps = !!ev.maps;
+		const nd = exportDirs(d).length;
+		const frames = e.anims.length ? e.anims.reduce((s, a) => s + animLen(ev.src, a) * nd, 0) : nd;
+		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }).map((f) => f.split("/").pop());
+		summary = `${files.join(" + ")} · ${sheetOf(ev.src).w}×${sheetOf(ev.src).h} · ${t("{n} frames", { n: frames })}`;
+	}
+	return {
+		created: !!d.created,
+		setupStep: d.setupStep ?? null,
+		phase: d.phase ?? null,
+		elev: d.elev,
+		viewPreset: presetOf(d).k,
+		sideTurn: presetOf(d).turn ?? d.sideTurn ?? 15,
+		hasVersion: d.versions.length > 0,
+		suggest: d.suggest ?? null,
+		angles: d.angles,
+		palette: d.palette ? { ...d.palette, name: t(d.palette.name) } : null,
+		height: d.height,
+		dirs: d.dirs,
+		anims: d.anims,
+		animNames: Object.fromEntries(animIds(d).map((a) => [a, animLabel(d, a)])),
+		animDescs: Object.fromEntries(animIds(d).map((a) => [a, animDesc(d, a)])),
+		frames: { fps: d.frames?.fps ?? null, per: d.frames?.per ?? {}, base: Object.fromEntries(Object.entries(d.model?.anims ?? {}).map(([k, a]) => [k, a.base ?? { frames: a.frames.length, fps: a.fps }])) },
+		dirNames: tr(DIR_NAME),
+		stage: d.stage,
+		jobStage: d.job?.stage ?? null,
+		cands: d.cands.map((i) => ({ i, url: ASSETS.get(candKey(i, d))?.url ?? "" })),
+		generating: !!d.generating,
+		candTarget: d.candTarget ?? 4,
+		refit: d.fitHeight != null && d.fitHeight !== d.height,
+		redo: redoList(d),
+		pipe: pipeState(d),
+		renderer: d.renderer ?? "app",
+		rendererName: rendererName(d),
+		reached: reachedPanels(d),
+		engine: { agent: effAgent(d), image: effEngine(d), agentDefault: settings.agent, imageDefault: settings.engine, agentOverride: d.engineOverride?.agent ?? null, imageOverride: d.engineOverride?.engine ?? null, agents: withInstall(AGENT_LABEL), images: withInstall(ENGINE_NAMES) },
+		concept: d.concept,
+		sel: d.candSel ?? d.concept ?? d.cands[0] ?? null,
+		why: d.why,
+		voxel: !!d.voxel,
+		turn: DIRS[d.view.turn],
+		has3d: !!d.model,
+		versions: d.versions.map((x) => ({ n: x.n, note: verLabel(x) })),
+		current: d.current,
+		shown: v ? { n: v.n, src: v.src, len: animLen(v.src, d.view.anim), ms: sheetOf(v.src).ms[0], anims: verAnims(v.src) } : null,
+		prev: p?.n ?? null,
+		view: { anim: d.view.anim, dir: d.view.dir, all: d.view.all, compare: d.view.compare, playing: d.view.playing },
+		ex: e ? { ...e, names: exportNames(d, e), ext: e.engine === "godot" ? ".png · .tres" : EXT[e.fmt], maps: exMaps, warn: !!e.exists, summary, dirNames: exportDirs(d).map((x) => dirLabel(x.angle)), skipped: d.angles.length - exportDirs(d).length } : null,
+	};
+}
+export function chatPublish() {
+	const d = S.quit ? null : doc();
+	chatSnap = d
+		? {
+				id: d.id,
+				thread: [...d.thread],
+				job: d.job ? { started: d.job.started, steps: [...d.job.steps], cancellable: !d.job.quick } : null,
+				marks: [...d.marks],
+				target: d.target,
+				draft: d.draft,
+				hasVersion: d.versions.length > 0,
+				current: d.current,
+				placeholder: d.created ? t("Changes to make") : d.setupStep === "palette" ? t("Describe the palette (e.g. PICO-8, dark forest 12 colors, free)") : d.setupStep === "view" ? t("Describe the view angle (e.g. side view, top-down, 45 degrees)") : d.setupStep === "size" ? t("Height as a number (e.g. 32)") : t("What should we make?"),
+				examples: EXAMPLES.map((x) => t(x)),
+				library: library().map(shownPalette),
+				doc: docVM(d),
+			}
+		: null;
+	for (const f of chatSubs) f();
+}
+export const canSend = (d) => !!d.draft.trim() || ((d.versions.length > 0 || d.phase === "voxel" || d.phase === "sprite") && d.marks.length > 0);
+export function send(d) {
+	if (!canSend(d)) return;
+	if (d.job) return toast(t("The agent is working. Send after it finishes."));
+	claimBlank(d);
+	const text = d.draft.trim();
+	// Before creating: the message becomes the brief, and the agent opens creation settings
+	if (!d.created) {
+		if (d.setupStep === "palette") return setupPaletteSay(d, text);
+		if (d.setupStep === "view") return setupViewSay(d, text);
+		if (d.setupStep === "size") return setupSizeSay(d, text);
+		d.brief = text;
+		d.draft = "";
+		say(d, { who: "user", text });
+		askPalette(d);
+		touch(d);
+		return renderAll();
+	}
+	const ask = d.marks.length ? null : askedPanel(text);
+	if (ask === "export" && !d.versions.length) return toast(t("There is no version to export."));
+	if (ask) {
+		d.draft = "";
+		say(d, { who: "user", text });
+		if (ask === "export") return openExport(d);
+		openPanel(d, ask);
+		return setStage(d, PANEL_STAGE[ask]);
+	}
+	// On the pick turn, a number like "2", "#2" or "candidate 3" (Korean forms too) picks that candidate (fake: keyword match)
+	const pick = d.phase === "pick" && !d.marks.length && /^(?:후보\s*|candidate\s*|#)?(\d{1,2})\s*(?:번|번째)?(?:으로|로)?(?:\s*(?:해|할게|하자|골라|고를게|선택))?[.!]?$/.exec(text);
+	if (pick && d.cands.includes(+pick[1] - 1)) return (d.draft = ""), startVoxel(d, +pick[1] - 1);
+	if (d.phase) return startStepFeedback(d);
+	startFeedback(d);
+}
