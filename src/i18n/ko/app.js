@@ -65,7 +65,7 @@ export default {
 	"The agent is working. Send after it finishes.": "에이전트가 작업 중이다. 끝난 뒤 보낸다.",
 	"{path}: Not a project file (.zpx).": "{path}: 작업 파일 (.zpx) 형식이 아니다.",
 	"Could not open: {err}": "열지 못했다: {err}",
-	"Could not rebuild the voxel model: {err}": "복셀 모델을 다시 만들지 못했다: {err}",
+	"Could not rebuild the 3D model: {err}": "3D 모델을 다시 만들지 못했다: {err}",
 	"Untitled {n}": "제목 없음 {n}",
 	"Sprite project file": "스프라이트 작업 파일",
 	"Palette": "팔레트",

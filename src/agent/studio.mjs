@@ -1,11 +1,11 @@
-// Tool the agent runs in its work folder: voxel model check · preview images
+// Tool the agent runs in its work folder: voxel or mesh model check · preview images (job.json method)
 //   node tools/studio.mjs check            builds model.mjs and prints size · parts · animations · warnings
 //   node tools/studio.mjs preview [anim]   writes a per-direction preview to preview.png (preview-<anim>.png for an animation)
 import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { buildModel, modelStats, render, restHeight, renderSheet } from "./voxel.js";
+import { buildAny, modelStats, render, restHeight, renderSheet } from "./voxel.js";
 
 const job = JSON.parse(readFileSync("job.json", "utf8"));
 const palette = job.palette?.length ? job.palette : null;
@@ -32,7 +32,7 @@ const sheetCells = (sheet) =>
 async function load() {
 	const mod = await import(`${pathToFileURL(resolve("model.mjs")).href}?t=${Date.now()}`);
 	if (typeof mod.default !== "function") throw new Error("model.mjs does not export default function build(k)");
-	return buildModel(mod.default, palette ?? [], mod.edits, job.frames ?? null);
+	return buildAny(job.method ?? "voxel", mod.default, palette ?? [], mod.edits, job.frames ?? null);
 }
 
 // ---------- PNG ----------
@@ -93,17 +93,18 @@ try {
 	const st = modelStats(m);
 	if (cmd === "check" || !cmd) {
 		const warn = [];
-		if (!st.voxels) warn.push("There are no voxels");
+		const mesh = !!m.mesh, unit = mesh ? "units" : "cells", any = mesh ? st.triangles : st.voxels;
+		if (!any) warn.push(mesh ? "There are no shapes" : "There are no voxels");
 		const want = job.height;
-		if (want && Math.abs(st.size[1] - want) > Math.max(2, want * 0.15)) warn.push(`Height is ${st.size[1]} cells. Make it about ${want} cells to match the sprite height of ${want}px`);
+		if (want && Math.abs(st.size[1] - want) > Math.max(2, want * 0.15)) warn.push(`Height is ${st.size[1]} ${unit}. Make it about ${want} ${unit} to match the sprite height of ${want}px`);
 		if (job.stage !== "model") for (const a of job.anims ?? []) if (!m.anims[a]) warn.push(`Animation "${a}" is missing`);
-		for (const p of m.parts) if (!p.voxels.length) warn.push(`Part ${p.name} is empty`);
+		for (const p of m.parts) if (!(mesh ? p.tris.length : p.voxels.length)) warn.push(`Part ${p.name} is empty`);
 		if (m.skipped.length) warn.push(`edits refers to parts that do not exist: ${[...new Set(m.skipped.map((e) => e[0]))].join(", ")} (those cells were not applied. Move them to the new part names · coordinates)`);
 		if (palette) {
 			const off = m.colors.filter((c) => !palette.includes(c));
 			if (off.length) warn.push(`Colors not in the palette: ${off.join(" ")} (they become the nearest palette color when drawn)`);
 		}
-		if (cell && st.voxels)
+		if (cell && any)
 			for (const o of overflow(m)) warn.push(`${o.tag}: ${o.frames} frame(s) reach up to ${o.px}px past the fixed ${cell.w}×${cell.h}px frame and are cut off there. Keep this pose inside the frame (smaller swing · tucked limbs · less travel)`);
 		console.log(JSON.stringify({ ...st, target: { height: job.height, elev: job.elev, angles: job.angles, anims: job.anims, frame: cell ? `${cell.w}×${cell.h}px (fixed)` : "auto" } }, null, 1));
 		console.log(warn.length ? `Warnings:\n- ${warn.join("\n- ")}` : "No warnings");

@@ -3,7 +3,7 @@ export type Mark = { label: string };
 export type Step = { t: number; label: string };
 export type Stage = "image" | "voxel" | "anim";
 export type RedoKind = "refit" | "sprite" | "cands";
-export type PipeStep = "anim" | "frames" | "view" | "cell" | "render" | "shade";
+export type PipeStep = "anim" | "frames" | "view" | "dirs" | "cell" | "render" | "shade";
 export type PanelKind = "setup" | "palette" | "view" | "size" | "cands" | "voxel" | "sprite" | "anim" | "export";
 export type Dir = "s" | "sw" | "w" | "nw" | "n" | "ne" | "e" | "se";
 export type Entry = {
@@ -24,16 +24,26 @@ export type Entry = {
 };
 export type Palette = { id: string; name: string; colors: string[]; builtin?: boolean; origin?: string };
 export type PaletteDraft = { name: string; colors: string[] };
+export type PlanKey = "palette" | "elev" | "height" | "method" | "angles" | "anims";
 export type DocVM = {
 	created: boolean;
+	// Selected node of the pipeline board: prompt · style · cands · model · anim:<id> · anims (add a motion) · sheet
+	node: string;
+	nodeName: string;
+	focus: string | null; // the node opened over the whole board
 	setupStep: "palette" | "view" | "size" | null;
 	brief: string;
+	refs: { key: string; url: string }[]; // reference images that go with the prompt
+	mine: number[]; // candidates that are the user's own images
+	plan: { quotes: string[] } | null; // the agent's plan from the prompt, once made
+	src: Partial<Record<PlanKey, "plan" | "user">>; // where each planned setting came from
+	promptAction: "plan" | "cands" | null; // what the prompt's main button does now
 	has3d: boolean;
 	engine: { agent: string; image: string; agentDefault: string; imageDefault: string; agentOverride: string | null; imageOverride: string | null; agents: Record<string, string>; images: Record<string, string> };
 	phase: "pick" | "voxel" | "sprite" | null;
 	elev: number;
 	viewPreset: "side" | "quarter" | "top" | "custom";
-	sideTurn: number;
+	sideTurn: number | null; // side preset: the left/right pair the directions match (null: other directions)
 	hasVersion: boolean;
 	palette: { id?: string; name: string; colors: string[] } | null;
 	suggest: number | null;
@@ -42,6 +52,8 @@ export type DocVM = {
 	// Fixed frame size, or null = auto (fits the poses). frameSize: the current version's frame
 	cell: { w: number; h: number } | null;
 	frameSize: { w: number; h: number } | null;
+	// 3D method: a model made of cells or of shapes
+	method: "voxel" | "mesh";
 	dirs: number;
 	anims: string[];
 	animNames: Record<string, string>;
@@ -74,13 +86,14 @@ export type DocVM = {
 export type Snapshot = {
 	id: number;
 	thread: Entry[];
-	job: { started: number; steps: Step[]; cancellable: boolean } | null;
+	job: { started: number; steps: Step[]; cancellable: boolean; plan: { id: string; name: string; state: "done" | "run" | "wait" }[] | null } | null;
 	marks: Mark[];
 	target: Stage | null;
 	draft: string;
 	hasVersion: boolean;
 	current: number | null;
 	placeholder: string;
+	markOn: boolean; // the mark tool is on: clicking the canvas adds a mark
 	library: Palette[];
 	doc: DocVM;
 };
@@ -89,6 +102,8 @@ export type Host = {
 	get(): Snapshot | null;
 	send(text: string): void;
 	cancel(): void;
+	toggleMark(): void;
+	selectNode(id: string): void;
 	view(version: number): void;
 	removeMark(i: number): void;
 	clearMarks(): void;
@@ -96,7 +111,7 @@ export type Host = {
 	setDraft(text: string): void;
 	showHistory(): void;
 	// Tool panels
-	set(key: "style" | "elev" | "height" | "dirs" | "angles" | "cell", value: string | number | number[] | { w: number; h: number } | null): void;
+	set(key: "style" | "elev" | "height" | "dirs" | "angles" | "cell" | "method", value: string | number | number[] | { w: number; h: number } | null): void;
 	setStill(): void;
 	pipeRun(): void;
 	pipeRevert(): void;
@@ -114,6 +129,12 @@ export type Host = {
 	toggleAngle(a: number): void;
 	pickCand(i: number): void;
 	chooseCand(i: number): void;
+	plan(): void;
+	drawCands(): void;
+	runPrompt(): void;
+	addOwnImage(): void;
+	addRefs(): void;
+	removeRef(key: string): void;
 	approveVoxel(): void;
 	redo(what: RedoKind): void;
 	openExport(): void;

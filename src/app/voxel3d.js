@@ -1,6 +1,6 @@
-// Voxel 3D view: draws cells as cubes and rotates by dragging (WebGL). Same angle convention as sprite rendering (voxel.js render):
+// 3D view of voxel and mesh models: draws cells as cubes or a mesh model's triangles, and rotates by dragging (WebGL). Same angle convention as sprite rendering (voxel.js render):
 // yaw 0 = front (faces z+), yaw 90 = character faces screen left, pitch + = looking down from above
-import { partMatrices } from "./voxel.js";
+import { partMatrices, TRI } from "./voxel.js";
 
 const RAD = Math.PI / 180;
 // 6 faces: outward normal · four corners (relative to cell [x, x+1])
@@ -21,6 +21,22 @@ export function voxelMesh(m, pose = {}) {
 	const cols = m.colors.map(hex);
 	const out = [];
 	const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+	// mesh model: its triangles as they are, with the face UV at the middle (no cell edge lines)
+	if (m.mesh) {
+		for (const p of m.parts) {
+			const M = mats.get(p.name), T = p.tris;
+			for (let o = 0; o < T.length; o += TRI) {
+				const c = cols[T[o + 18] - 1] ?? [1, 0, 1];
+				for (let k = 0; k < 18; k += 6) {
+					const x = T[o + k], y = T[o + k + 1], z = T[o + k + 2], nx = T[o + k + 3], ny = T[o + k + 4], nz = T[o + k + 5];
+					const P = [M[0] * x + M[1] * y + M[2] * z + M[3], M[4] * x + M[5] * y + M[6] * z + M[7], M[8] * x + M[9] * y + M[10] * z + M[11]];
+					for (let a = 0; a < 3; a++) (lo[a] = Math.min(lo[a], P[a])), (hi[a] = Math.max(hi[a], P[a]));
+					out.push(...P, M[0] * nx + M[1] * ny + M[2] * nz, M[4] * nx + M[5] * ny + M[6] * nz, M[8] * nx + M[9] * ny + M[10] * nz, ...c, 0.5, 0.5);
+				}
+			}
+		}
+		return { data: new Float32Array(out), count: out.length / 11, lo, hi };
+	}
 	for (const p of m.parts) {
 		const M = mats.get(p.name);
 		const has = new Set(p.voxels.map((v) => `${v[0]},${v[1]},${v[2]}`));
@@ -84,7 +100,7 @@ void main(){
 }`;
 
 // one view attached to a canvas. onView(yaw, pitch) fires on every rotation
-export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, canDrag = () => true } = {}) {
+export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, onResize, canDrag = () => true } = {}) {
 	const gl = canvas.getContext("webgl", { antialias: true, alpha: true, preserveDrawingBuffer: true });
 	if (!gl) throw new Error("WebGL is not available");
 	const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
@@ -107,9 +123,15 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, canD
 		gl.vertexAttribPointer(A.aU, 2, gl.FLOAT, false, S, 36);
 		for (const k in A) gl.enableVertexAttribArray(A[k]);
 	};
+	// what the projection depends on: canvas size and the view (angle · zoom · framing)
+	let drawnSize = "";
+	const viewKey = () => `${canvas.clientWidth}x${canvas.clientHeight}:${st.yaw}:${st.pitch}:${zoom}:${center}:${radius}`;
 	function draw() {
 		const dpr = devicePixelRatio || 1;
 		const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+		// not on screen (another stage is shown): keep the last projection, which a size of 0 would break
+		if (!w || !h) return;
+		drawnSize = viewKey();
 		if (canvas.width !== w || canvas.height !== h) (canvas.width = w), (canvas.height = h);
 		gl.viewport(0, 0, w, h);
 		gl.clearColor(0, 0, 0, 0);
@@ -152,14 +174,18 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, canD
 	// zoom 1 = the model's bounding sphere fills the view height
 	const setZoom = (z) => ((zoom = Math.max(0.4, Math.min(6, z))), redraw(), onZoom?.(zoom));
 	// model-space point → canvas CSS px (null if behind the camera)
+	// the projection follows the canvas size and the view: draw first if either changed since the last drawing
+	const fresh = () => (!mvp || drawnSize !== viewKey()) && draw();
 	const project = (P) => {
-		if (!mvp) draw();
+		fresh();
+		if (!mvp) return null;
 		const x = mvp[0] * P[0] + mvp[4] * P[1] + mvp[8] * P[2] + mvp[12], y = mvp[1] * P[0] + mvp[5] * P[1] + mvp[9] * P[2] + mvp[13], w = mvp[3] * P[0] + mvp[7] * P[1] + mvp[11] * P[2] + mvp[15];
 		if (w <= 0) return null;
 		return [((x / w + 1) / 2) * canvas.clientWidth, ((1 - y / w) / 2) * canvas.clientHeight];
 	};
 	// picked cell: unproject the screen point to a ray and test it against each part's cell boxes (in part space)
 	const pick = (cx, cy) => {
+		fresh();
 		if (!model || !mvp) return null;
 		const r = canvas.getBoundingClientRect();
 		const nx = ((cx - r.left) / r.width) * 2 - 1, ny = 1 - ((cy - r.top) / r.height) * 2;
@@ -175,6 +201,27 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, canD
 			const t = [o[0] - M[3], o[1] - M[7], o[2] - M[11]];
 			const lo = [R[0] * t[0] + R[1] * t[1] + R[2] * t[2], R[3] * t[0] + R[4] * t[1] + R[5] * t[2], R[6] * t[0] + R[7] * t[1] + R[8] * t[2]];
 			const ld = [R[0] * dir[0] + R[1] * dir[1] + R[2] * dir[2], R[3] * dir[0] + R[4] * dir[1] + R[5] * dir[2], R[6] * dir[0] + R[7] * dir[1] + R[8] * dir[2]];
+			// mesh: nearest triangle the ray crosses (Möller–Trumbore), in part space
+			if (p.tris) {
+				const T = p.tris;
+				for (let o = 0; o < T.length; o += TRI) {
+					const A = [T[o], T[o + 1], T[o + 2]], e1 = [T[o + 6] - A[0], T[o + 7] - A[1], T[o + 8] - A[2]], e2 = [T[o + 12] - A[0], T[o + 13] - A[1], T[o + 14] - A[2]];
+					const pv = [ld[1] * e2[2] - ld[2] * e2[1], ld[2] * e2[0] - ld[0] * e2[2], ld[0] * e2[1] - ld[1] * e2[0]];
+					const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+					if (Math.abs(det) < 1e-12) continue;
+					const tv = [lo[0] - A[0], lo[1] - A[1], lo[2] - A[2]];
+					const u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+					if (u < 0 || u > 1) continue;
+					const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
+					const w = (ld[0] * qv[0] + ld[1] * qv[1] + ld[2] * qv[2]) / det;
+					if (w < 0 || u + w > 1) continue;
+					const t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+					if (t < 0 || (best && t >= best.t)) continue;
+					const at = [lo[0] + ld[0] * t, lo[1] + ld[1] * t, lo[2] + ld[2] * t];
+					best = { t, part: p.name, point: at.map((x) => Math.round(x * 10) / 10), voxel: null, color: model.colors[T[o + 18] - 1], at };
+				}
+				continue;
+			}
 			for (const v of p.voxels) {
 				let t0 = -Infinity, t1 = Infinity, ax = 0;
 				for (let a = 0; a < 3 && t0 <= t1; a++) {
@@ -201,7 +248,8 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, canD
 	canvas.addEventListener("pointercancel", up);
 	canvas.addEventListener("wheel", wheel, { passive: false });
 	canvas.addEventListener("dblclick", reset);
-	const ro = new ResizeObserver(redraw);
+	// a new size moves every projected point: draw now and let the owner place its overlays again
+	const ro = new ResizeObserver(() => canvas.clientWidth && canvas.clientHeight && (draw(), onResize?.()));
 	ro.observe(canvas);
 
 	return {

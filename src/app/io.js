@@ -66,6 +66,11 @@ export async function pickPaletteFile() {
 	const p = await open({ title: t("Import palette"), filters: PALETTE(), multiple: false, directory: false });
 	return p ? slash(p) : null;
 }
+// Images for the prompt (reference images) or the user's own image; returns a list of paths
+export async function pickImages(title, multiple = false) {
+	const p = await open({ title, filters: IMAGE(), multiple, directory: false });
+	return (p == null ? [] : Array.isArray(p) ? p : [p]).map(slash);
+}
 export async function pickImage() {
 	const p = await open({ title: t("Image to extract a palette from"), filters: IMAGE(), multiple: false, directory: false });
 	return p ? slash(p) : null;

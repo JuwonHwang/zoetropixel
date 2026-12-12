@@ -14,6 +14,8 @@ export default {
 	"Hit": "맞기",
 	"Down": "쓰러짐",
 	"Image": "그림",
+	"2D image": "2D 이미지",
+	"2D animation": "2D 애니메이션",
 	"Voxel": "복셀",
 	"Animation": "동작",
 	"PICO-8 default palette (Lexaloffle)": "PICO-8 기본 팔레트 (Lexaloffle)",

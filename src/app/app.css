@@ -196,9 +196,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 .canvas-area.bg-light .stage { background: #767676; }
 .canvas-area.bg-dark .stage { background: #0b0c0e; }
 .canvas-area.tool-mark .sprite-cv, .canvas-area.tool-mark .concept, .canvas-area.tool-mark .turn-cv { cursor: crosshair; }
-.canvas-area.tool-hand .stage, .canvas-area.space .stage, .canvas-area.space .v3-cv { cursor: grab; }
+.canvas-area.space .stage, .canvas-area.space .v3-cv { cursor: grab; }
 .stage.panning, .stage.panning .v3-cv { cursor: grabbing !important; }
-.canvas-area.tool-zoom .stage { cursor: zoom-in; }
 .stage-inner { display: grid; place-items: center; }
 .placeholder { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 320px; text-align: center; color: var(--text-3); padding: 18px 22px; border-radius: var(--r-lg); background: rgb(20 21 25 / 0.85); box-shadow: var(--shadow); font-size: 13px; font-weight: 500; }
 .placeholder p { margin: 0; line-height: 1.55; }
@@ -319,6 +318,9 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .ver-list .empty { padding: 8px; }
 .agent { min-height: 0; overflow: auto; }
 .agent[hidden] { display: none; }
+/* The inspector fills the panel's height so its pinned footer (the step's main button) sits at the bottom */
+.agent > .insp-host { min-height: 100%; display: flex; flex-direction: column; }
+.insp-host > .chat-root { flex: 1; display: flex; flex-direction: column; }
 /* History: requests and answers between the versions */
 .talk { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border-radius: var(--r); }
 .talk.user { background: var(--surface-2); }
@@ -335,9 +337,10 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .stage-pill { height: 30px; padding: 0 12px; gap: 7px; border-radius: 999px; border: 1px solid var(--line); background: transparent; box-shadow: none; color: var(--text-2); font-weight: 600; }
 .stage-pill:hover:not(:disabled) { background: var(--surface-3); border-color: var(--line-strong); color: var(--text); }
 .stage-pill[aria-current="step"], .stage-pill[aria-current="step"]:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
-.stage-pill .spinner { width: 11px; height: 11px; }
-.stage-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
-.stage-pill.done .stage-dot { background: var(--agent); }
+.stage-n { position: relative; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--surface-3); color: var(--text-2); font: 600 11px/1 var(--mono); }
+.stage-pill.done .stage-n { background: var(--ok-soft); color: var(--ok); }
+.stage-pill[aria-current="step"] .stage-n { background: var(--accent); color: #fff; }
+.stage-pill.working .stage-n::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--agent-line); border-top-color: var(--agent); animation: spin 0.8s linear infinite; }
 .stage-arrow { display: grid; place-items: center; color: var(--line-strong); }
 .stage-bar .ct-info { margin-left: 8px; }
 .chat-host { min-height: 0; }
@@ -500,3 +503,97 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .glight::before { content: ""; position: absolute; inset: -11px; border-radius: 50%; }
 .glight:hover { box-shadow: 0 0 0 8px rgb(255 215 106 / 0.32); }
 .glight:active { cursor: grabbing; }
+
+
+/* ---------- Pipeline board: one node per step, fixed layout; scrolls when wider or taller than the screen ---------- */
+.canvas-area.graph { background: var(--bg); }
+.g-board { position: absolute; inset: 0; overflow: auto; background: radial-gradient(circle, #2a2c33 1px, transparent 1.3px) 0 0 / 20px 20px, var(--bg); }
+.g-world { position: relative; }
+.g-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.g-edges path { fill: none; stroke: #4a4d57; stroke-width: 1.5; }
+.g-edges path.run { stroke: var(--agent); stroke-dasharray: 6 5; animation: g-dash 0.7s linear infinite; }
+.g-edges path.wait { stroke: #3a3c45; stroke-dasharray: 3 4; }
+.g-edges circle { fill: var(--bg); stroke: #5a5d68; stroke-width: 1.5; }
+@keyframes g-dash { to { stroke-dashoffset: -11; } }
+@keyframes g-pulse { 50% { opacity: 0.45; } }
+.gnode { position: absolute; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 9px; overflow: hidden; cursor: default; user-select: none; transition: border-color var(--t-fast) var(--ease); }
+.gnode:hover { border-color: #4a4e59; }
+.gnode.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.gnode:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gnode header { flex: none; height: 28px; display: flex; align-items: center; gap: 7px; padding: 0 9px; font-size: 12.5px; font-weight: 600; border-bottom: 1px solid var(--line); background: var(--surface-2); white-space: nowrap; }
+.gnode.wait header { color: var(--text-2); font-weight: 400; }
+.gn-name { overflow: hidden; text-overflow: ellipsis; }
+.gn-st { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; }
+.gn-st.ok { background: var(--ok-soft); color: var(--ok); }
+.gn-st.run { border: 2px solid var(--agent); border-right-color: transparent; animation: spin 0.9s linear infinite; }
+.gn-st.wait { border: 1px solid var(--line-strong); }
+.gn-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.gn-kvs { padding: 4px 9px 7px; display: grid; gap: 1px; margin-top: auto; }
+.gn-kv { display: flex; align-items: center; gap: 6px; height: 22px; font-size: 12px; min-width: 0; }
+.gn-kv span { color: var(--text-2); white-space: nowrap; }
+.gn-kv b { margin-left: auto; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-well { margin: 6px; border-radius: 6px; background: #17181c; flex: none; }
+.gn-thumb { display: grid; place-items: center; padding: 6px; flex: none; }
+.gn-px { image-rendering: pixelated; display: block; max-width: 100%; }
+.gn-prompt { margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.6; overflow: auto; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gn-swatch { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; padding: 8px 9px 2px; }
+.gn-swatch i { height: 12px; border-radius: 2px; }
+.gn-cands { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; justify-items: center; }
+.gn-cands img, .gn-cands i { border-radius: 5px; border: 2px solid transparent; display: block; object-fit: cover; background: #17181c; }
+.gn-cands img.on { border-color: var(--accent); }
+.gn-cands img.dim { opacity: 0.5; }
+.gn-cands i.pulse { animation: g-pulse 1.6s ease-in-out infinite; }
+.gn-arow { display: flex; gap: 8px; align-items: center; padding: 4px 8px 4px 6px; flex: 1; min-height: 0; }
+.gn-arow .gn-thumb, .gn-arow .gn-well { width: 64px; height: 64px; margin: 0; padding: 0; }
+.gn-acol { flex: 1; min-width: 0; }
+.gn-acol .gn-kvs { padding: 0; }
+.gn-desc { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 20px; line-height: 20px; }
+.gn-sheet { flex: 1; min-height: 0; display: grid; place-items: start center; overflow: hidden; }
+button.gn-add { position: absolute; height: auto; gap: 6px; border: 1px dashed var(--line-strong); border-radius: 9px; background: transparent; box-shadow: none; color: var(--text-2); font-size: 12.5px; }
+button.gn-add:hover:not(:disabled) { background: transparent; color: var(--text); border-color: #5a5d68; }
+button.gn-add.sel { border-color: var(--accent); color: var(--text); }
+.g-mini { position: absolute; right: 14px; bottom: 62px; z-index: 3; padding: 8px; border-radius: var(--r-lg); background: rgb(28 29 34 / 0.92); border: 1px solid var(--line-strong); }
+.g-mini-svg { display: block; }
+.g-mini rect { fill: #2b2d34; stroke: #4a4d57; cursor: pointer; }
+.g-mini rect:hover { stroke: var(--text-2); }
+.g-mini rect.cur { fill: var(--accent); stroke: var(--accent); }
+.g-mini path { fill: none; stroke: #4a4d57; }
+.stage-bar .crumb { height: 30px; padding: 0 10px; border: 0; border-radius: var(--r); background: transparent; box-shadow: none; color: var(--text-2); font-weight: 600; display: inline-flex; align-items: center; }
+.stage-bar .crumb.on { color: var(--text); }
+.stage-bar button.crumb:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.stage-bar button.crumb:disabled { opacity: 1; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .g-edges path.run, .gn-st.run, .gn-cands i.pulse { animation: none; } }
+/* Prompt node: the input of a new file, then the prompt with the phrases the plan used marked */
+.gn-pbody { min-height: 0; }
+.gn-edit { flex: 1; min-height: 60px; width: calc(100% - 16px); box-sizing: border-box; margin: 8px 8px 6px; padding: 8px 10px; resize: none; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--well, #0f1013); color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; user-select: text; }
+.gn-edit:focus { outline: none; border-color: var(--accent); }
+.gn-edit::placeholder { color: var(--text-3); }
+.gn-prompt mark { background: rgb(240 162 58 / 0.16); color: inherit; border-radius: 3px; padding: 0 1px; }
+.gn-prompt.editable { cursor: text; }
+.gn-prompt.editable:hover { background: rgb(255 255 255 / 0.02); }
+.gn-refs { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 8px; }
+.gn-ref { position: relative; width: 48px; height: 48px; border-radius: 5px; border: 1px solid var(--line-strong); background: #f4f1ea center / cover no-repeat; }
+.gnode button.gn-ref-x { position: absolute; right: -5px; top: -5px; width: 16px; height: 16px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text-2); box-shadow: none; display: grid; place-items: center; opacity: 0; }
+.gn-ref:hover .gn-ref-x, .gnode button.gn-ref-x:focus-visible { opacity: 1; }
+.gnode button.gn-ref-x:hover { color: var(--text); }
+.gnode button.gn-ref-add, .gnode button.gn-cadd { width: 48px; height: 48px; min-height: 0; padding: 0; border-radius: 5px; border: 1px dashed var(--line-strong); background: transparent; box-shadow: none; color: var(--text-2); display: grid; place-items: center; }
+.gnode button.gn-ref-add:hover, .gnode button.gn-cadd:hover { color: var(--text); border-color: #5a5d68; background: rgb(255 255 255 / 0.03); }
+.gn-foot { flex: none; display: flex; justify-content: flex-end; padding: 0 8px 8px; }
+.gnode button.gn-ghost { height: 24px; min-height: 0; padding: 0 9px; border: 0; background: transparent; box-shadow: none; color: var(--text-2); font-size: 12px; }
+.gnode button.gn-ghost:hover { background: var(--surface-3); color: var(--text); }
+.gn-src { flex: none; width: 12px; font-style: normal; font-size: 10.5px; text-align: center; }
+.gn-src.plan { color: var(--agent); }
+.gn-src.user { color: var(--accent-text, #7fb0ff); }
+.gn-cand { position: relative; }
+.gn-mine { position: absolute; left: 4px; bottom: 4px; height: 17px; padding: 0 5px; border-radius: 9px; background: rgb(15 16 19 / 0.82); color: var(--text); font-size: 10.5px; line-height: 17px; pointer-events: none; }
+.gn-cands.one { grid-template-columns: 1fr; }
+/* A node appears when its task starts: its edge fades in, then the node slides in from the left */
+.gnode.enter, button.gn-add.enter { animation: gn-in 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes gn-in { from { opacity: 0; transform: translateX(-12px) scale(0.96); } }
+.g-edges path.enter { animation: ge-in 220ms ease-out both; }
+.g-edges path.run.enter { animation: ge-in 220ms ease-out both, g-dash 0.7s linear infinite; }
+@keyframes ge-in { from { opacity: 0; } }
+/* Images dragged over the window: where they would go */
+.gnode.drop-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.canvas-area.drop-on::after { content: ""; position: absolute; inset: 6px; border: 2px dashed var(--accent); border-radius: 10px; pointer-events: none; z-index: 5; }
+@media (prefers-reduced-motion: reduce) { .gnode.enter, button.gn-add.enter, .g-edges path.enter { animation: none; } .g-edges path.run.enter { animation: none; } }

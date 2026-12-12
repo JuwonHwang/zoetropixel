@@ -12,15 +12,27 @@ Because the model is code, feedback such as "make the arms longer" or "add a spi
 
 ## How it works
 
-1. **Setup.** Describe what you want. The agent asks for a palette, a camera angle (side view, quarter view, top-down, or any angle from -90° to 90°), and a sprite height in pixels.
-2. **Candidates.** The agent writes four image prompts, the image engine draws them in parallel, and the agent recommends one. Pick one, or say what to change.
-3. **Voxel model.** The agent writes a layer list, then `model.mjs`, and checks its own previews. In the 3D view you can orbit the model, choose which directions to export, change the height, and mark voxels you want fixed.
-4. **Animation.** Pick animations (idle, walk, run, attack, hit, down, or new ones you describe). The agent adds poses with `k.anim`, and the app renders a direction × animation sheet as a new version.
-5. **Export.** Export to a game folder.
+1. **Prompt.** Type what you want in the prompt node. You can add reference images to it: drop them on the node, paste them, or press its + button.
+2. **Plan.** "Make a plan" sends the prompt and the reference images to the agent, which fills in the palette, view angle, sprite height, 3D method, directions and motions. Each value shows where it came from: ✦ the plan, ✎ changed by you. A planned value that you change stays fixed when you plan again.
+3. **Candidates.** The agent writes four image prompts, the image engine draws them in parallel, and the agent recommends one. Instead of drawing candidates, you can use your own image: press "My image", drop an image on the board, or paste it. Pick a candidate and press "Start" (⌘↵). From there the 3D model, the motion poses and the first sprite sheet are made in one job. If you skipped the plan, the job makes one first. Stopping after the 3D model keeps the model.
+4. **3D model.** The agent writes a layer list, then `model.mjs`, and checks its own previews. In the 3D view you can orbit the model, change the height, and mark voxels you want fixed. With the mesh method (below), the model is made of shapes instead of cells.
+5. **Animation.** Pick animations (idle, walk, run, attack, hit, down, or new ones you describe) and the directions to export. The agent adds poses with `k.anim`, and the app renders a direction × animation sheet as a new version.
+6. **Export.** Export to a game folder.
+
+The window shows these steps on one board of nodes: prompt and style, candidates, 3D model, one node per motion, and the sprite sheet. A new file starts on the board with only the prompt and style nodes. Each other node appears when the job that makes it starts. Click a node to show its settings in the right panel, and requests in the bar below go to that node. Double-click a node (or press Enter) to open it over the whole board; press Esc or click "Overview" to go back. The board scrolls when it is wider or taller than the window.
+
+## 3D method: voxel or mesh
+
+The 3D model node chooses how the model is made. The method cannot change once the model exists.
+
+- **Voxel** (default). The agent builds `model.mjs` from cells. You can edit cells by hand in the 3D view.
+- **Mesh.** The agent builds `model.mjs` from shapes made of triangles: boxes, ellipsoids, cylinders and cones, capsules (limbs between two points), lathed profiles, and polygons it lists itself. Shapes take any coordinates and rotations, so curves, slopes and thin parts keep their shape at any sprite height. Cells cannot be edited by hand, and the height refit does not apply: the model is scaled to the sprite height.
+
+Both methods share the parts, pivots, poses, 3D view, renderer, shading settings and fixed frame size. The renderer draws a mesh model by rasterizing its triangles at the same sample points it casts voxel rays through, with normals interpolated across each triangle. The "darken crevices" option reads voxel cells and has no effect on a mesh model.
 
 ## Features
 
-- **Camera presets.** Side view (2 directions, optionally turned 15° or 30° toward the viewer), quarter view (30°, 8 directions), top-down (90°, 4 directions), or a custom angle with any directions.
+- **View angle and directions.** The view presets set only the angle: side view (0°), quarter view (30°), top-down (90°), or a custom angle from -90° to 90°. Directions are a separate setting in the 2D animation stage, so any view can export 1, 2, 4, 8, 16 or any other number of directions. New files start with 8. With the side view, the "left/right pair" buttons set the two side directions, turned 0°, 15° or 30° toward the viewer.
 - **Pixel-art renderers.** Multisampling, thin-part preservation, shading bands, crevice darkening, outlines, part-boundary lines, and more. Three shading modes: none (flat palette colors), baked (pick a light direction on a 5×5 grid), or live (flat colors plus a normal map, so your engine lights the sprite).
 - **Palettes.** Built-in palettes, your own library, editing in place, import from `.gpl`/`.hex` or from an image (median cut), and export to `.gpl`/`.hex`. You can also describe a palette in words ("dark forest, 12 colors"), and the agent makes it. The chosen palette is copied into the project file.
 - **Marks.** Click a candidate image, a voxel, or a sprite frame to point at "here" in your feedback.
@@ -102,10 +114,11 @@ The status bar sets the app-wide defaults. To override them for one file, expand
 
 Each project file gets its own work folder in the app data directory, under `work/<id>/`. It contains:
 
-- `AGENT.md`: instructions for the agent
+- `AGENT.md`: instructions for the agent (`src/agent/AGENT.md`, or `AGENT_MESH.md` with the mesh method)
 - `tools/studio.mjs`: `check` and `preview [animation]`
-- `tools/voxel.js`: model API and renderer
+- `tools/voxel.js`: model API (voxel and mesh) and renderer
 - `job.json`: brief, palette, camera, height, directions, animations, and user feedback
+- `plan.json`, `refs/` (reference images), `own/` (your own images)
 - `prompts.json`, `cands/`, `concept.png`, `pick.json`, `layers.md`, `model.mjs`
 
 The instructions and tools are rewritten each time the agent starts, and the candidate and reference images are restored from the project file if they are missing. On startup the app deletes work folders that no open, recent, or project-folder file uses and that have not been touched for 30 days. The agent session is stored in the project, so later steps continue the same conversation.
@@ -123,7 +136,7 @@ claude mcp add --transport http zoetropixel http://127.0.0.1:7319/mcp
 url = "http://127.0.0.1:7319/mcp"
 ```
 
-Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions. An action that isn't possible in the current step is rejected with the reason.
+Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `dialog`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions; it can first select or open a node of the board (`node`, `open`), switch the stage, or switch the right tab. The `act` actions `plan`, `refs.add` and `image.add` make a plan, add reference images, and add the user's own image as a candidate. `dialog` reads the open dialog (such as the crash-recovery question) and presses one of its buttons. The `act` action `sprite.redraw` draws a new version from the current model without the agent; `sprite.make` runs the agent when animations are missing. An action that isn't possible in the current step is rejected with the reason.
 
 ## Project files (`.zpx`)
 

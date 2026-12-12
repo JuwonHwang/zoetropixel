@@ -19,30 +19,27 @@ export async function forgetRecovery(d) {
 	await io.removeRecovery(name).catch((err) => console.warn("Could not remove a recovery copy", name, err));
 }
 
-let busy = false;
-async function tick() {
-	if (busy) return;
-	busy = true;
-	try {
-		for (const d of [...S.docs]) {
-			if (d.blank || !d.dirty) {
-				await forgetRecovery(d);
-				continue;
-			}
-			if (d._rec?.rev === d.rev) continue;
-			const rev = d.rev;
-			try {
-				await io.writeText(`${await recDir()}/${nameOf(d)}`, snapshot(d, { recovery: { path: d.path ?? null, name: fileName(d), at: Date.now() } }));
-				d._rec = { name: nameOf(d), rev };
-			} catch (err) {
-				console.warn("Could not write a recovery copy", fileName(d), err);
-				continue;
-			}
-			// Closed or saved while it was being written
-			if (!S.docs.includes(d) || !d.dirty) await forgetRecovery(d);
+// The running autosave pass, if any. Quitting waits for it: a copy it is still writing would otherwise outlive the session
+let running = null;
+const tick = () => (running ??= pass().finally(() => (running = null)));
+export const recoveryIdle = () => running ?? Promise.resolve();
+async function pass() {
+	for (const d of [...S.docs]) {
+		if (d.blank || !d.dirty) {
+			await forgetRecovery(d);
+			continue;
 		}
-	} finally {
-		busy = false;
+		if (d._rec?.rev === d.rev) continue;
+		const rev = d.rev;
+		try {
+			await io.writeText(`${await recDir()}/${nameOf(d)}`, snapshot(d, { recovery: { path: d.path ?? null, name: fileName(d), at: Date.now() } }));
+			d._rec = { name: nameOf(d), rev };
+		} catch (err) {
+			console.warn("Could not write a recovery copy", fileName(d), err);
+			continue;
+		}
+		// Closed or saved while it was being written
+		if (!S.docs.includes(d) || !d.dirty) await forgetRecovery(d);
 	}
 }
 export const startAutosave = () => setInterval(tick, EVERY_MS);

@@ -1,5 +1,6 @@
-// Voxel model tools and renderer. No DOM access (shared by the app and the agent's node tools)
+// Voxel and mesh model tools and renderer. No DOM access (shared by the app and the agent's node tools)
 // Coordinates: one voxel = the 1×1×1 cell at integer (x, y, z). y up (floor 0), z+ forward (toward the camera from the front), x+ screen right as seen from the front
+// Mesh models (method "mesh") use the same axes, parts, pivots, poses and renderer; their parts are triangles instead of cells
 // Direction angle: 0 = front (faces the camera), 90 = faces screen left, 180 = back, 270 = right. View elev: 0 = from the side, 90 = straight down
 
 const RAD = Math.PI / 180;
@@ -53,8 +54,9 @@ export function shadeColor(rgb, lum, pal) {
 // ---------- Model building (the kit passed to build(k) in the agent-written model.mjs) ----------
 // model.mjs:  export default function build(k) { const body = k.part("body"); body.box([0,0,0],[5,9,3], k.c(2)); ... }
 // frames: duration/fps overrides { fps, per: { anim: { sec, fps } } }. Frame count = loop duration × fps (per-anim values take precedence over the global one)
-export function buildModel(build, palette = [], edits = [], frames = null) {
-	const colors = []; // model color table (1-based)
+// model color table (1-based ids): palette index or "#rrggbb" → id
+function colorTable(palette) {
+	const colors = [];
 	const colorIndex = new Map();
 	const ci = (c) => {
 		const hex = typeof c === "number" ? palette[c] : String(c).toLowerCase();
@@ -62,6 +64,21 @@ export function buildModel(build, palette = [], edits = [], frames = null) {
 		if (!colorIndex.has(hex)) colors.push(hex), colorIndex.set(hex, colors.length);
 		return colorIndex.get(hex);
 	};
+	return { colors, ci };
+}
+// k.anim for both model kinds: pose(t, i) returns { partName: { rot: [x, y, z] (degrees), move: [x, y, z] } }. t is 0 to 1
+// (end excluded). The user's frame and fps settings (frames) override the model's, sampling the same pose function
+function animMaker(anims, frames) {
+	return (name, opt, pose) => {
+		const n0 = Math.max(1, Math.round(opt.frames ?? 4)), fps0 = opt.fps ?? 8;
+		const o = frames?.per?.[name] ?? {};
+		const fps = o.fps ?? frames?.fps ?? fps0, sec = o.sec ?? n0 / fps0;
+		const n = Math.max(1, Math.min(64, Math.round(sec * fps)));
+		anims[name] = { fps, base: { frames: n0, fps: fps0 }, ...(opt.name ? { name: String(opt.name) } : {}), ...(opt.desc ? { desc: String(opt.desc) } : {}), frames: Array.from({ length: n }, (_, i) => pose(i / n, i) ?? {}) };
+	};
+}
+export function buildModel(build, palette = [], edits = [], frames = null) {
+	const { colors, ci } = colorTable(palette);
 	const parts = [];
 	const anims = {};
 	const k = {
@@ -123,13 +140,7 @@ export function buildModel(build, palette = [], edits = [], frames = null) {
 			return P;
 		},
 		// animation: pose(t, i) returns { partName: { rot: [x, y, z] (degrees), move: [x, y, z] (cells) } }. t is 0 to 1 (end excluded)
-		anim(name, opt, pose) {
-			const n0 = Math.max(1, Math.round(opt.frames ?? 4)), fps0 = opt.fps ?? 8;
-			const o = frames?.per?.[name] ?? {};
-			const fps = o.fps ?? frames?.fps ?? fps0, sec = o.sec ?? n0 / fps0;
-			const n = Math.max(1, Math.min(64, Math.round(sec * fps)));
-			anims[name] = { fps, base: { frames: n0, fps: fps0 }, ...(opt.name ? { name: String(opt.name) } : {}), ...(opt.desc ? { desc: String(opt.desc) } : {}), frames: Array.from({ length: n }, (_, i) => pose(i / n, i) ?? {}) };
-		},
+		anim: animMaker(anims, frames),
 	};
 	build(k);
 	// cells the user changed in the voxel editor (export const edits in model.mjs): [part, x, y, z, "#rrggbb" | null]. Applied in order after build
@@ -152,6 +163,16 @@ export function buildModel(build, palette = [], edits = [], frames = null) {
 
 // model summary (for the agent to check)
 export function modelStats(m) {
+	if (m.mesh) {
+		const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+		let n = 0;
+		for (const p of m.parts)
+			for (let o = 0; o < p.tris.length; o += TRI) {
+				n++;
+				for (let c = 0; c < 18; c += 6) for (let a = 0; a < 3; a++) (lo[a] = Math.min(lo[a], p.tris[o + c + a])), (hi[a] = Math.max(hi[a], p.tris[o + c + a]));
+			}
+		return { triangles: n, parts: m.parts.map((p) => `${p.name}(${p.tris.length / TRI} triangles)`), size: n ? hi.map((h, a) => +(h - lo[a]).toFixed(2)) : [0, 0, 0], min: lo.map((x) => +x.toFixed(2)), max: hi.map((x) => +x.toFixed(2)), colors: m.colors.length, anims: Object.entries(m.anims).map(([k, a]) => `${k}(${a.frames.length} frames · ${a.fps}fps)`) };
+	}
 	let n = 0;
 	const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
 	for (const p of m.parts)
@@ -268,6 +289,17 @@ function cast(G, o, d) {
 function bounds(m, cam, pose) {
 	const mats = partMatrices(m, pose);
 	const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+	if (m.mesh) {
+		for (const p of m.parts) {
+			const M = mul(cam, mats.get(p.name));
+			for (let o = 0; o < p.tris.length; o += TRI)
+				for (let c = 0; c < 18; c += 6) {
+					const q = ap(M, [p.tris[o + c], p.tris[o + c + 1], p.tris[o + c + 2]]);
+					lo[0] = Math.min(lo[0], q[0]), hi[0] = Math.max(hi[0], q[0]), lo[1] = Math.min(lo[1], q[1]), hi[1] = Math.max(hi[1], q[1]);
+				}
+		}
+		return { lo, hi };
+	}
 	for (const G of grids(m)) {
 		if (!G) continue;
 		const M = mul(cam, mats.get(G.name));
@@ -282,6 +314,10 @@ function bounds(m, cam, pose) {
 // rest-pose height in cells, used to scale sprites to a target height
 export function restHeight(m) {
 	let lo = Infinity, hi = -Infinity;
+	if (m.mesh) {
+		for (const p of m.parts) for (let o = 0; o < p.tris.length; o += TRI) for (let c = 1; c < 18; c += 6) (lo = Math.min(lo, p.tris[o + c])), (hi = Math.max(hi, p.tris[o + c]));
+		return hi > lo ? hi - lo : 1;
+	}
 	for (const p of m.parts) for (const v of p.voxels) (lo = Math.min(lo, v[1])), (hi = Math.max(hi, v[1] + 1));
 	return hi > lo ? hi - lo : 1;
 }
@@ -383,12 +419,17 @@ export function render(m, view) {
 	const camInv = inv(cam);
 	const pal = palette?.length ? palette.map(hexRgb) : null;
 	const cols = m.colors.map(hexRgb);
-	const G = grids(m)
-		.filter(Boolean)
-		.map((g) => ({ g, toLocal: mul(inv(mats.get(g.name)), camInv), rot: mats.get(g.name), M: mats.get(g.name) }));
-	const occ = o.ao ? worldOcc(m, mats) : null;
+	const G = m.mesh
+		? m.parts.map((p) => ({ name: p.name }))
+		: grids(m)
+				.filter(Boolean)
+				.map((g) => ({ g, toLocal: mul(inv(mats.get(g.name)), camInv), rot: mats.get(g.name), M: mats.get(g.name) }));
+	// crevice darkening reads voxel cells, so it applies to voxel models only
+	const occ = o.ao && !m.mesh ? worldOcc(m, mats) : null;
 	const FAR = 4096;
 	const S = o.ss;
+	// mesh: every sample's nearest triangle, found by drawing the triangles into a depth buffer at sample resolution
+	const SB = m.mesh ? rasterMesh(m, mats, cam, fr, scale, S, FAR) : null;
 	// G-buffer
 	const part = new Int16Array(w * h).fill(-1), colorId = new Int16Array(w * h), depth = new Float32Array(w * h), level = new Int8Array(w * h);
 	const nrm = new Float32Array(w * h * 3);
@@ -397,6 +438,11 @@ export function render(m, view) {
 			const hits = [];
 			for (let sy = 0; sy < S; sy++)
 				for (let sx = 0; sx < S; sx++) {
+					if (SB) {
+						const k = (py * S + sy) * SB.W + px * S + sx;
+						if (SB.part[k] >= 0) hits.push({ gi: SB.part[k], hit: { t: SB.t[k], color: SB.color[k], n: [SB.n[k * 3], SB.n[k * 3 + 1], SB.n[k * 3 + 2]] } });
+						continue;
+					}
 					const u = fr.u0 + (px + (sx + 0.5) / S) / scale;
 					const v = fr.v0 - (py + (sy + 0.5) / S) / scale;
 					let best = null;
@@ -438,8 +484,8 @@ export function render(m, view) {
 			part[i] = gi;
 			colorId[i] = hit.color;
 			depth[i] = pick.t;
-			const nl = smoothNormal(P.g, hit.cell) ?? (() => { const f = [0, 0, 0]; f[hit.axis] = hit.sign; return f; })();
-			const nc = av(cam, av(P.rot, nl));
+			// a mesh hit carries its camera-space normal; a voxel hit is turned into one
+			const nc = hit.n ?? av(cam, av(P.rot, smoothNormal(P.g, hit.cell) ?? (() => { const f = [0, 0, 0]; f[hit.axis] = hit.sign; return f; })()));
 			nrm.set(nc, i * 3);
 			const dot = nc[0] * LD[0] + nc[1] * LD[1] + nc[2] * LD[2];
 			let lv;
@@ -579,6 +625,204 @@ export function render(m, view) {
 }
 
 
+
+// ---------- Mesh models ----------
+// A mesh model has the same parts, pivots, parents and animations as a voxel model; each part holds triangles.
+// Per triangle: three corners of (x, y, z, nx, ny, nz), then the color id (1-based, m.colors)
+export const TRI = 19;
+const unit3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const SEG = 16; // segments around round shapes
+
+export function buildMesh(build, palette = [], frames = null) {
+	const { colors, ci } = colorTable(palette);
+	const parts = [];
+	const anims = {};
+	const num = (x, what) => {
+		if (typeof x !== "number" || !isFinite(x)) throw new Error(`${what} must be a number (got ${JSON.stringify(x)})`);
+		return x;
+	};
+	const vec = (v, what) => {
+		if (!Array.isArray(v) || v.length !== 3) throw new Error(`${what} must be [x, y, z] (got ${JSON.stringify(v)})`);
+		return v.map((x) => num(x, what));
+	};
+	const k = {
+		palette: [...palette],
+		c: (i) => palette[i] ?? (() => { throw new Error(`palette has no color #${i} (${palette.length} colors)`); })(),
+		part(name, opt = {}) {
+			if (parts.some((p) => p.name === name)) throw new Error(`duplicate part name: ${name}`);
+			const tris = [];
+			// opt.rot [x, y, z] (degrees, Z then Y then X like poses) turns a shape about its own center
+			const place = (center, opt) => (opt?.rot ? mul(T(...center), mul(RX(opt.rot[0] ?? 0), mul(RY(opt.rot[1] ?? 0), mul(RZ(opt.rot[2] ?? 0), T(-center[0], -center[1], -center[2]))))) : null);
+			const tri = (X, col, a, na, b, nb, c, nc) => {
+				if (Math.hypot(...cross(sub3(b, a), sub3(c, a))) < 1e-9) return; // no area (a pole of a round shape)
+				for (const [p, n] of [[a, na], [b, nb], [c, nc]]) {
+					const q = X ? ap(X, p) : p, r = X ? av(X, n) : n;
+					tris.push(q[0], q[1], q[2], r[0], r[1], r[2]);
+				}
+				tris.push(col);
+			};
+			// rings of [point, normal], each joined to the next with quads (closed around)
+			const rings = (X, col, R) => {
+				for (let i = 0; i + 1 < R.length; i++)
+					for (let j = 0; j < R[i].length; j++) {
+						const j2 = (j + 1) % R[i].length, A = R[i], B = R[i + 1];
+						tri(X, col, A[j][0], A[j][1], A[j2][0], A[j2][1], B[j2][0], B[j2][1]);
+						tri(X, col, A[j][0], A[j][1], B[j2][0], B[j2][1], B[j][0], B[j][1]);
+					}
+			};
+			const segs = (opt) => Math.max(3, Math.min(64, Math.round(opt?.seg ?? SEG)));
+			const flat = (X, col, pts) => {
+				const n = unit3(cross(sub3(pts[1], pts[0]), sub3(pts[2], pts[0])));
+				for (let i = 1; i + 1 < pts.length; i++) tri(X, col, pts[0], n, pts[i], n, pts[i + 1], n);
+			};
+			const P = {
+				name,
+				pivot: opt.pivot ?? [0, 0, 0],
+				parent: opt.parent ?? null,
+				tris,
+				// box between two corners
+				box(a, b, c, o) {
+					vec(a, "box corner"), vec(b, "box corner");
+					const lo = a.map((x, i) => Math.min(x, b[i])), hi = a.map((x, i) => Math.max(x, b[i]));
+					const X = place(lo.map((x, i) => (x + hi[i]) / 2), o), col = ci(c);
+					const v = (i) => [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]];
+					for (const f of [[0, 2, 6, 4], [1, 5, 7, 3], [0, 4, 5, 1], [2, 3, 7, 6], [0, 1, 3, 2], [4, 6, 7, 5]]) flat(X, col, f.map(v));
+					return P;
+				},
+				// ellipsoid: r is a number or [rx, ry, rz]
+				ellipsoid(center, r, c, o) {
+					vec(center, "ellipsoid center");
+					const [rx, ry, rz] = typeof r === "number" ? [r, r, r] : vec(r, "ellipsoid radius");
+					const n = segs(o), m = Math.max(2, Math.round(n / 2)), X = place(center, o);
+					const R = [];
+					for (let i = 0; i <= m; i++) {
+						const ph = -Math.PI / 2 + (Math.PI * i) / m, cp = Math.cos(ph), sp = Math.sin(ph);
+						R.push(Array.from({ length: n }, (_, j) => {
+							const th = (2 * Math.PI * j) / n, d = [cp * Math.cos(th), sp, cp * Math.sin(th)];
+							return [[center[0] + rx * d[0], center[1] + ry * d[1], center[2] + rz * d[2]], unit3([d[0] / rx, d[1] / ry, d[2] / rz])];
+						}));
+					}
+					rings(X, ci(c), R);
+					return P;
+				},
+				sphere(center, r, c, o) {
+					return P.ellipsoid(center, r, c, o);
+				},
+				// upright cylinder: base center, radius (number or [rx, rz]), height. o.r2: top radius (0 makes a cone)
+				cylinder(base, r, h, c, o) {
+					vec(base, "cylinder base"), num(h, "cylinder height");
+					const [rx, rz] = typeof r === "number" ? [r, r] : r;
+					const k2 = (o?.r2 ?? Math.max(rx, rz)) / Math.max(rx, rz, 1e-9);
+					const n = segs(o), X = place([base[0], base[1] + h / 2, base[2]], o);
+					const at = (y, s, nrm) => Array.from({ length: n }, (_, j) => {
+						const th = (2 * Math.PI * j) / n;
+						return [[base[0] + rx * s * Math.cos(th), base[1] + y, base[2] + rz * s * Math.sin(th)], nrm ?? unit3([Math.cos(th) / rx, ((1 - k2) * Math.max(rx, rz)) / h, Math.sin(th) / rz])];
+					});
+					rings(X, ci(c), [at(0, 0, [0, -1, 0]), at(0, 1, [0, -1, 0]), at(0, 1), at(h, k2), at(h, k2, [0, 1, 0]), at(h, 0, [0, 1, 0])]);
+					return P;
+				},
+				cone(base, r, h, c, o) {
+					return P.cylinder(base, r, h, c, { ...o, r2: 0 });
+				},
+				// round limb from point a to point b: radius r at a, o.r2 at b (default r), rounded ends
+				capsule(a, b, r, c, o) {
+					vec(a, "capsule end"), vec(b, "capsule end"), num(r, "capsule radius");
+					const r2 = o?.r2 ?? r, d = unit3(sub3(b, a));
+					const e1 = unit3(cross(Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], d)), e2 = cross(d, e1);
+					const n = segs(o), m = Math.max(2, Math.round(n / 4)), X = place(a.map((x, i) => (x + b[i]) / 2), o);
+					const ring = (C, rad, ph) => Array.from({ length: n }, (_, j) => {
+						const th = (2 * Math.PI * j) / n, cp = Math.cos(ph), sp = Math.sin(ph);
+						const nn = [0, 1, 2].map((i) => cp * (Math.cos(th) * e1[i] + Math.sin(th) * e2[i]) + sp * d[i]);
+						return [[C[0] + rad * nn[0], C[1] + rad * nn[1], C[2] + rad * nn[2]], nn];
+					});
+					const R = [];
+					for (let i = 0; i <= m; i++) R.push(ring(a, r, -Math.PI / 2 + (Math.PI / 2) * (i / m)));
+					for (let i = 0; i <= m; i++) R.push(ring(b, r2, (Math.PI / 2) * (i / m)));
+					rings(X, ci(c), R);
+					return P;
+				},
+				// shape turned about the upright axis through base: profile [[radius, height], ...] from bottom to top
+				lathe(base, profile, c, o) {
+					vec(base, "lathe base");
+					if (!Array.isArray(profile) || profile.length < 2) throw new Error("lathe profile needs at least 2 [radius, height] points");
+					const n = segs(o), X = place(base, o);
+					const R = profile.map((p, i) => {
+						const q = profile[Math.max(0, i - 1)], s = profile[Math.min(profile.length - 1, i + 1)];
+						const nr = s[1] - q[1], ny = -(s[0] - q[0]), l = Math.hypot(nr, ny) || 1;
+						return Array.from({ length: n }, (_, j) => {
+							const th = (2 * Math.PI * j) / n;
+							return [[base[0] + num(p[0], "lathe radius") * Math.cos(th), base[1] + num(p[1], "lathe height"), base[2] + p[0] * Math.sin(th)], [(nr / l) * Math.cos(th), ny / l, (nr / l) * Math.sin(th)]];
+						});
+					});
+					rings(X, ci(c), R);
+					return P;
+				},
+				// any flat polygons: points [[x, y, z], ...] and faces [[i, j, k, ...], ...] (indexes into points)
+				mesh(points, faces, c, o) {
+					points.forEach((p) => vec(p, "mesh point"));
+					const X = o?.rot ? place(points.reduce((s, p) => s.map((x, i) => x + p[i] / points.length), [0, 0, 0]), o) : null, col = ci(c);
+					for (const f of faces) {
+						if (f.some((i) => !points[i])) throw new Error(`mesh face ${JSON.stringify(f)} names a missing point (${points.length} points)`);
+						flat(X, col, f.map((i) => points[i]));
+					}
+					return P;
+				},
+				tri(a, b, c3, c) {
+					return P.mesh([a, b, c3], [[0, 1, 2]], c);
+				},
+			};
+			parts.push(P);
+			return P;
+		},
+		anim: animMaker(anims, frames),
+	};
+	build(k);
+	for (const p of parts) if (p.parent && !parts.some((q) => q.name === p.parent)) throw new Error(`parent part ${p.parent} of ${p.name} does not exist`);
+	return { mesh: true, colors, parts: parts.map((p) => ({ name: p.name, pivot: p.pivot, parent: p.parent, tris: Float32Array.from(p.tris) })), anims, edits: [], skipped: [] };
+}
+// model.mjs for the file's 3D method
+export const buildAny = (method, build, palette, edits, frames) => (method === "mesh" ? buildMesh(build, palette, frames) : buildModel(build, palette, edits, frames));
+
+// Nearest triangle per sample (S × S samples per pixel) of the frame: part index, depth (same units as the voxel rays),
+// color id and camera-space normal (facing the camera)
+function rasterMesh(m, mats, cam, fr, scale, S, FAR) {
+	const W = fr.w * S, H = fr.h * S, k = scale * S;
+	const part = new Int16Array(W * H).fill(-1), t = new Float32Array(W * H).fill(Infinity), color = new Int16Array(W * H), n = new Float32Array(W * H * 3);
+	const E = (a, b, x, y) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+	m.parts.forEach((p, gi) => {
+		const M = mul(cam, mats.get(p.name)), T = p.tris;
+		for (let o = 0; o < T.length; o += TRI) {
+			const Q = [], N = [];
+			for (let c = 0; c < 18; c += 6) {
+				const q = ap(M, [T[o + c], T[o + c + 1], T[o + c + 2]]);
+				Q.push([(q[0] - fr.u0) * k - 0.5, (fr.v0 - q[1]) * k - 0.5, FAR - q[2]]);
+				N.push(av(M, [T[o + c + 3], T[o + c + 4], T[o + c + 5]]));
+			}
+			const [a, b, c] = Q, area = E(a, b, c[0], c[1]);
+			if (Math.abs(area) < 1e-12) continue;
+			// a triangle seen from behind shows its other side: turn its normals toward the camera
+			const back = N[0][2] + N[1][2] + N[2][2] < 0 ? -1 : 1;
+			const x0 = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0]))), x1 = Math.min(W - 1, Math.floor(Math.max(a[0], b[0], c[0])));
+			const y0 = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]))), y1 = Math.min(H - 1, Math.floor(Math.max(a[1], b[1], c[1])));
+			for (let y = y0; y <= y1; y++)
+				for (let x = x0; x <= x1; x++) {
+					const w0 = E(b, c, x, y) / area, w1 = E(c, a, x, y) / area, w2 = 1 - w0 - w1;
+					if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6) continue;
+					const z = w0 * a[2] + w1 * b[2] + w2 * c[2], i = y * W + x;
+					if (z >= t[i]) continue;
+					t[i] = z;
+					part[i] = gi;
+					color[i] = T[o + 18];
+					const v = unit3([0, 1, 2].map((d) => back * (w0 * N[0][d] + w1 * N[1][d] + w2 * N[2][d])));
+					n[i * 3] = v[0], n[i * 3 + 1] = v[1], n[i * 3 + 2] = v[2];
+				}
+		}
+	});
+	return { W, part, t, color, n };
+}
+
 // outward normal = sum of directions to empty cells within radius 3; cached per cell
 const NR = 3;
 function smoothNormal(G, c) {
@@ -615,6 +859,10 @@ export const cellFoot = (cell, elev) => Math.min(Math.floor(cell.h / 2), Math.ro
 // Ground point under the rest pose's center (model units)
 function groundPoint(m) {
 	const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+	if (m.mesh) {
+		for (const p of m.parts) for (let o = 0; o < p.tris.length; o += TRI) for (let c = 0; c < 18; c += 6) for (let a = 0; a < 3; a++) (lo[a] = Math.min(lo[a], p.tris[o + c + a])), (hi[a] = Math.max(hi[a], p.tris[o + c + a]));
+		return isFinite(lo[0]) ? [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2] : [0, 0, 0];
+	}
 	for (const p of m.parts) for (const v of p.voxels) for (let a = 0; a < 3; a++) (lo[a] = Math.min(lo[a], v[a])), (hi[a] = Math.max(hi[a], v[a] + 1));
 	return isFinite(lo[0]) ? [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2] : [0, 0, 0];
 }

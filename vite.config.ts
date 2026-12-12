@@ -8,7 +8,7 @@ export default defineConfig({
 	plugins: [react(), tailwindcss()],
 	resolve: { alias: { "@": path.resolve(__dirname, "src") } },
 	clearScreen: false,
-	// Watching the Rust build output (src-tauri/target) hits locked files and errors
-	server: { port: 5183, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
+	// Watching the Rust build output (src-tauri/target) hits locked files and errors. docs/ holds static mockup pages: editing them must not reload the app
+	server: { port: 5183, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/docs/**"] } },
 	build: { outDir: "dist", target: "es2022" },
 });
