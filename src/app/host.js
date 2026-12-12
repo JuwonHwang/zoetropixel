@@ -6,11 +6,12 @@ import { ASSETS, VIEW_PRESETS, animDesc, animIds, animLabel, dirLabel, presetOf,
 import { claimBlank, curVer, prevVer, touch } from "./files.js";
 import { RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
 import { rendererName, rendererPart, rerender, revertRender, setPreset, shadingPart } from "./render-panel.js";
-import { anglesChanged, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
+import { anglesChanged, cellKey, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
 import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm } from "./flow.js";
 import { renderAll, setStage, side, voxInspector } from "./view.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
+import { DEFAULT_FPS, MAX_FRAMES, timingOf } from "./timing.js";
 
 const previewCache = { model: null, key: "", list: [] };
 // Only the table values (names) are in the UI language
@@ -28,7 +29,9 @@ export function agentPanel() {
 export const chatSubs = new Set();
 export let chatSnap = null;
 // Anim pipeline: per stage, whether it differs from the current version · anims missing from the model (the agent must make them)
-const PIPE_NAME = { anim: "Animation", frames: "Frames", view: "View angle", render: "Renderer", shade: "Shading" };
+const PIPE_NAME = { anim: "Animation", frames: "Frames", view: "View angle", cell: "Frame size", render: "Renderer", shade: "Shading" };
+// What each animation in the model was made with (before frame overrides)
+const animBase = (d) => Object.fromEntries(Object.entries(d.model?.anims ?? {}).map(([k, a]) => [k, a.base ?? { frames: a.frames.length, fps: a.fps }]));
 const optOf = (style) => ({ ...RENDER_DEFAULTS, ...rendererOpt(style) });
 function pipeState(d) {
 	const spec = specOf(d) ?? {};
@@ -38,6 +41,7 @@ function pipeState(d) {
 		anim: has && [...d.anims].sort().join() !== [...specAnims(d)].sort().join(),
 		frames: has && (spec.frames ?? "null") !== framesKey(d),
 		view: has && ((spec.elev != null && spec.elev !== d.elev) || anglesChanged(d)),
+		cell: has && JSON.stringify(spec.cell ?? null) !== cellKey(d),
 		// Shading bands live in renderer settings but are edited in the shading stage, so count them there
 		render: has && JSON.stringify({ ...optOf(specStyle), bands: 0 }) !== JSON.stringify({ ...optOf(styleOf(d)), bands: 0 }),
 		shade: has && (JSON.stringify(specLight ?? null) !== JSON.stringify(lightOf(d)) || optOf(specStyle).bands !== optOf(styleOf(d)).bands),
@@ -117,19 +121,32 @@ export const chatHost = {
 		touch(d);
 		renderAll();
 	},
-	// Duration · fps: anim null = fps for all anims; v null clears the override
+	// Loop time · fps · frame count: anim null = fps for all anims; v null clears the override.
+	// Works before the animation exists too: the values go to the agent when it makes the motion, and can be changed again after
 	setTiming: (anim, key, v) => {
 		const d = doc();
 		if (!d || d.job || !d.modelSrc) return;
 		const f = { fps: d.frames?.fps ?? null, per: structuredClone(d.frames?.per ?? {}) };
-		v = v == null || !Number.isFinite(v) || v <= 0 ? null : key === "fps" ? Math.max(1, Math.min(60, Math.round(v))) : Math.max(0.05, Math.min(10, Math.round(v * 100) / 100));
-		if (anim == null) f.fps = v;
-		else {
-			const o = { ...f.per[anim], [key]: v };
-			if (v == null) delete o[key];
+		const ok = v != null && Number.isFinite(v) && v > 0;
+		const fpsVal = (x) => Math.max(1, Math.min(60, Math.round(x)));
+		const secVal = (x) => Math.max(0.05, Math.min(10, Math.round(x * 100) / 100));
+		const put = (k, x) => {
+			const o = { ...f.per[anim], [k]: x };
+			if (x == null) delete o[k];
 			if (Object.keys(o).length) f.per[anim] = o;
 			else delete f.per[anim];
-		}
+		};
+		if (anim == null) f.fps = ok ? fpsVal(v) : null;
+		else if (key === "frames") {
+			// Frame count is stored as loop time at the current fps; with no fps yet, the default fps is set as well
+			const cur = timingOf(f, animBase(d), anim);
+			if (!ok) put("sec", null);
+			else {
+				const fps = cur.fps ?? DEFAULT_FPS;
+				put("sec", secVal(Math.min(MAX_FRAMES, Math.round(v)) / fps));
+				if (cur.fps == null) put("fps", fps);
+			}
+		} else put(key, ok ? (key === "fps" ? fpsVal(v) : secVal(v)) : null);
 		d.frames = f.fps == null && !Object.keys(f.per).length ? null : f;
 		touch(d);
 		const want = JSON.stringify(d.frames);
@@ -360,17 +377,23 @@ export function docVM(d) {
 		angles: d.angles,
 		palette: d.palette ? { ...d.palette, name: t(d.palette.name) } : null,
 		height: d.height,
+		cell: d.cell ?? null,
+		frameSize: (() => {
+			const v = d.versions.find((x) => x.n === d.current);
+			return v ? { w: sheetOf(v.src).w, h: sheetOf(v.src).h } : null;
+		})(),
 		dirs: d.dirs,
 		anims: d.anims,
 		animNames: Object.fromEntries(animIds(d).map((a) => [a, animLabel(d, a)])),
 		animDescs: Object.fromEntries(animIds(d).map((a) => [a, animDesc(d, a)])),
-		frames: { fps: d.frames?.fps ?? null, per: d.frames?.per ?? {}, base: Object.fromEntries(Object.entries(d.model?.anims ?? {}).map(([k, a]) => [k, a.base ?? { frames: a.frames.length, fps: a.fps }])) },
+		frames: { fps: d.frames?.fps ?? null, per: d.frames?.per ?? {}, base: animBase(d) },
 		dirNames: tr(DIR_NAME),
 		stage: d.stage,
 		jobStage: d.job?.stage ?? null,
 		cands: d.cands.map((i) => ({ i, url: ASSETS.get(candKey(i, d))?.url ?? "" })),
 		generating: !!d.generating,
-		candTarget: d.candTarget ?? 4,
+		// Slots in number order: received candidates plus, while generating, the numbers still being drawn
+		candSlots: d.generating ? [...new Set([...d.cands, ...(d.candPending ?? [])])].sort((a, b) => a - b) : d.cands,
 		refit: d.fitHeight != null && d.fitHeight !== d.height,
 		redo: redoList(d),
 		pipe: pipeState(d),

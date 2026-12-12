@@ -96,6 +96,11 @@ export function frameIndex(src, anim, dir, f) {
 	if (!t) return 0;
 	return t.from + (((f % (t.to - t.from + 1)) + (t.to - t.from + 1)) % (t.to - t.from + 1));
 }
+// How long frame f of an animation stays on screen (ms). Animations in one sheet can have different fps
+export function frameMs(src, anim, dir, f) {
+	const m = sheetOf(src);
+	return m.ms?.[frameIndex(src, anim, dir, f)] ?? m.ms?.[0] ?? 200;
+}
 export const animLen = (src, anim) => {
 	const t = sheetOf(src).tags.find((x) => x.name === `${anim}_s`) ?? sheetOf(src).tags.find((x) => x.name.startsWith(`${anim}_`));
 	return t ? t.to - t.from + 1 : 1;
@@ -170,6 +175,7 @@ export const ICONS = {
 	rotl: '<path d="M3 12a9 9 0 1 0 9-9 9.8 9.8 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/>',
 	rotr: '<path d="M21 12a9 9 0 1 1-9-9 9.8 9.8 0 0 1 6.7 2.7L21 8"/><path d="M21 3v5h-5"/>',
 	minus: '<path d="M5 12h14"/>',
+	fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
 };
 export function icon(name, size = 16) {
 	const t = document.createElement("template");

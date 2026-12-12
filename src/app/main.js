@@ -11,14 +11,14 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, h, img, kbd, put, sheetOf } from "./state.js";
+import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameMs, h, img, kbd, put, sheetOf } from "./state.js";
 import { FORMAT, FORMAT_VERSION, curVer, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
 import { exportDirs, say, shadingOf, stopJob } from "./flow.js";
 import { forgetRecovery, recoverSession, startAutosave } from "./recovery.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
 import { canUndoVox, undoVoxel } from "./voxel-edit.js";
-import { SIZES, drawers, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
+import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -70,7 +70,7 @@ export async function openFile() {
 // Save
 // extra: more top-level fields (recovery copies note which file they belong to)
 export function snapshot(d, extra = {}) {
-	const keep = ["workId", "autoName", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget"];
+	const keep = ["workId", "autoName", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
 	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
 }
@@ -271,7 +271,7 @@ export function MENUS() {
 	return [
 		{ name: t("File"), items: [[t("New"), `${MOD}N`, newDoc], [t("Open…"), `${MOD}O`, openFile], ...(recent.length ? [["-"], ...recent.slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split(/[\\/]/).pop() }), "", () => openPath(p)])] : []), ["-"], [t("Save"), `${MOD}S`, () => save(d), !d || d.blank], [t("Save as…"), `⇧${MOD}S`, () => save(d, true), !d || d.blank], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
 		{ name: t("Edit"), edit: true, items: [[t("Clear all marks"), "", () => d && ((d.marks = []), renderAll()), !d?.marks.length], [t("Stop agent task"), "", () => stopJob(d), !d?.job]] },
-		{ name: t("View"), items: [[S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("Image"), "1", () => setStage(d, "image"), !d], [t("Voxel"), "2", () => setStage(d, "voxel"), !d], [t("Animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => d && ((d.view.zoom = 0), (d.view.pan = { x: 0, y: 0 }), renderAll()), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
+		{ name: t("View"), items: [[S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("Image"), "1", () => setStage(d, "image"), !d], [t("Voxel"), "2", () => setStage(d, "voxel"), !d], [t("Animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
 		{ name: t("Settings"), items: Object.entries(LANGS).map(([k, n]) => [`${k === lang ? "✓ " : "　"}${n}`, "", () => setLang(k)]) },
 		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys], ["-"], [t("Open log folder"), "", () => io.openLogDir().catch((err) => toast(t("Could not open the log folder: {err}", { err })))]] },
@@ -327,7 +327,7 @@ addEventListener("keydown", (e) => {
 	if (mod && k === "q") return e.preventDefault(), quit();
 	if (mod && k === "b" && d) return e.preventDefault(), toggleExplorer();
 	if (mod && k === "z" && !e.shiftKey && d && d.stage === "voxel" && canUndoVox(d) && !e.target.closest("input, textarea, .chat-root")) return e.preventDefault(), undoVoxel(d);
-	if (mod && k === "0" && d) return e.preventDefault(), (d.view.zoom = 0), (d.view.pan = { x: 0, y: 0 }), renderAll();
+	if (mod && k === "0" && d) return e.preventDefault(), fitView(d);
 	if (mod && (k === "=" || k === "+") && d) return e.preventDefault(), zoomBy(d, 1);
 	if (mod && k === "-" && d) return e.preventDefault(), zoomBy(d, -1);
 	if (mod || e.altKey || !d || e.target.closest("input, textarea, select, .chat-root")) return;
@@ -389,7 +389,8 @@ export let lastSec = 0;
 export function loop(t) {
 	const d = doc();
 	const v = d && curVer(d);
-	const ms = v ? sheetOf(v.src).ms[0] : 200;
+	// The frame on screen sets the wait: each animation plays at its own fps, not the sheet's first frame's
+	const ms = v ? frameMs(v.src, d.view.anim, d.view.dir, d.view.frame) : 200;
 	if (t - last >= ms) {
 		last = t;
 		if (d?.view.playing && d.stage === "anim") d.view.frame++;

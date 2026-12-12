@@ -69,6 +69,43 @@ const Pill: FC<{ on: boolean; onClick: () => void; disabled?: boolean; children:
 	</button>
 );
 
+// ---------- Frame size (px) ----------
+export type Cell = { w: number; h: number };
+const CELL_MIN = 8;
+const CELL_MAX = 512;
+const up8 = (n: number) => Math.max(CELL_MIN, Math.ceil(n / 8) * 8);
+// Auto: each version's frame fits all its poses. Fixed: every frame is w×h; parts outside are cut off
+export const FrameSizeField: FC<{ value: Cell | null; height: number; current: Cell | null; disabled?: boolean; onChange: (v: Cell | null) => void }> = ({ value, height, current, disabled, onChange }) => {
+	// Switching to fixed starts from the current version's size (rounded up to 8) or 1.5 × the height
+	const start = (): Cell => (current ? { w: up8(current.w), h: up8(current.h) } : { w: up8(height * 1.5), h: up8(height * 1.5) });
+	return (
+		<div className="flex w-full flex-col gap-1.5">
+			<div role="radiogroup" aria-label={t("Frame size")} className="flex items-center gap-1">
+				<Pill on={!value} disabled={disabled} onClick={() => onChange(null)}>
+					{t("Auto")}
+				</Pill>
+				<Pill on={!!value} disabled={disabled} onClick={() => value || onChange(start())}>
+					{t("Fixed")}
+				</Pill>
+				{value ? (
+					<span className="ms-2 flex items-center gap-1.5">
+						<NumBox value={value.w} min={CELL_MIN} max={CELL_MAX} disabled={disabled} onChange={(w) => onChange({ ...value, w })} label={t("Frame width")} />
+						<span className="text-muted-foreground text-[12px]">×</span>
+						<NumBox value={value.h} min={CELL_MIN} max={CELL_MAX} unit="px" disabled={disabled} onChange={(h) => onChange({ ...value, h })} label={t("Frame height")} />
+					</span>
+				) : null}
+			</div>
+			<p className="text-muted-foreground text-[12px] leading-snug">
+				{value
+					? t("Every frame is this size in every direction. Parts of a pose outside it are cut off, and the agent is asked to keep poses inside it.")
+					: current
+						? t("Each version's frame is the size that holds all its poses. The current version is {w}×{h}px.", { w: current.w, h: current.h })
+						: t("Each version's frame is the size that holds all its poses.")}
+			</p>
+		</div>
+	);
+};
+
 // ---------- Height (px) ----------
 export const SIZE_VARIANTS: [string, string][] = [
 	["A", "Input + presets"],

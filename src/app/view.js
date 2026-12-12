@@ -1,7 +1,7 @@
 // Screen drawing: window · center board (image · voxel 3D · anim) · file explorer · version list · resizing
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { render as renderVoxel, renderSheet } from "./voxel.js";
+import { cellGuide, render as renderVoxel, renderSheet } from "./voxel.js";
 import { createViewer } from "./voxel3d.js";
 import { VOX_TOOLS, canUndoVox, editVoxel, undoVoxel, voxColor, voxColors } from "./voxel-edit.js";
 import { COMPASS, STAGES, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, img, put, sheetOf, verAnims } from "./state.js";
@@ -172,7 +172,7 @@ export function renderApp() {
 		$(".canvas-area", app).replaceWith(canvasArea(d));
 		$(".side-tabs", app).replaceWith(sideTabs(d));
 		$(".versions", app).replaceWith(versionsPanel(d));
-		$(".agent", app).hidden = S.sideTab !== "agent";
+		$("#side-panel-agent", app).hidden = S.sideTab !== "agent"; // by id: history rows also carry the class "agent"
 	} else put(app, docScreen(d));
 	placeInspector(d);
 	restoreFocus(keep);
@@ -290,16 +290,27 @@ export function stageBar(d) {
 			];
 		}),
 		h("span", { className: "ct-info" }, info, d.stage === "anim" && v && renderPending(d) && d.viewing == null ? h("em", { className: "ct-preview", title: t("Settings differ from the current version, so only the first frame is drawn. The other frames are drawn when you make a new version.") }, t("Preview · first frame")) : null),
+		d.stage === "anim" && v ? cellWarn(d, sheetOf(v.src)) : null,
 		h("span", { className: "grow" }),
 		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
 		h("button", { type: "button", className: d.dirty ? "primary" : "", onclick: () => save(d), disabled: pristine(d), title: `${t("Save")} (${MOD}S)` }, icon("save", 15), t("Save")),
 	);
 }
 
+// Frames of a fixed-size version whose pose reached past the frame edge (that part is cut off)
+function cellWarn(d, meta) {
+	const over = meta.over ?? [];
+	if (!over.length) return null;
+	const n = over.reduce((a, o) => a + o.frames, 0);
+	const anim = (tag) => tag.replace(/_(?:[a-z]+|a\d+)$/, "");
+	const dir = (tag) => tag.slice(anim(tag).length + 1);
+	const rows = over.map((o) => t("{anim} · {dir}: {n} frames, up to {px}px", { anim: animLabel(d, anim(o.tag)), dir: DIR_NAME[dir(o.tag)] ? t(DIR_NAME[dir(o.tag)]) : dir(o.tag), n: o.frames, px: o.px }));
+	return h("span", { className: "ct-warn", title: `${t("Parts outside the frame are cut off. Ask the agent to keep these poses inside it, or make the frame larger.")}\n${rows.join("\n")}` }, icon("warn", 13), t("{n} frames go past the frame edge", { n }));
+}
+
 export function setStage(d, s) {
 	d.stage = s;
 	d.follow = false;
-	d.view.pan = { x: 0, y: 0 };
 	renderAll();
 }
 
@@ -314,7 +325,7 @@ export function canvasArea(d) {
 	return h(
 		"section",
 		{ className: `canvas-area bg-${d.view.bg} tool-${S.tool}`, "aria-label": t("{stage} view", { stage: t(STAGE_NAME[d.stage]) }) },
-		h("div", { className: "stage", id: "stage" }, h("div", { className: "stage-inner", id: "stage-inner", style: `transform:translate(${d.view.pan.x}px,${d.view.pan.y}px)` })),
+		h("div", { className: "stage", id: "stage" }, h("div", { className: "stage-inner", id: "stage-inner", style: `transform:translate(${stageView(d).pan.x}px,${stageView(d).pan.y}px)` })),
 		// Background and zoom float at the canvas's bottom right
 		h(
 			"div",
@@ -322,16 +333,23 @@ export function canvasArea(d) {
 			h("div", { className: "hud-bg", role: "radiogroup", "aria-label": t("Background") }, ...bgs.map(([k, n]) => h("button", { type: "button", role: "radio", "aria-checked": String(d.view.bg === k), title: n, "aria-label": n, className: `bg-sw ${k}`, onclick: () => ((d.view.bg = k), renderAll()) }, h("i")))),
 			h("span", { className: "hud-sep" }),
 			h("button", { type: "button", className: "icon", "aria-label": t("Zoom out"), title: `${t("Zoom out")} (${MOD}−)`, onclick: () => zoomBy(d, -1) }, icon("minus", 14)),
-			h("button", { type: "button", className: "zoom-val", title: `${t("Fit to screen")} (${MOD}0)`, onclick: () => ((d.view.zoom = 0), (d.view.pan = { x: 0, y: 0 }), renderAll()) }, t("Fit")),
+			h("span", { className: "zoom-val", role: "status", "aria-label": t("Zoom level") }, t("Fit")),
 			h("button", { type: "button", className: "icon", "aria-label": t("Zoom"), title: `${t("Zoom")} (${MOD}+)`, onclick: () => zoomBy(d, 1) }, icon("plus", 14)),
+			h("button", { type: "button", className: "icon", "aria-label": t("Fit to screen"), title: `${t("Fit to screen")} (${MOD}0)`, onclick: () => fitView(d) }, icon("fit", 14)),
 		),
 	);
 }
 
-// Image candidates zoom relative to source pixels (1 = 100%); sprite and voxel boards use screen px per pixel
+// Zoom and pan are kept per stage: an image candidate is about 1000 source px wide and a sprite about 40,
+// so one zoom value does not suit both. zoom 0 = fit to the board
+export const stageView = (d) => ((d.view.byStage ??= {})[d.stage] ??= { zoom: 0, pan: { x: 0, y: 0 } });
+
+// Image candidates zoom relative to source pixels (1 = 100%); sprite boards use screen px per pixel.
+// The voxel stage zooms its 3D view (the viewer keeps that zoom)
 const ZOOM_STEPS = { image: [0.25, 0.33, 0.5, 0.67, 1, 1.5, 2, 3, 4, 6, 8], other: [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24] };
+const view3d = (d) => (d.stage === "voxel" && d.model ? d._v3?.viewer : null);
 function nextZoom(d, dir) {
-	const cur = d.view.zoom || d._fit || 4;
+	const cur = stageView(d).zoom || d._fit || 4;
 	const steps = ZOOM_STEPS[d.stage === "image" ? "image" : "other"];
 	const i = steps.findIndex((s) => s >= cur);
 	if (dir > 0) return i < 0 ? steps.at(-1) : steps[Math.min(steps.length - 1, steps[i] === cur ? i + 1 : i)];
@@ -339,17 +357,37 @@ function nextZoom(d, dir) {
 }
 // at: screen point. Adjusts the pan so the point under it stays put after zooming
 export function zoomBy(d, dir, at = null) {
-	const old = d.view.zoom || d._fit || 4;
-	d.view.zoom = nextZoom(d, dir);
+	if (!d) return;
+	const v3 = view3d(d);
+	if (v3) return v3.zoomStep(dir);
+	const sv = stageView(d);
+	const old = sv.zoom || d._fit || 4;
+	sv.zoom = nextZoom(d, dir);
 	const stage = $("#stage");
 	if (at && stage) {
 		const r = stage.getBoundingClientRect();
 		const cx = at.x - r.left - r.width / 2,
 			cy = at.y - r.top - r.height / 2;
-		const k = d.view.zoom / old;
-		d.view.pan = { x: cx - (cx - d.view.pan.x) * k, y: cy - (cy - d.view.pan.y) * k };
+		const k = sv.zoom / old;
+		sv.pan = { x: cx - (cx - sv.pan.x) * k, y: cy - (cy - sv.pan.y) * k };
 	}
 	renderAll();
+}
+// Fit to screen: the whole picture fits the board (the current stage only)
+export function fitView(d) {
+	if (!d) return;
+	const sv = stageView(d);
+	sv.zoom = 0;
+	sv.pan = { x: 0, y: 0 };
+	view3d(d)?.fit();
+	renderAll();
+}
+export function showZoom(d) {
+	const z = $(".zoom-val");
+	if (!z) return;
+	const v3 = view3d(d);
+	const zoom = v3 ? v3.zoom : stageView(d).zoom;
+	z.textContent = v3 ? `${Math.round(zoom * 100)}%` : zoom ? `${Math.round(zoom * 100)}%` : `${t("Fit")} ${Math.round((d._fit ?? 1) * 100)}%`;
 }
 
 // Draw once the board size is known
@@ -362,8 +400,7 @@ export function layoutStage(d) {
 	if (d.stage === "anim") animStage(d, box, r);
 	else if (d.stage === "image") imageStage(d, box, r);
 	else voxelStage(d, box, r);
-	const z = $(".zoom-val");
-	if (z) z.textContent = d.view.zoom ? `${Math.round(d.view.zoom * 100)}%` : `${t("Fit")} ${Math.round((d._fit ?? 1) * 100)}%`;
+	showZoom(d);
 	bindStage(d, stage);
 }
 
@@ -415,7 +452,7 @@ export function spriteBox(d, v, scale, dir, label) {
 	const len = animLen(v.src, d.view.anim);
 	const wrap = h(
 		"div",
-		{ className: "sprite-wrap", style: `width:${m.w * scale}px;height:${m.h * scale}px` },
+		{ className: `sprite-wrap${m.cell ? " fixed" : ""}`, title: t("One frame: {w}×{h}px", { w: m.w, h: m.h }), style: `width:${m.w * scale}px;height:${m.h * scale}px` },
 		cv,
 		shadingOf(d) === "live" && !v.raw && first.maps ? lightHandle(d, scale) : null,
 		...pinsFor(
@@ -445,9 +482,9 @@ export function animStage(d, box, r) {
 	// Largest integer zoom that fits in 80% of the board
 	// Leave room for the bottom bar (~160px, plus 48px above the zoom bar on narrow boards) and shift up by that much
 	const barSpace = r.width <= 760 ? 220 : 172;
-	const fit = Math.max(1, Math.min(16, Math.floor(Math.min(((W / cols - 24) / m.w) * 0.8, ((r.height - 60 - barSpace) / rows / (m.h + (d.view.all ? 4 : 2))) * 0.8))));
+	const fit = Math.max(1, Math.min(24, Math.floor(Math.min(((W / cols - 24) / m.w) * 0.8, ((r.height - 60 - barSpace) / rows / (m.h + (d.view.all ? 4 : 2))) * 0.8))));
 	d._fit = fit;
-	const scale = d.view.zoom || fit;
+	const scale = stageView(d).zoom || fit;
 	const one = (ver, tag) =>
 		d.view.all ? h("div", { className: "compass" }, tag ? h("div", { className: "compass-tag" }, tag) : null, ...COMPASS.flat().map((dir) => (dir ? (tagFor(sheetOf(ver.src), d.view.anim, dir) || !verAnims(ver.src).length ? spriteBox(d, ver, scale, dir, t(DIR_NAME[dir])) : h("div", { className: "compass-empty", "aria-hidden": "true" })) : h("div", { className: "compass-mid" }, animLabel(d, d.view.anim))))) : spriteBox(d, ver, scale, d.view.dir, tag);
 	put(box, h("div", { className: `anim-stage${p ? " two" : ""}`, style: `padding-bottom:${barSpace}px` }, p ? one(p, t("v{n} (previous version)", { n: p.n })) : null, one(v, p ? `v${v.n}` : null)));
@@ -544,7 +581,8 @@ export function imageStage(d, box, r) {
 	const fitSize = Math.min(r.width - 64, r.height - 48);
 	const nat = NATURAL.get(url);
 	d._fit = nat ? fitSize / nat : 1;
-	const size = d.view.zoom && nat ? nat * d.view.zoom : fitSize;
+	const zoom = stageView(d).zoom;
+	const size = zoom && nat ? nat * zoom : fitSize;
 	const imgEl = h("img", { src: url, alt: t("Candidate {n}", { n: sel + 1 }), draggable: "false", style: `width:${size}px;height:${size}px${size > (nat ?? Infinity) ? ";image-rendering:pixelated" : ""}` });
 	// The source size is needed to show zoom as % (once)
 	if (!nat) imgEl.addEventListener("load", () => (NATURAL.set(url, imgEl.naturalWidth), renderAll()), { once: true });
@@ -588,7 +626,7 @@ export function voxel3d(d, box, r) {
 		const hint = h("div", { className: "v3-hint" });
 		const hud = h("div", { className: "v3-hud" }, h("div", { className: "v3-prev" }, prev, prevLabel), bar, hint);
 		V = d._v3 = { wrap, hud, bar, hint, cv, prev, prevLabel, pins, model: null, prevKey: null, anim: null, playing: false, f: 0, timer: 0, sheet: null };
-		V.viewer = createViewer(cv, { yaw: d.view.yaw ?? 0, pitch: d.view.pitch ?? Math.max(15, d.elev), canDrag: () => S.tool !== "hand" && !S.space, onView: (y, p) => ((d.view.yaw = y), (d.view.pitch = p), v3Overlay(d)) });
+		V.viewer = createViewer(cv, { yaw: d.view.yaw ?? 0, pitch: d.view.pitch ?? Math.max(15, d.elev), canDrag: () => S.tool !== "hand" && !S.space, onView: (y, p) => ((d.view.yaw = y), (d.view.pitch = p), v3Overlay(d)), onZoom: () => doc() === d && showZoom(d) });
 		let down = null;
 		cv.addEventListener("pointerdown", (e) => (down = e.button === 0 && !S.space && S.tool !== "hand" ? { x: e.clientX, y: e.clientY } : null));
 		// Voxel tools: outline the cell under the mouse (for add, where it would attach)
@@ -634,6 +672,13 @@ export function voxel3d(d, box, r) {
 		V.f = 0;
 		if (V.anim) V.viewer.setPose(d.model.anims[V.anim].frames[0]);
 		v3Bar(d);
+	}
+	// Frame-size guide: what stays inside the fixed frame in every output direction
+	const gKey = d.cell ? JSON.stringify([d.cell, d.angles, d.elev, d.height]) : null;
+	if (V.guideKey !== gKey || V.guideModel !== d.model) {
+		V.guideKey = gKey;
+		V.guideModel = d.model;
+		V.viewer.setGuide(d.cell ? cellGuide(d.model, { angles: d.angles, elev: d.elev, height: d.height, cell: d.cell }) : null);
 	}
 	V.wrap.style.width = `${Math.max(200, r.width - 40)}px`;
 	V.wrap.style.height = `${Math.max(200, r.height - 40)}px`;
@@ -716,12 +761,12 @@ export function v3Overlay(d) {
 	if (!V) return;
 	const yaw = Math.round(V.viewer.yaw),
 		elev = Math.round(V.viewer.pitch);
-	const key = `${yaw}:${elev}:${d.height}:${d.palette?.colors?.join()}:${V.anim}:${renderKey(d)}`;
+	const key = `${yaw}:${elev}:${d.height}:${d.palette?.colors?.join()}:${V.anim}:${renderKey(d)}:${JSON.stringify(d.cell ?? null)}`;
 	if (V.anim) {
 		// Anims draw all frames in one frame box: foot position and body drop show in the preview too
 		if (V.prevKey !== key) {
 			V.prevKey = key;
-			V.sheet = renderSheet(d.model, { angles: [yaw], elev, height: d.height, anims: [V.anim], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
+			V.sheet = renderSheet(d.model, { angles: [yaw], elev, height: d.height, anims: [V.anim], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), cell: d.cell ?? null });
 			V.prevLabel.textContent = `${t("Sprite · {anim} · {yaw}° · view angle {elev}°", { anim: animLabel(d, V.anim), yaw, elev })}${elev === d.elev ? "" : ` ${t("(set to {elev}°)", { elev: d.elev })}`}`;
 		}
 		const sh = V.sheet,
@@ -786,12 +831,13 @@ export function bindStage(d, stage) {
 		if (!pan) return;
 		e.preventDefault();
 		if (S.space) S.spaceUsed = true;
-		const start = { x: e.clientX, y: e.clientY, pan: { ...d.view.pan } };
+		const sv = stageView(d);
+		const start = { x: e.clientX, y: e.clientY, pan: { ...sv.pan } };
 		stage.setPointerCapture(e.pointerId);
 		stage.classList.add("panning");
 		stage.onpointermove = (ev) => {
-			d.view.pan = { x: start.pan.x + ev.clientX - start.x, y: start.pan.y + ev.clientY - start.y };
-			$("#stage-inner").style.transform = `translate(${d.view.pan.x}px,${d.view.pan.y}px)`;
+			sv.pan = { x: start.pan.x + ev.clientX - start.x, y: start.pan.y + ev.clientY - start.y };
+			$("#stage-inner").style.transform = `translate(${sv.pan.x}px,${sv.pan.y}px)`;
 		};
 		stage.onpointerup = stage.onpointercancel = () => ((stage.onpointermove = null), stage.classList.remove("panning"));
 	};

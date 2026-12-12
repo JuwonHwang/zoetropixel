@@ -84,7 +84,7 @@ void main(){
 }`;
 
 // one view attached to a canvas. onView(yaw, pitch) fires on every rotation
-export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = () => true } = {}) {
+export function createViewer(canvas, { yaw = 0, pitch = 25, onView, onZoom, canDrag = () => true } = {}) {
 	const gl = canvas.getContext("webgl", { antialias: true, alpha: true, preserveDrawingBuffer: true });
 	if (!gl) throw new Error("WebGL is not available");
 	const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
@@ -95,8 +95,8 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = ()
 	gl.useProgram(prog);
 	const A = Object.fromEntries(["aP", "aN", "aC", "aU"].map((k) => [k, gl.getAttribLocation(prog, k)]));
 	const U = { M: gl.getUniformLocation(prog, "uM"), V: gl.getUniformLocation(prog, "uV"), L: gl.getUniformLocation(prog, "uLine") };
-	const mesh = gl.createBuffer(), grid = gl.createBuffer(), hl = gl.createBuffer();
-	let count = 0, gridCount = 0, hlCount = 0, center = [0, 0, 0], radius = 10, zoom = 1, model = null, pose = {}, mvp = null;
+	const mesh = gl.createBuffer(), grid = gl.createBuffer(), hl = gl.createBuffer(), guide = gl.createBuffer();
+	let count = 0, gridCount = 0, hlCount = 0, guideCount = 0, center = [0, 0, 0], radius = 10, zoom = 1, model = null, pose = {}, mvp = null;
 	const st = { yaw, pitch };
 	const bind = (buf) => {
 		gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -122,6 +122,7 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = ()
 		gl.uniformMatrix4fv(U.V, false, view);
 		if (gridCount) (bind(grid), gl.uniform1f(U.L, 1), gl.drawArrays(gl.LINES, 0, gridCount));
 		if (count) (bind(mesh), gl.uniform1f(U.L, 0), gl.drawArrays(gl.TRIANGLES, 0, count));
+		if (guideCount) (bind(guide), gl.uniform1f(U.L, 1), gl.drawArrays(gl.LINES, 0, guideCount));
 		// edit-cell outline: no depth test so it shows through
 		if (hlCount) (gl.disable(gl.DEPTH_TEST), bind(hl), gl.uniform1f(U.L, 1), gl.drawArrays(gl.LINES, 0, hlCount));
 	}
@@ -146,9 +147,10 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = ()
 	const up = () => (drag = null);
 	const wheel = (e) => {
 		e.preventDefault();
-		zoom = Math.max(0.4, Math.min(6, zoom * Math.exp(-e.deltaY * 0.0015)));
-		redraw();
+		setZoom(zoom * Math.exp(-e.deltaY * 0.0015));
 	};
+	// zoom 1 = the model's bounding sphere fills the view height
+	const setZoom = (z) => ((zoom = Math.max(0.4, Math.min(6, z))), redraw(), onZoom?.(zoom));
 	// model-space point → canvas CSS px (null if behind the camera)
 	const project = (P) => {
 		if (!mvp) draw();
@@ -192,7 +194,7 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = ()
 		}
 		return best;
 	};
-	const reset = () => ((st.yaw = yaw), (st.pitch = pitch), (zoom = 1), redraw(), onView?.(st.yaw, st.pitch));
+	const reset = () => ((st.yaw = yaw), (st.pitch = pitch), setZoom(1), onView?.(st.yaw, st.pitch));
 	canvas.addEventListener("pointerdown", down);
 	canvas.addEventListener("pointermove", move);
 	canvas.addEventListener("pointerup", up);
@@ -205,6 +207,12 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = ()
 	return {
 		get yaw() { return st.yaw; },
 		get pitch() { return st.pitch; },
+		get zoom() { return zoom; },
+		// one zoom step in or out (dir 1 · -1); fit = back to the whole model, keeping the angle
+		zoomStep: (dir) => setZoom(zoom * 1.25 ** dir),
+		// draw now instead of on the next animation frame (a hidden window gets none)
+		drawNow: () => draw(),
+		fit: () => setZoom(1),
 		project,
 		pick,
 		canvas,
@@ -228,6 +236,21 @@ export function createViewer(canvas, { yaw = 0, pitch = 25, onView, canDrag = ()
 			gl.bindBuffer(gl.ARRAY_BUFFER, hl);
 			gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g), gl.DYNAMIC_DRAW);
 			hlCount = g.length / 11;
+			redraw();
+		},
+		// Frame-size guide: closed loops of [x, y, z] (cross-sections, bottom to top), drawn as lines with vertical edges
+		// joining loops that have the same number of corners. null clears it
+		setGuide(loops) {
+			const g = [], c = [0.96, 0.72, 0.3];
+			const seg = (a, b) => g.push(...a, 0, 1, 0, ...c, 0, 0, ...b, 0, 1, 0, ...c, 0, 0);
+			(loops ?? []).forEach((l, i) => {
+				l.forEach((p, k) => seg(p, l[(k + 1) % l.length]));
+				const prev = loops[i - 1];
+				if (prev?.length === l.length) l.forEach((p, k) => seg(prev[k], p));
+			});
+			gl.bindBuffer(gl.ARRAY_BUFFER, guide);
+			gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g), gl.STATIC_DRAW);
+			guideCount = g.length / 11;
 			redraw();
 		},
 		// keep: when only cells changed by editing, keep center, grid and zoom

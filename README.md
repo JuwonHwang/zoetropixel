@@ -123,7 +123,7 @@ claude mcp add --transport http zoetropixel http://127.0.0.1:7319/mcp
 url = "http://127.0.0.1:7319/mcp"
 ```
 
-Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`. An action that isn't possible in the current step is rejected with the reason.
+Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions. An action that isn't possible in the current step is rejected with the reason.
 
 ## Project files (`.zpx`)
 

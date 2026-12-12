@@ -13,6 +13,8 @@ import { activate, claimBlank, evenAngles, fileName, touch } from "./files.js";
 import { renderAll, side, step } from "./view.js";
 import { toast } from "./main.js";
 import { t, lang, everyLang } from "../i18n/i18n.js";
+import { randomBrief } from "./suggest.js";
+import { timingAsk } from "./timing.js";
 const LANG_NAME = { en: "English", ko: "Korean" };
 const replyRule = () => `Reply to the user in the language they write in (the user's last message, the brief in job.json, or their feedback). If there is no user text to go by, use ${LANG_NAME[lang]}.`;
 // Messages the app wrote for buttons and setup steps, saved before they were marked auto (older files).
@@ -85,6 +87,11 @@ export const shadingOf = (d) => d.shading ?? (d.light === false ? "none" : "bake
 export const lightOf = (d) => (shadingOf(d) === "baked" ? d.light || null : false);
 export const renderKey = (d) => JSON.stringify([styleOf(d), lightOf(d)]);
 export const framesKey = (d) => JSON.stringify(d.frames ?? null);
+// Fixed frame size {w, h} (px), or null = each version fits its frame to the poses
+export const cellOf = (d) => d.cell ?? null;
+export const cellKey = (d) => JSON.stringify(cellOf(d));
+// For agent prompts: the fixed frame every pose must stay inside
+const cellAsk = (d) => (d.cell ? ` The frame size is fixed at ${d.cell.w}×${d.cell.h}px (see "Fixed frame size" in AGENT.md): every pose in every direction must stay inside it, and check must list no frame past the edge.` : "");
 // Settings record for the current version. Kept per version (one per document would compare against a deleted version after the last one is removed)
 // Old files have only one document-level record, so use it only for the last version, which wrote it
 export function specOf(d) {
@@ -106,7 +113,7 @@ export function redoList(d) {
 	// Versions without a record are assumed drawn with the default renderer · default light · current view angle · palette · height
 	const spec = specOf(d) ?? { elev: d.elev, pal: palKey(d), height: d.height };
 	if (d.voxel && d.fitHeight != null && d.fitHeight !== d.height) out.push("refit");
-	else if (d.versions.length && (spec.elev !== d.elev || spec.pal !== palKey(d) || spec.height !== d.height || specKey(spec) !== renderKey(d) || (spec.frames ?? "null") !== framesKey(d) || anglesChanged(d) || animsChanged(d))) out.push("sprite");
+	else if (d.versions.length && (spec.elev !== d.elev || spec.pal !== palKey(d) || spec.height !== d.height || specKey(spec) !== renderKey(d) || (spec.frames ?? "null") !== framesKey(d) || JSON.stringify(spec.cell ?? null) !== cellKey(d) || anglesChanged(d) || animsChanged(d))) out.push("sprite");
 	if (!d.voxel && d.phase === "pick" && d.candPal != null && d.candPal !== palKey(d)) out.push("cands");
 	return out;
 }
@@ -124,7 +131,7 @@ export function redrawCands(d, text) {
 export const nextVer = (d) => Math.max(d.verSeq ?? 0, d.versions.at(-1)?.n ?? 0) + 1;
 export const verLabel = (v) => v.name || v.note;
 export function addVersion(d, note, src) {
-	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, renderer: d.renderer ?? "app", renderOpt: d.renderOpt ?? null, light: d.light || null, shading: shadingOf(d), render: renderKey(d), frames: framesKey(d), anims: [...d.anims] };
+	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, renderer: d.renderer ?? "app", renderOpt: d.renderOpt ?? null, light: d.light || null, shading: shadingOf(d), render: renderKey(d), frames: framesKey(d), cell: cellOf(d), anims: [...d.anims] };
 	const n = nextVer(d);
 	d.verSeq = n;
 	d.versions.push({ n, at: Date.now(), note, src, cost: null, maps: ASSETS.has(`${src}:nm`), spec });
@@ -214,7 +221,7 @@ export async function workDir(d) {
 	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
-export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, ...extra }, null, 1);
+export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
 	new Promise((res) => {
 		const r = new FileReader();
@@ -274,7 +281,7 @@ const luma = (c) => { const n = parseInt(c.slice(1), 16); return 0.2126 * (n >> 
 export const outlineColor = (d) => (d.palette?.colors?.length ? d.palette.colors.reduce((a, b) => (luma(b) < luma(a) ? b : a)) : "#1b1726");
 // Draw a sprite sheet from the current model as a new version
 export function renderVersion(d, note) {
-	const sheet = renderSheet(d.model, { angles: d.angles, elev: d.elev, height: d.height, anims: d.anims, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), maps: true });
+	const sheet = renderSheet(d.model, { angles: d.angles, elev: d.elev, height: d.height, anims: d.anims, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), maps: true, cell: cellOf(d) });
 	const n = nextVer(d);
 	const key = `${d.workId}:v${n}`;
 	// Stored wrapped into rows: one long row of many directions × animations can pass the canvas width limit and break the image
@@ -378,6 +385,8 @@ export function realCands(d, feedback) {
 		const before = d.cands.length;
 		d.candKeys = { ...d.candKeys };
 		d.candTarget = before + prompts.length;
+		// Numbers being drawn this round: each keeps its own slot in the panel, whatever order the images arrive in
+		d.candPending = prompts.map((_, k) => base + k);
 		d.candPal = palKey(d);
 		d.concept = null;
 		d.candSel = null;
@@ -413,7 +422,7 @@ export function realCands(d, feedback) {
 }
 
 export const modelPrompt = (d) => `Task: voxel model. The user chose concept.png as the reference image. Open it and make model.mjs following AGENT.md.
-Height about ${d.height} cells, face toward z+. Following "Splitting into layers" in AGENT.md, write layers.md first, then split the parts (pivots at joints). Do not add animations yet.
+Height about ${d.height} cells, face toward z+.${cellAsk(d)} Following "Splitting into layers" in AGENT.md, write layers.md first, then split the parts (pivots at joints). Do not add animations yet.
 ${animsJsonRule}
 Make node tools/studio.mjs check show no warnings, make preview.png with node tools/studio.mjs preview, open it, compare it with the reference image per direction, and revise at least three times.
 Reply: 2 sentences on what you made and where the user should look. Do not mention the check tool · warnings · files.`;
@@ -480,8 +489,8 @@ export function realAnim(d) {
 		let text = "";
 		if (!still) {
 			x.step(t("{agent}: make animations ({anims})", { agent: t(AGENT_LABEL[effAgent(d)]), anims: animList(d) }), "anim");
-			const r = await x.agent(`Task: animations. Add the animations ${d.anims.map((a) => `${a} (${animLabel(d, a)}: ${animDesc(d, a)})`).join(", ")} to model.mjs with k.anim (refine them if they already exist). For an id not in the default list of AGENT.md, pass the given name and description as name and desc. Do not change the shape.
-For each animation, make an image with node tools/studio.mjs preview <anim>, open it, check that it loops seamlessly · that no parts come apart or poke through, and fix it. Reply: one sentence per animation.`);
+			const r = await x.agent(`Task: animations. Add the animations ${d.anims.map((a) => `${a} (${animLabel(d, a)}: ${animDesc(d, a)}${timingAsk(d.frames, a) ? `; ${timingAsk(d.frames, a)}` : ""})`).join(", ")} to model.mjs with k.anim (refine them if they already exist). For an id not in the default list of AGENT.md, pass the given name and description as name and desc. Where frames · fps · loop time are given for an animation, the user set them: use exactly those in its k.anim options (loop time = frames / fps). Do not change the shape.
+For each animation, make an image with node tools/studio.mjs preview <anim>, open it, check that it loops seamlessly · that no parts come apart or poke through, and fix it.${cellAsk(d)} Reply: one sentence per animation.`);
 			text = r.text;
 			x.step(t("Reload model"), "anim");
 			await loadModel(d, x.dir);
@@ -515,19 +524,13 @@ Fix whatever is needed among shape · color · animation in model.mjs, and verif
 
 // ---------- Setup before creating: one form (description · palette · view angle · size) ----------
 // Everything stays editable until the candidates are made; after that the same settings are in the image stage
-// A random subject from the agent, with no context (no brief, palette or settings). The seed keeps repeated asks from coming back the same
+// A random subject: the app combines subject · setting · mood drawn from the lists in suggest.js (no agent call)
 export function realSuggestBrief(d) {
 	if (d.created || d.job) return;
 	claimBlank(d);
-	realJob(d, "brief", null, async (x) => {
-		x.step(t("{agent}: suggest something to make", { agent: t(AGENT_LABEL[effAgent(d)]) }));
-		await x.agent(`Task: pick one thing at random to make as a game sprite (random seed ${Math.floor(Math.random() * 1e6)}). Write it to brief.txt as one short descriptive phrase in ${LANG_NAME[lang]}. Do not read or write any other file. Reply with a single word: "Done".`);
-		const text = (await io.readText(`${x.dir}/brief.txt`)).replace(/^\uFEFF/, "").trim().split("\n")[0].slice(0, 200);
-		if (!text) throw new Error(t("The agent did not write a suggestion"));
-		d.brief = text;
-		touch(d);
-		return null;
-	});
+	d.brief = randomBrief(lang);
+	touch(d);
+	renderAll();
 }
 // File-safe, short: the first words of the description
 export function tempTitle(text) {

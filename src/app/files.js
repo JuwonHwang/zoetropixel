@@ -82,7 +82,7 @@ export function newDocState(base) {
 	return {
 		id: ++docSeq, dirty: 0, savedAt: null, marks: [], draft: "", target: null, job: null, follow: true, viewing: null, candSel: null, ex: null, created: false,
 		stage: base.versions?.length ? "anim" : "image",
-		view: { anim: "idle", dir: "s", frame: 0, playing: true, compare: false, all: false, zoom: 0, bg: "check", turn: 0, pan: { x: 0, y: 0 }, glight: { ...GLIGHT } },
+		view: { anim: "idle", dir: "s", frame: 0, playing: true, compare: false, all: false, byStage: {}, bg: "check", turn: 0, glight: { ...GLIGHT } },
 		...base,
 	};
 }

@@ -160,3 +160,50 @@ test("preview sheet: first frames only, frame box fits every pose of the chosen 
 	const walk = renderSheet(m, { ...opt, anims: ["walk"], firstFrame: true, boxAnims: ["idle", "walk"] });
 	assert.deepEqual([alone.meta.w, alone.meta.h], [walk.meta.w, walk.meta.h], "same frame box across animation changes");
 });
+
+test("renderSheet with a fixed cell: every frame is the cell size, ground point at the same pixel, overflow is reported", async () => {
+	const { cellFoot } = await import("../src/app/voxel.js");
+	const m = buildModel(build, PAL);
+	const cell = { w: 16, h: 16 };
+	const s = renderSheet(m, { angles: [0, 45, 90, 180], elev: 30, height: 10, anims: ["idle"], palette: PAL, outline: PAL[0], cell });
+	assert.equal(s.meta.w, 16);
+	assert.equal(s.meta.h, 16);
+	assert.deepEqual(s.meta.over, []);
+	const at = (f, x, y) => s.data[(y * s.width + f * 16 + x) * 4 + 3];
+	const foot = cellFoot(cell, 30);
+	for (let f = 0; f < s.meta.frames; f++) {
+		let x0 = 16, x1 = -1, y1 = -1;
+		for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (at(f, x, y)) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y1 = Math.max(y1, y));
+		// centered horizontally (the body is symmetric about the ground point) and standing near the foot line
+		assert.ok(Math.abs((x0 + x1 + 1) / 2 - 8) <= 1, `frame ${f} centered: ${x0}..${x1}`);
+		assert.ok(y1 >= 16 - foot - 1 && y1 < 16, `frame ${f} bottom ${y1}`);
+	}
+	const small = renderSheet(m, { angles: [0], elev: 30, height: 10, anims: ["idle"], palette: PAL, outline: PAL[0], cell: { w: 6, h: 8 } });
+	assert.equal(small.meta.w, 6);
+	assert.equal(small.meta.over.length, 1);
+	assert.equal(small.meta.over[0].tag, "idle_s");
+	assert.equal(small.meta.over[0].frames, 2);
+	assert.ok(small.meta.over[0].px > 0);
+});
+
+test("cellGuide: every outline point is drawn inside the cell in every direction", async () => {
+	const { cellGuide, cellFoot } = await import("../src/app/voxel.js");
+	const m = buildModel(build, PAL);
+	const cell = { w: 16, h: 20 }, elev = 30, angles = [0, 45, 90, 135, 180, 225, 270, 315];
+	const loops = cellGuide(m, { angles, elev, height: 10, cell });
+	assert.ok(loops.length >= 3);
+	assert.ok(loops[0].every((p) => p[1] === 0), "starts on the ground");
+	// camera = RX(elev) · RY(-angle); the ground point (0, 0, 0) of this model sits at (w/2, h - foot)
+	const R = Math.PI / 180, ce = Math.cos(elev * R), se = Math.sin(elev * R);
+	const foot = cellFoot(cell, elev);
+	for (const a of angles) {
+		const c = Math.cos(-a * R), s = Math.sin(-a * R);
+		for (const loop of loops)
+			for (const [x, y, z] of loop) {
+				const u = c * x + s * z, zz = -s * x + c * z;
+				const v = ce * y - se * zz;
+				const px = cell.w / 2 + u, py = cell.h - foot - v;
+				assert.ok(px >= -1e-6 && px <= cell.w + 1e-6 && py >= -1e-6 && py <= cell.h + 1e-6, `angle ${a}: (${x}, ${y}, ${z}) → (${px}, ${py})`);
+			}
+	}
+});
