@@ -3,7 +3,7 @@ export type Mark = { label: string };
 export type Step = { t: number; label: string };
 export type Stage = "image" | "voxel" | "anim";
 export type RedoKind = "refit" | "sprite" | "cands";
-export type PipeStep = "anim" | "frames" | "view" | "render" | "shade";
+export type PipeStep = "anim" | "frames" | "view" | "cell" | "render" | "shade";
 export type PanelKind = "setup" | "palette" | "view" | "size" | "cands" | "voxel" | "sprite" | "anim" | "export";
 export type Dir = "s" | "sw" | "w" | "nw" | "n" | "ne" | "e" | "se";
 export type Entry = {
@@ -39,6 +39,9 @@ export type DocVM = {
 	suggest: number | null;
 	angles: number[];
 	height: number;
+	// Fixed frame size, or null = auto (fits the poses). frameSize: the current version's frame
+	cell: { w: number; h: number } | null;
+	frameSize: { w: number; h: number } | null;
 	dirs: number;
 	anims: string[];
 	animNames: Record<string, string>;
@@ -49,7 +52,7 @@ export type DocVM = {
 	jobStage: Stage | null;
 	cands: { i: number; url: string }[];
 	generating: boolean;
-	candTarget: number;
+	candSlots: number[];
 	refit: boolean;
 	redo: RedoKind[];
 	pipe: { steps: Record<PipeStep, boolean>; other: boolean; pending: boolean; next: number; shading: "none" | "baked" | "live"; missing: string[]; inModel: string[] };
@@ -93,11 +96,11 @@ export type Host = {
 	setDraft(text: string): void;
 	showHistory(): void;
 	// Tool panels
-	set(key: "style" | "elev" | "height" | "dirs" | "angles", value: string | number | number[]): void;
+	set(key: "style" | "elev" | "height" | "dirs" | "angles" | "cell", value: string | number | number[] | { w: number; h: number } | null): void;
 	setStill(): void;
 	pipeRun(): void;
 	pipeRevert(): void;
-	setTiming(anim: string | null, key: "sec" | "fps", v: number | null): void;
+	setTiming(anim: string | null, key: "sec" | "fps" | "frames", v: number | null): void;
 	setViewPreset(k: "side" | "quarter" | "top" | "custom", turn?: number): void;
 	makeSprite(): void;
 	toggleAnim(anim: string): void;

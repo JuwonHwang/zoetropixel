@@ -85,7 +85,7 @@ export function rerender(d, note = null) {
 export const renderPending = (d) => !!d?.versions.length && redoList(d).includes("sprite");
 
 // ---------- Preview sheet (worker) ----------
-const pvKey = (d) => JSON.stringify([d.modelSrc, d.palette?.colors ?? [], d.elev, d.height, d.angles, d.anims, d.anims.includes(d.view.anim) ? d.view.anim : null, renderKey(d), d.frames ?? null]);
+const pvKey = (d) => JSON.stringify([d.modelSrc, d.palette?.colors ?? [], d.elev, d.height, d.angles, d.anims, d.anims.includes(d.view.anim) ? d.view.anim : null, renderKey(d), d.frames ?? null, d.cell ?? null]);
 // Sheet to draw: the preview if settings differ (once ready), else the version's
 export function shownSheet(d, v) {
 	if (!renderPending(d) || !d.model || !d.modelSrc || d.viewing != null || v.n !== d.current) return { src: v.src, meta: sheetOf(v.src), maps: !!v.maps };
@@ -102,7 +102,7 @@ function pumpPreview(d) {
 	d._pvBusy = true;
 	// Preview is only the first frame of the viewed anim (all directions). Other frames are drawn with the new version
 	const anim = d.anims.includes(d.view.anim) ? d.view.anim : d.anims[0];
-	buildModelSrc(d.modelSrc, d.palette?.colors ?? [], { angles: d.angles, elev: d.elev, height: d.height, anims: anim ? [anim] : [], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), firstFrame: true, boxAnims: d.anims }, d.frames ?? null)
+	buildModelSrc(d.modelSrc, d.palette?.colors ?? [], { angles: d.angles, elev: d.elev, height: d.height, anims: anim ? [anim] : [], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), firstFrame: true, boxAnims: d.anims, cell: d.cell ?? null }, d.frames ?? null)
 		.then((sheet) => (d._pv = { key, sheet, part: anim ?? null }))
 		.catch(() => {})
 		.finally(() => {

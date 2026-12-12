@@ -607,10 +607,87 @@ function smoothNormal(G, c) {
 const COMPASS = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
 export const dirKey = (a) => (((a % 360) + 360) % 360) % 45 === 0 ? COMPASS[(((a % 360) + 360) % 360) / 45] : `a${Math.round(((a % 360) + 360) % 360)}`;
 
+// ---------- Fixed frame size ----------
+// cell {w, h} (px): every frame of every direction is exactly this size. Each direction's frame puts the ground point under the
+// rest pose's center at the same pixel: horizontally centered, cellFoot px above the bottom edge. A raised view draws the front
+// of the footprint below that point, so the room below grows with the view angle
+export const cellFoot = (cell, elev) => Math.min(Math.floor(cell.h / 2), Math.round((cell.w / 2) * Math.sin(Math.abs(elev) * RAD)));
+// Ground point under the rest pose's center (model units)
+function groundPoint(m) {
+	const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+	for (const p of m.parts) for (const v of p.voxels) for (let a = 0; a < 3; a++) (lo[a] = Math.min(lo[a], v[a])), (hi[a] = Math.max(hi[a], v[a] + 1));
+	return isFinite(lo[0]) ? [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2] : [0, 0, 0];
+}
+function cellFrame(cam, g, scale, cell, foot) {
+	const q = ap(cam, g);
+	return { u0: q[0] - cell.w / 2 / scale, v0: q[1] + (cell.h - foot) / scale, w: cell.w, h: cell.h };
+}
+// Guide for the 3D view: the space whose every point is drawn inside the frame in every chosen direction.
+// Returned as outlines (closed loops of [x, y, z] in model units) of its cross-section at each height
+export function cellGuide(m, { angles, elev, height, cell }) {
+	const scale = height / restHeight(m);
+	const g = groundPoint(m);
+	const foot = cellFoot(cell, elev);
+	const span = (4 * Math.max(cell.w, cell.h)) / scale;
+	// half-planes a·x + b·z <= c(y), from each direction's frame edges
+	const planes = [];
+	for (const a of angles.length ? angles : [0]) {
+		const cam = camera(a, elev);
+		const f = cellFrame(cam, g, scale, cell, foot);
+		const R = [cam.slice(0, 3), cam.slice(4, 7)];
+		planes.push([R[0], 1, f.u0 + f.w / scale], [R[0], -1, -f.u0], [R[1], 1, f.v0], [R[1], -1, -(f.v0 - f.h / scale)]);
+	}
+	const section = (y) => {
+		let poly = [[g[0] - span, g[2] - span], [g[0] + span, g[2] - span], [g[0] + span, g[2] + span], [g[0] - span, g[2] + span]];
+		for (const [r, sg, lim] of planes) {
+			const A = sg * r[0], B = sg * r[2], C = lim * 1 - sg * r[1] * y;
+			const inside = (p) => A * p[0] + B * p[1] <= C + 1e-9;
+			const out = [];
+			for (let i = 0; i < poly.length; i++) {
+				const P = poly[i], Q = poly[(i + 1) % poly.length];
+				if (inside(P)) out.push(P);
+				if (inside(P) !== inside(Q)) {
+					const t = (C - A * P[0] - B * P[1]) / (A * (Q[0] - P[0]) + B * (Q[1] - P[1]));
+					out.push([P[0] + t * (Q[0] - P[0]), P[1] + t * (Q[1] - P[1])]);
+				}
+			}
+			poly = out;
+			if (poly.length < 3) return null;
+		}
+		return poly;
+	};
+	const loops = [];
+	const step = Math.max(1, Math.round(restHeight(m) / 8));
+	let last = null, y = g[1];
+	for (; y <= g[1] + span; y += step) {
+		const p = section(y);
+		if (!p) break;
+		loops.push(p.map(([x, z]) => [x, y, z]));
+		last = y;
+	}
+	// close the top: the highest level that still has room (within one step)
+	if (last != null) {
+		let lo = last, hi = last + step;
+		for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; section(mid) ? (lo = mid) : (hi = mid); }
+		const p = lo > last + 1e-3 ? section(lo) : null;
+		if (p) loops.push(p.map(([x, z]) => [x, lo, z]));
+	}
+	return loops;
+}
+// Copy the w×h window at (x, y) out of a W-wide image with any number of channels
+function cropTo(arr, W, H, x, y, w, h) {
+	if (!arr) return arr;
+	const ch = arr.length / (W * H);
+	const out = new arr.constructor(w * h * ch);
+	for (let r = 0; r < h; r++) out.set(arr.subarray(((r + y) * W + x) * ch, ((r + y) * W + x + w) * ch), r * w * ch);
+	return out;
+}
+
 // Sprite sheet: direction × animation × frame in one row. All frames share one size (feet stay in place)
 // empty anims: one rest-pose image per direction (tag idle_<dir>)
 // firstFrame: only the first frame of each animation (preview). boxAnims: animations that define the frame box (fits every pose)
-export function renderSheet(m, { angles, elev, height, anims, palette, outline, style = "app", maps = false, lightDir = null, firstFrame = false, boxAnims = null }) {
+// cell: fixed frame size {w, h} (see cellFoot). Parts of a pose outside it are cut off and listed in meta.over
+export function renderSheet(m, { angles, elev, height, anims, palette, outline, style = "app", maps = false, lightDir = null, firstFrame = false, boxAnims = null, cell = null }) {
 	const scale = height / restHeight(m);
 	const list = anims.length ? anims.filter((a) => m.anims[a]) : [];
 	const jobs = [];
@@ -630,24 +707,56 @@ export function renderSheet(m, { angles, elev, height, anims, palette, outline, 
 	const pad = outline ? 1 : 0;
 	const frame = { u0: lo[0] - pad / scale, v0: hi[1] + pad / scale, w: Math.ceil((hi[0] - lo[0]) * scale) + pad * 2, h: Math.ceil((hi[1] - lo[1]) * scale) + pad * 2 };
 	const frames = [], albs = [], nmaps = [], ms = [], tags = [];
+	const g = cell ? groundPoint(m) : null;
+	const foot = cell ? cellFoot(cell, elev) : 0;
+	const over = new Map();
 	for (const j of jobs) {
 		const from = frames.length;
+		const tag = `${j.name}_${dirKey(j.a)}`;
+		const cam = cell ? camera(j.a, elev) : null;
+		const cf = cell ? cellFrame(cam, g, scale, cell, foot) : null;
 		for (const pose of firstFrame ? j.A.frames.slice(0, 1) : j.A.frames) {
-			const r = render(m, { angle: j.a, elev, pose, scale, palette, outline, frame, style, maps, lightDir });
+			let r;
+			if (!cell) r = render(m, { angle: j.a, elev, pose, scale, palette, outline, frame, style, maps, lightDir });
+			else {
+				// Box corners are loose, so a pose that may stick out is drawn in a frame large enough to hold it, then cut to the cell
+				const b = bounds(m, cam, pose);
+				const pad = outline ? 1 : 0;
+				const L = Math.max(0, Math.ceil((cf.u0 - b.lo[0]) * scale) + pad), T = Math.max(0, Math.ceil((b.hi[1] - cf.v0) * scale) + pad);
+				const Rt = Math.max(0, Math.ceil((b.hi[0] - cf.u0) * scale) + pad - cell.w), Bt = Math.max(0, Math.ceil((cf.v0 - b.lo[1]) * scale) + pad - cell.h);
+				if (!(L || T || Rt || Bt)) r = render(m, { angle: j.a, elev, pose, scale, palette, outline, frame: cf, style, maps, lightDir });
+				else {
+					const W = cell.w + L + Rt, H = cell.h + T + Bt;
+					const big = render(m, { angle: j.a, elev, pose, scale, palette, outline, frame: { u0: cf.u0 - L / scale, v0: cf.v0 + T / scale, w: W, h: H }, style, maps, lightDir });
+					// how far painted pixels reach past each edge
+					let out = 0;
+					for (let y = 0; y < H; y++)
+						for (let x = 0; x < W; x++)
+							if (big.data[(y * W + x) * 4 + 3]) out = Math.max(out, L - x, x - (L + cell.w - 1), T - y, y - (T + cell.h - 1));
+					if (out > 0) {
+						const o = over.get(tag) ?? { tag, frames: 0, px: 0 };
+						o.frames++;
+						o.px = Math.max(o.px, out);
+						over.set(tag, o);
+					}
+					r = { data: cropTo(big.data, W, H, L, T, cell.w, cell.h), alb: cropTo(big.alb, W, H, L, T, cell.w, cell.h), nmap: cropTo(big.nmap, W, H, L, T, cell.w, cell.h) };
+				}
+			}
 			frames.push(r.data);
 			if (maps) albs.push(r.alb), nmaps.push(r.nmap);
 			ms.push(Math.round(1000 / j.A.fps));
 		}
-		tags.push({ name: `${j.name}_${dirKey(j.a)}`, from, to: frames.length - 1, angle: j.a });
+		tags.push({ name: tag, from, to: frames.length - 1, angle: j.a });
 	}
+	if (cell) (frame.w = cell.w), (frame.h = cell.h);
 	// box-corner bounds are loose at diagonal angles: crop all frames together to the painted area (feet stay put)
 	let x0 = frame.w, y0 = frame.h, x1 = -1, y1 = -1;
 	for (const f of frames)
 		for (let y = 0; y < frame.h; y++)
 			for (let x = 0; x < frame.w; x++)
 				if (f[(y * frame.w + x) * 4 + 3]) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y));
-	// first-frame previews can't know the crop, so keep the box (stable across animation changes)
-	if (x1 < 0 || firstFrame) (x0 = y0 = 0), (x1 = frame.w - 1), (y1 = frame.h - 1);
+	// first-frame previews can't know the crop, so keep the box (stable across animation changes). A fixed cell is never cropped
+	if (x1 < 0 || firstFrame || cell) (x0 = y0 = 0), (x1 = frame.w - 1), (y1 = frame.h - 1);
 	const fw = x1 - x0 + 1, fh = y1 - y0 + 1;
 	const W = fw * frames.length;
 	const strip = (list) => {
@@ -663,7 +772,7 @@ export function renderSheet(m, { angles, elev, height, anims, palette, outline, 
 	frame.h = fh;
 	const used = new Set();
 	for (let i = 0; i < data.length; i += 4) if (data[i + 3]) used.add(rgbHex([data[i], data[i + 1], data[i + 2]]));
-	return { width: W, height: frame.h, data, albedo, normal, meta: { w: frame.w, h: frame.h, frames: frames.length, ms, tags, palette: [...used] } };
+	return { width: W, height: frame.h, data, albedo, normal, meta: { w: frame.w, h: frame.h, frames: frames.length, ms, tags, palette: [...used], ...(cell ? { cell: true, over: [...over.values()] } : {}) } };
 }
 
 // ---------- Block the voxel editor writes at the end of model.mjs ----------

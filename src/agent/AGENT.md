@@ -35,6 +35,7 @@ export default function build(k) {
 
 - Coordinates: one cell = integer (x, y, z). **y up** (the bottom at y = 0), **z+ front** (face side), x+ is screen right when seen from the front.
 - Make the model as many cells tall as the sprite height (`height` px). One cell becomes roughly 1px. So at small heights you need pixel art judgment: big chunks · clear color boundaries.
+- Fixed frame size: when `job.json` has `cell` ({w, h} px), every frame of every direction is exactly that size. The ground point under the rest pose's center sits at the same pixel in every frame (horizontally centered, a few px above the bottom edge). Anything a pose puts outside the frame is cut off, so the model and every animation pose must stay inside it in all directions: weapons · swings · jumps · knock-backs included. `check` lists the frames that go past the edge; fix every one (shorter swing · tucked limbs · less travel). The previews show the frame as it will be cut.
 - Make what the description and the reference image show, as they are. Do not add anything they do not have.
 - Pick colors from the `job.json` palette (`k.c(index)`). If the palette is empty, use any hex. When drawn, lit faces keep their color, faces turned away become a similar darker color from the palette, and an outline (the darkest palette color) is added outside.
 - Where two different parts touch, one line of outline is drawn on the part that is more than 0.5 cells further back. There are no lines within the same part.
@@ -46,6 +47,7 @@ export default function build(k) {
 4. Pivots go at the joints. Parts that follow along are children of the main part.
 5. To read at small heights: at a 30° view, 1-cell-tall bands often disappear, so make rims · bands 2 cells and eyes about 1×3. Carve holes (eye sockets · faces) from the front face per row of cells instead of at a fixed depth.
 - Animation names: `idle` (standing, about breathing) · `walk` (walking) · `run` · `attack` · `hit` · `down`. 4–8 frames, with start and end joining in a loop.
+- Frame count and fps: when the task gives frames · fps for an animation, the user set them; use exactly those in `k.anim`. The user can change them later, and the app then samples the pose function at other values of `t`. So write each pose as a function of `t` only and do not pick poses by the frame index `i` (for held key poses, use `Math.floor(t * K)` with your own K).
 - New animations: if the user asks in chat for an animation not listed above (e.g. a spin slash), add `k.anim("spin_slash", { frames: 8, fps: 12, name: "Spin Slash", desc: "Holds the blade out to the side and spins once in place, slashing." }, (t, i) => ...)` with an id of lowercase English letters · underscores. `name` is what the user called it, `desc` is one sentence on what the motion is (if the user did not describe it, write one and mention it in your reply). The app shows these two as the animation chip's name · description. Do not use the default ids above for new animations. Even a one-shot animation returns from its end pose to its start pose so it loops.
 
 ### Cells the user edited directly (`export const edits`)

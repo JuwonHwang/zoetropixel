@@ -12,6 +12,22 @@ const palette = job.palette?.length ? job.palette : null;
 const outline = job.outline ?? (palette ? palette[0] : "#1b1726");
 const style = job.renderer ?? "app"; // renderer id or a custom settings object
 const lightDir = job.light ?? null;
+// Fixed frame size {w, h} (px) or null (each frame fits its poses)
+const cell = job.cell ?? null;
+// Frames that reach past the fixed frame: rest pose plus every animation the model has. The plain renderer is enough (same silhouette)
+function overflow(m) {
+	const anims = Object.keys(m.anims);
+	const angles = job.angles?.length ? job.angles : [0, 45, 90, 135, 180, 225, 270, 315];
+	const opt = { angles, elev: job.elev ?? 30, height: job.height ?? restHeight(m), palette, outline, cell };
+	return [...renderSheet(m, { ...opt, anims: [] }).meta.over, ...(anims.length ? renderSheet(m, { ...opt, anims }).meta.over : [])];
+}
+// one image per frame of a sheet
+const sheetCells = (sheet) =>
+	Array.from({ length: sheet.meta.frames }, (_, i) => {
+		const data = new Uint8ClampedArray(sheet.meta.w * sheet.meta.h * 4);
+		for (let y = 0; y < sheet.meta.h; y++) data.set(sheet.data.subarray((y * sheet.width + i * sheet.meta.w) * 4, (y * sheet.width + (i + 1) * sheet.meta.w) * 4), y * sheet.meta.w * 4);
+		return { w: sheet.meta.w, h: sheet.meta.h, data };
+	});
 
 async function load() {
 	const mod = await import(`${pathToFileURL(resolve("model.mjs")).href}?t=${Date.now()}`);
@@ -87,7 +103,9 @@ try {
 			const off = m.colors.filter((c) => !palette.includes(c));
 			if (off.length) warn.push(`Colors not in the palette: ${off.join(" ")} (they become the nearest palette color when drawn)`);
 		}
-		console.log(JSON.stringify({ ...st, target: { height: job.height, elev: job.elev, angles: job.angles, anims: job.anims } }, null, 1));
+		if (cell && st.voxels)
+			for (const o of overflow(m)) warn.push(`${o.tag}: ${o.frames} frame(s) reach up to ${o.px}px past the fixed ${cell.w}×${cell.h}px frame and are cut off there. Keep this pose inside the frame (smaller swing · tucked limbs · less travel)`);
+		console.log(JSON.stringify({ ...st, target: { height: job.height, elev: job.elev, angles: job.angles, anims: job.anims, frame: cell ? `${cell.w}×${cell.h}px (fixed)` : "auto" } }, null, 1));
 		console.log(warn.length ? `Warnings:\n- ${warn.join("\n- ")}` : "No warnings");
 	} else if (cmd === "preview") {
 		const scale = job.height ? job.height / restHeight(m) : 1;
@@ -95,21 +113,18 @@ try {
 		const zoom = Math.max(2, Math.round(160 / Math.max(job.height ?? 32, 16)));
 		if (arg) {
 			if (!m.anims[arg]) throw new Error(`Animation "${arg}" is missing. Available animations: ${Object.keys(m.anims).join(", ") || "none"}`);
-			const sheet = renderSheet(m, { angles, elev: job.elev ?? 30, height: job.height ?? restHeight(m), anims: [arg], palette, outline, style, lightDir });
+			const sheet = renderSheet(m, { angles, elev: job.elev ?? 30, height: job.height ?? restHeight(m), anims: [arg], palette, outline, style, lightDir, cell });
 			const n = m.anims[arg].frames.length;
-			const cells = Array.from({ length: sheet.meta.frames }, (_, i) => {
-				const data = new Uint8ClampedArray(sheet.meta.w * sheet.meta.h * 4);
-				for (let y = 0; y < sheet.meta.h; y++) data.set(sheet.data.subarray((y * sheet.width + i * sheet.meta.w) * 4, (y * sheet.width + (i + 1) * sheet.meta.w) * 4), y * sheet.meta.w * 4);
-				return { w: sheet.meta.w, h: sheet.meta.h, data };
-			});
+			const cells = sheetCells(sheet);
 			const b = board(cells, n, zoom);
 			writeFileSync(`preview-${arg}.png`, png(b.W, b.H, b.out));
 			console.log(`preview-${arg}.png: rows = directions (${angles.join("°, ")}°), columns = ${n} frames, zoomed ${zoom}x`);
 		} else {
-			const cells = angles.map((a) => render(m, { angle: a, elev: job.elev ?? 30, scale, palette, outline, style, lightDir }));
+			// with a fixed frame, each image is that frame (anything outside it is cut off, as in the app)
+			const cells = cell ? sheetCells(renderSheet(m, { angles, elev: job.elev ?? 30, height: job.height ?? restHeight(m), anims: [], palette, outline, style, lightDir, cell })) : angles.map((a) => render(m, { angle: a, elev: job.elev ?? 30, scale, palette, outline, style, lightDir }));
 			const b = board(cells, Math.min(8, angles.length), zoom);
 			writeFileSync("preview.png", png(b.W, b.H, b.out));
-			console.log(`preview.png: rest pose, directions ${angles.join("°, ")}° (0 = front, 90 = facing screen left), view angle ${job.elev ?? 30}°, height ${job.height}px, zoomed ${zoom}x`);
+			console.log(`preview.png: rest pose, directions ${angles.join("°, ")}° (0 = front, 90 = facing screen left), view angle ${job.elev ?? 30}°, height ${job.height}px${cell ? `, fixed frame ${cell.w}×${cell.h}px` : ""}, zoomed ${zoom}x`);
 		}
 	} else throw new Error(`Unknown command: ${cmd} (check · preview [anim])`);
 } catch (e) {

@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
 import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, touch } from "./files.js";
 import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName } from "./flow.js";
-import { renderAll, addMark } from "./view.js";
+import { renderAll, addMark, layoutStage, setStage } from "./view.js";
 import { chatHost } from "./host.js";
 import { snapshot } from "./main.js";
 import { forgetRecovery } from "./recovery.js";
@@ -62,6 +62,7 @@ function actionsOf(d) {
 			{ act: "sprite.anims", args: { anims: `list of animations; empty list = still image. Available: ${animIds(d).join(", ")}. For a new animation, describe it with say and the agent adds it to the model` } },
 			{ act: "sprite.make", how: s === "done" ? "make a new version with the current settings (a few minutes)" : "make the sprites (a few minutes)" },
 		);
+	if (["setup", "voxel", "sprite", "done"].includes(s)) A.push({ act: "frame.set", args: { size: '"WxH" in px (e.g. "48x48"): every frame of every direction is exactly that size and poses outside it are cut off; "auto": each version fits its frame to the poses' } });
 	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" });
 	if (s === "busy") A.push({ act: null, how: "use wait until the job finishes" });
 	if (s !== "busy") A.push({ act: "engine.set", args: { agent: Object.keys(AGENT_LABEL).join(" | ") + " | null (app default)", image: Object.keys(ENGINE_NAMES).join(" | ") + " | null" }, how: "agent and image engine for this file only" });
@@ -126,6 +127,16 @@ const ACTS = {
 		chatHost.set("elev", Math.round(e));
 	},
 	"size.set": (d, a) => (need(d, ["setup", "voxel", "sprite", "done"]), chatHost.set("height", clampH(a.height))),
+	"frame.set": (d, a) => {
+		need(d, ["setup", "voxel", "sprite", "done"]);
+		const v = String(a.size ?? "").trim().toLowerCase();
+		if (v === "auto") return chatHost.set("cell", null);
+		const m = v.match(/^(\d+)\s*[x×]\s*(\d+)$/);
+		if (!m) throw err('size must be "WxH" (e.g. "48x48") or "auto"');
+		const [w, h] = [Number(m[1]), Number(m[2])];
+		if (w < 8 || h < 8 || w > 512 || h > 512) throw err("width and height must be 8-512 px");
+		chatHost.set("cell", { w, h });
+	},
 	start: (d) => (need(d, ["setup"]), chatHost.create()),
 	"cands.choose": (d, a) => {
 		need(d, ["pick"]);
@@ -311,6 +322,52 @@ async function docs(a) {
 	throw err('op must be "list" · "new" · "open" · "switch" · "save"');
 }
 
+// ---------- Window capture ----------
+// Main layout regions, in the order they nest. Hidden ones report display: none
+const REGIONS = ["#titlebar", "#app", ".work", ".rail", ".tabs", ".stage-bar", ".explorer", ".split", ".canvas-col", ".canvas-area", ".start-slot", ".req-host", ".side", "#statusbar"];
+function layoutInfo() {
+	const regions = REGIONS.flatMap((sel) =>
+		[...document.querySelectorAll(sel)].map((el) => {
+			const r = el.getBoundingClientRect();
+			const cs = getComputedStyle(el);
+			return { sel, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), display: cs.display, ...(el.scrollWidth > el.clientWidth + 1 ? { scrollW: el.scrollWidth } : {}) };
+		}),
+	);
+	return { window: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio }, regions };
+}
+function toBase64(buf) {
+	const b = new Uint8Array(buf);
+	let s = "";
+	for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+	return btoa(s);
+}
+// stage · side: show that stage (image · voxel · anim) or right tab (settings · history) first. Changes only the view, like clicking it
+async function windowShot(a = {}) {
+	const d = doc();
+	if (a.stage) {
+		if (!d) throw err("no open file");
+		if (!["image", "voxel", "anim"].includes(a.stage)) throw err("stage must be image · voxel · anim");
+		setStage(d, a.stage);
+	}
+	if (a.side) {
+		if (!["settings", "history"].includes(a.side)) throw err("side must be settings · history");
+		S.sideTab = a.side === "history" ? "ver" : "agent";
+		renderAll();
+	}
+	// The board lays out on the next animation frame, and a hidden window gets none: lay it out and draw the 3D view here
+	if (d && !d.blank) {
+		layoutStage(d);
+		d._v3?.viewer.drawNow();
+		await new Promise((r) => setTimeout(r, 150));
+	}
+	const info = layoutInfo();
+	const png = await invoke("capture_window").catch((e) => {
+		info.captureError = String(e);
+		return null;
+	});
+	return [...(png ? [{ type: "image", data: toBase64(png), mimeType: "image/png" }] : []), { type: "text", text: JSON.stringify(info) }];
+}
+
 // ---------- Tool list ----------
 const TOOLS = [
 	{ name: "look", description: "Current state: open file · step · the app agent's question · current panel · available actions (actions) · marks · recent conversation. Look first before doing anything.", inputSchema: { type: "object", properties: { messages: { type: "number", description: "how many recent messages (default 8)" } } } },
@@ -321,6 +378,7 @@ const TOOLS = [
 	{ name: "wait", description: "Wait until the app agent's job finishes (up to 300 seconds). When done, returns new messages and the next available actions. If not done, call again.", inputSchema: { type: "object", properties: { timeout_s: { type: "number" } } } },
 	{ name: "docs", description: "Files: op=list (open files) · new (new file; with brief, sends the description right away) · open (path) · switch (id) · save (path, required on first save).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "new", "open", "switch", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" } }, required: ["op"] } },
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
+	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, side: { type: "string", enum: ["settings", "history"] } } } },
 ];
 const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
 async function callTool(name, a = {}) {
@@ -361,6 +419,8 @@ async function callTool(name, a = {}) {
 			case "stop":
 				chatHost.cancel();
 				return json(look(doc()));
+			case "window":
+				return await windowShot(a);
 		}
 		throw err(`unknown tool: ${name}`);
 	} finally {

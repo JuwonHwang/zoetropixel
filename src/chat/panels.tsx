@@ -1,12 +1,15 @@
 import { cn } from "cn";
-import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
+import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon, ShuffleIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useHost } from "./ctx";
 import type { Dir, PanelKind, PipeStep, RedoKind, Stage } from "./host";
 import { t } from "./i18n";
+// timing.js has no type declarations (allowJs is off), so it is typed here
+// @ts-ignore
+import * as timingJs from "../app/timing.js";
 import { PaletteField } from "./palette-editor";
-import { DIR_VARIANTS, DirField, SIZE_VARIANTS, SizeField, VariantPick, ViewField, useVariant } from "./setup-fields";
+import { DIR_VARIANTS, DirField, FrameSizeField, SIZE_VARIANTS, SizeField, VariantPick, ViewField, useVariant } from "./setup-fields";
 
 // Tool panels the agent opens in the chat. Changes are reflected in the center canvas immediately.
 const PANEL: Record<PanelKind, { name: string; icon: LucideIcon }> = {
@@ -63,17 +66,18 @@ function Seg<T extends string | number>({ items, value, onPick, disabled, label 
 	);
 }
 
-const Chip: FC<{ on: boolean; onClick: () => void; disabled?: boolean; title?: string; children: ReactNode }> = ({ on, onClick, disabled, title, children }) => (
+// toggle false: a one-shot action in chip style (no pressed state, no check slot)
+const Chip: FC<{ on: boolean; onClick: () => void; disabled?: boolean; title?: string; toggle?: boolean; children: ReactNode }> = ({ on, onClick, disabled, title, toggle = true, children }) => (
 	<button
 		type="button"
 		title={title}
-		aria-pressed={on}
+		aria-pressed={toggle ? on : undefined}
 		disabled={disabled}
 		onClick={onClick}
 		className={cn("flex h-6 items-center gap-1 rounded-full border px-2.5 text-[13px] font-medium transition-colors disabled:cursor-default", on ? "border-primary/60 bg-primary/15 text-accent-foreground" : "border-input text-muted-foreground enabled:hover:text-foreground")}
 	>
-		{/* Always reserve the check slot so the chip doesn't resize when toggled */}
-		<CheckIcon className={cn("size-3 shrink-0", !on && "invisible")} />
+		{/* Toggles always reserve the check slot so the chip doesn't resize when toggled */}
+		{toggle ? <CheckIcon className={cn("size-3 shrink-0", !on && "invisible")} /> : null}
 		{children}
 	</button>
 );
@@ -189,9 +193,9 @@ const StartForm: FC = () => {
 					className="border-input bg-well placeholder:text-muted-foreground/70 focus:border-primary/70 min-h-16 rounded-md border px-2.5 py-2 text-[14px] leading-6"
 				/>
 				<div className="flex flex-wrap gap-1">
-					<Chip on={false} disabled={busy} title={t("The agent picks something at random")} onClick={() => host.suggestBrief()}>
-						{busy && snap.doc.jobStage == null ? <Loader2Icon className="size-3.5 animate-spin" /> : <SparklesIcon className="size-3.5" />}
-						{t("AI pick")}
+					<Chip on={false} toggle={false} disabled={busy} title={t("Combines a random subject, setting and mood")} onClick={() => host.suggestBrief()}>
+						<ShuffleIcon className="size-3.5" />
+						{t("Random pick")}
 					</Chip>
 				</div>
 			</StartStep>
@@ -203,6 +207,9 @@ const StartForm: FC = () => {
 			</StartStep>
 			<StartStep n={4} title={t("Height")}>
 				<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
+			</StartStep>
+			<StartStep n={5} title={t("Frame size")}>
+				<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
 			</StartStep>
 			<div className="bg-background sticky bottom-0 py-2">
 				<Primary onClick={() => host.create()} disabled={busy || !brief.trim()}>
@@ -252,33 +259,32 @@ const NumBox: FC<{ value: number | null; placeholder: string; label: string; dis
 	};
 	return <input type="number" min={step} step={step} value={text} placeholder={placeholder} aria-label={label} disabled={disabled} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} className="border-input bg-well h-6 w-14 shrink-0 rounded-md border px-1.5 text-right font-mono text-[12.5px] tabular-nums disabled:opacity-50" />;
 };
-// Set by loop duration and fps; frame count is shown as their product
-export const timingOf = (f: { fps: number | null; per: Record<string, { sec?: number; fps?: number }>; base: Record<string, { frames: number; fps: number }> }, a: string) => {
-	const b = f.base[a], o = f.per[a] ?? {};
-	const fps = o.fps ?? f.fps ?? b.fps, sec = o.sec ?? b.frames / b.fps;
-	return { fps, sec, n: Math.max(1, Math.min(64, Math.round(sec * fps))) };
-};
+// Set by loop time and fps, or by frame count (stored as loop time at the current fps). null = not set yet; the agent chooses it
+type Timing = { fps: number | null; sec: number | null; n: number | null };
+type Frames = { fps: number | null; per: Record<string, { sec?: number; fps?: number }>; base: Record<string, { frames: number; fps: number }> };
+export const timingOf = (f: Frames, a: string): Timing => timingJs.timingOf(f, f.base, a);
 const FramesField: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	const f = d.frames;
 	const busy = !!snap.job;
-	const anims = d.anims.filter((a) => f.base[a]);
-	if (!anims.length) return null;
-	const r2 = (x: number) => String(Math.round(x * 100) / 100);
+	// Every chosen motion, made or not: timing set before the agent makes a motion is handed to it
+	const anims = d.anims;
+	if (!anims.length) return <p className="text-muted-foreground text-[12px]">{t("Choose motions first.")}</p>;
+	const r2 = (x: number | null) => (x == null ? t("Auto") : String(Math.round(x * 100) / 100));
 	return (
 		<div className="flex flex-col gap-1 text-[12.5px]">
 			<div className="text-muted-foreground flex items-center gap-1.5 text-[11.5px]">
 				<span className="min-w-0 flex-1" />
 				<span className="w-14 text-right">{t("Time (s)")}</span>
 				<span className="w-14 text-right">FPS</span>
-				<span className="w-12 text-right">{t("Frames")}</span>
+				<span className="w-14 text-right">{t("Frames")}</span>
 			</div>
 			<div className="flex items-center gap-1.5">
 				<span className="text-muted-foreground min-w-0 flex-1 truncate">{t("All motions")}</span>
 				<span className="w-14" />
 				<NumBox value={f.fps} placeholder="–" label={t("FPS for all motions")} disabled={busy} onSet={(n) => host.setTiming(null, "fps", n)} />
-				<span className="w-12" />
+				<span className="w-14" />
 			</div>
 			{anims.map((a) => {
 				const x = timingOf(f, a), o = f.per[a] ?? {}, name = d.animNames[a] ?? a;
@@ -287,7 +293,7 @@ const FramesField: FC = () => {
 						<span className="min-w-0 flex-1 truncate">{name}</span>
 						<NumBox value={o.sec ?? null} step={0.05} placeholder={r2(x.sec)} label={t("{anim} cycle time (s)", { anim: name })} disabled={busy} onSet={(n) => host.setTiming(a, "sec", n)} />
 						<NumBox value={o.fps ?? null} placeholder={r2(x.fps)} label={t("{anim} FPS", { anim: name })} disabled={busy} onSet={(n) => host.setTiming(a, "fps", n)} />
-						<span className="text-muted-foreground w-12 text-right font-mono tabular-nums">{x.n}</span>
+						<NumBox value={o.sec != null ? x.n : null} placeholder={x.n == null ? t("Auto") : String(x.n)} label={t("{anim} frame count", { anim: name })} disabled={busy} onSet={(n) => host.setTiming(a, "frames", n)} />
 					</div>
 				);
 			})}
@@ -295,7 +301,7 @@ const FramesField: FC = () => {
 	);
 };
 // Animation stage pipeline: animation → frames → view → renderer → shading → version. Run from the single bar below
-const PIPE: [PipeStep, string][] = [["anim", "Animation"], ["frames", "Frames"], ["view", "View angle"], ["render", "Renderer"], ["shade", "Shading"]];
+const PIPE: [PipeStep, string][] = [["anim", "Animation"], ["frames", "Frames"], ["view", "View angle"], ["cell", "Frame size"], ["render", "Renderer"], ["shade", "Shading"]];
 const SHADE_NAME = { none: "No shading", baked: "Painted shading", live: "Real-time lighting" };
 const PIPE_KEY = "zoetropixel-pipe-closed";
 // View presets set both elevation and the direction list. Custom uses the slider plus the voxel stage's directions
@@ -350,11 +356,12 @@ const Sprite: FC = () => {
 		setClosed(next);
 	};
 	const animName = (a: string) => d.animNames[a] ?? a;
-	const frameOf = (a: string) => (d.frames.base[a] ? timingOf(d.frames, a).n : 0);
+	const frameOf = (a: string) => timingOf(d.frames, a).n ?? t("Auto");
 	const summary: Record<PipeStep, string> = {
 		anim: d.anims.length ? d.anims.map(animName).join(" · ") : t("Still image"),
-		frames: d.anims.length ? d.anims.map(frameOf).join(" · ") + t("Frames") : "–",
+		frames: d.anims.length ? `${d.anims.map(frameOf).join(" · ")} ${t("Frames")}` : "–",
 		view: presetSummary(d),
+		cell: d.cell ? `${d.cell.w}×${d.cell.h}px` : d.frameSize ? `${t("Auto")} · ${d.frameSize.w}×${d.frameSize.h}px` : t("Auto"),
 		render: d.rendererName,
 		shade: t(SHADE_NAME[p.shading]),
 	};
@@ -377,6 +384,7 @@ const Sprite: FC = () => {
 		),
 		frames: <FramesField />,
 		view: <ViewPresetField disabled={busy} compact />,
+		cell: <FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />,
 		render: d.has3d ? <AppPart part="renderer" /> : <p className="text-muted-foreground text-[12px]">{t("A voxel model is needed to change this.")}</p>,
 		shade: d.has3d ? <AppPart part="shading" /> : <p className="text-muted-foreground text-[12px]">{t("A voxel model is needed to change this.")}</p>,
 	};
@@ -466,15 +474,15 @@ const Sprite: FC = () => {
 const Cands: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
-	// While generating, reserve slots for incoming candidates (appended after existing ones)
-	const slots = d.generating ? Math.max(d.candTarget, d.cands.length) : d.cands.length;
+	// One slot per candidate number; a number still being drawn shows a placeholder until its image arrives
+	const byNum = new Map(d.cands.map((c) => [c.i, c]));
 	return (
 		<>
 			<div role="listbox" aria-label={t("Candidate images")} className="grid grid-cols-4 gap-1.5">
-				{Array.from({ length: slots }, (_, k) => {
-					const c = d.cands[k];
-					// Separate key spaces: candidates arrive out of order, so a slot number can equal a received candidate's number
-					if (!c) return <div key={`slot-${k}`} className="aspect-square animate-pulse rounded-md bg-[#2b2d34]" />;
+				{d.candSlots.map((n) => {
+					const c = byNum.get(n);
+					// Same key for a slot and the candidate that fills it, so the arriving image replaces its placeholder in place
+					if (!c) return <div key={`cand-${n}`} title={t("Candidate {n}", { n: n + 1 })} className="aspect-square animate-pulse rounded-md bg-[#2b2d34]" />;
 					const on = d.stage === "image" && d.sel === c.i;
 					return (
 						<button key={`cand-${c.i}`} type="button" role="option" aria-selected={on} title={t("View candidate {n}", { n: c.i + 1 })} onClick={() => host.pickCand(c.i)} className={cn("relative aspect-square overflow-hidden rounded-md border-2 transition-colors", on ? "border-primary" : "border-transparent hover:border-[#4a4d57]")}>
@@ -548,6 +556,9 @@ const Voxel: FC = () => {
 				</Field>
 				<Field label={t("Height")} extra={<VariantPick value={sizeV} onPick={setSizeV} items={SIZE_VARIANTS} />}>
 					<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
+				</Field>
+				<Field label={t("Frame size")}>
+					<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
 				</Field>
 				{d.refit ? (
 					<Primary onClick={() => host.approveVoxel()} disabled={busy}>
@@ -790,6 +801,9 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 			<>
 				<Field label={t("Height")} extra={<VariantPick value={sizeV} onPick={setSizeV} items={SIZE_VARIANTS} />}>
 					<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
+				</Field>
+				<Field label={t("Frame size")}>
+					<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
 				</Field>
 				<RedoRow />
 			</>

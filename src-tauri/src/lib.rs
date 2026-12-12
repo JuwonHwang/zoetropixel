@@ -1,3 +1,4 @@
+mod capture;
 mod mcp;
 
 use serde::Serialize;
@@ -60,9 +61,18 @@ fn ensure_dir(path: String) -> Result<(), String> {
     fs::create_dir_all(&path).map_err(|e| format!("{path}: {e}"))
 }
 
+// macOS: NSFileManager instead of the crate's default (an AppleScript to Finder), which needs Automation permission
+// and fails without it. The file still goes to the Trash; Finder may not offer "Put Back" for it
 #[tauri::command]
 fn trash_file(path: String) -> Result<(), String> {
-    trash::delete(&path).map_err(|e| format!("{path}: {e}"))
+    #[allow(unused_mut)]
+    let mut ctx = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx.delete(&path).map_err(|e| format!("{path}: {e}"))
 }
 
 #[derive(Serialize)]
@@ -489,7 +499,8 @@ pub fn run() {
             take_opens,
             open_log_dir,
             mcp::mcp_reply,
-            mcp::mcp_port
+            mcp::mcp_port,
+            capture::capture_window
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the sprite studio app")
