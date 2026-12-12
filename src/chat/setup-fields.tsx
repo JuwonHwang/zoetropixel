@@ -106,6 +106,19 @@ export const FrameSizeField: FC<{ value: Cell | null; height: number; current: C
 	);
 };
 
+// ---------- 3D method: a model made of cells (voxels) or of shapes (mesh). The app draws both ----------
+export type Method = "voxel" | "mesh";
+export const MethodField: FC<{ value: Method; disabled?: boolean; onChange: (v: Method) => void }> = ({ value, disabled, onChange }) => (
+	<div role="radiogroup" aria-label={t("3D method")} className="flex items-center gap-1">
+		<Pill on={value === "voxel"} disabled={disabled} onClick={() => onChange("voxel")} title={t("The agent builds the model from cells (voxels). You can edit cells by hand.")}>
+			{t("Voxel")}
+		</Pill>
+		<Pill on={value === "mesh"} disabled={disabled} onClick={() => onChange("mesh")} title={t("The agent builds the model from shapes such as boxes, spheres, cylinders, limbs and turned profiles, so curves and thin parts keep their shape at any size. Cells cannot be edited by hand.")}>
+			{t("Mesh")}
+		</Pill>
+	</div>
+);
+
 // ---------- Height (px) ----------
 export const SIZE_VARIANTS: [string, string][] = [
 	["A", "Input + presets"],

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildModel, renderSheet, restHeight, render } from "../src/app/voxel.js";
+import { buildModel, buildAny, cellGuide, modelStats, renderSheet, restHeight, render, TRI } from "../src/app/voxel.js";
 import { voxelMesh } from "../src/app/voxel3d.js";
 
 const PAL = ["#1b1726", "#4fd1c5", "#f5f1e8"];
@@ -206,4 +206,55 @@ test("cellGuide: every outline point is drawn inside the cell in every direction
 				assert.ok(px >= -1e-6 && px <= cell.w + 1e-6 && py >= -1e-6 && py <= cell.h + 1e-6, `angle ${a}: (${x}, ${y}, ${z}) → (${px}, ${py})`);
 			}
 	}
+});
+
+// ---------- Mesh models ----------
+const meshMan = (k) => {
+	k.part("body", { pivot: [0, 8, 0] }).capsule([0, 4, 0], [0, 12, 0], 3, "#c03030");
+	k.part("head", { pivot: [0, 15, 0], parent: "body" }).ellipsoid([0, 17, 0], 3, "#e0b080");
+	k.part("arm", { pivot: [3, 12, 0], parent: "body" }).box([2.5, 6, -0.5], [3.5, 12, 0.5], "#c03030");
+	k.anim("wave", { frames: 4 }, (t) => ({ arm: { rot: [0, 0, 90 * Math.sin(t * Math.PI)] } }));
+};
+
+test("mesh model: shapes become triangles with unit normals, stats and height read them", () => {
+	const m = buildAny("mesh", meshMan, [], [], null);
+	assert.equal(m.mesh, true);
+	for (const p of m.parts) {
+		assert.ok(p.tris.length > 0 && p.tris.length % TRI === 0, p.name);
+		for (let o = 0; o < p.tris.length; o += TRI) for (let c = 3; c < 18; c += 6) assert.ok(Math.abs(Math.hypot(p.tris[o + c], p.tris[o + c + 1], p.tris[o + c + 2]) - 1) < 1e-3);
+	}
+	const st = modelStats(m);
+	assert.ok(Math.abs(st.min[1] - 1) < 0.01 && Math.abs(st.max[1] - 20) < 0.01, JSON.stringify(st));
+	assert.ok(Math.abs(restHeight(m) - 19) < 0.01);
+	assert.equal(m.anims.wave.frames.length, 4);
+	assert.throws(() => buildAny("mesh", (k) => k.part("a").box([0, 0], [1, 1, 1], "#fff"), [], [], null), /box corner/);
+	assert.throws(() => buildAny("mesh", (k) => k.part("a", { parent: "x" }), [], [], null), /parent part x/);
+});
+
+test("mesh model: drawn like a voxel model (palette colors, outline, fixed cell, poses move parts)", () => {
+	const pal = ["#101018", "#c03030", "#801818", "#e0b080", "#a07050"];
+	const m = buildAny("mesh", meshMan, pal, [], null);
+	const opt = { angles: [0, 90, 180, 270], elev: 30, height: 19, palette: pal, outline: pal[0], cell: { w: 24, h: 30 } };
+	const s = renderSheet(m, { ...opt, anims: ["wave"] });
+	assert.equal(s.meta.w, 24);
+	assert.equal(s.meta.h, 30);
+	const used = new Set();
+	for (let i = 0; i < s.data.length; i += 4) if (s.data[i + 3]) used.add(`#${[0, 1, 2].map((c) => s.data[i + c].toString(16).padStart(2, "0")).join("")}`);
+	for (const c of used) assert.ok(pal.includes(c), c);
+	assert.ok(used.has(pal[0]) && used.has(pal[1]) && used.has(pal[3]));
+	// the arm swings out: the first and the middle frame differ
+	const r = (pose) => render(m, { angle: 0, elev: 30, pose, scale: 1, palette: pal, outline: pal[0] });
+	const a = r(m.anims.wave.frames[0]), b = r(m.anims.wave.frames[2]);
+	assert.ok(a.w !== b.w || a.data.some((x, i) => x !== b.data[i]));
+	// the guide and the frame of a mesh model use its triangles
+	assert.ok(cellGuide(m, { ...opt }).length > 0);
+});
+
+test("mesh model in the 3D view: every triangle, posed", () => {
+	const m = buildAny("mesh", meshMan, [], [], null);
+	const n = m.parts.reduce((s, p) => s + p.tris.length / TRI, 0);
+	const rest = voxelMesh(m), wave = voxelMesh(m, m.anims.wave.frames[2]);
+	assert.equal(rest.count, n * 3);
+	assert.equal(wave.count, n * 3);
+	assert.ok(wave.hi[0] > rest.hi[0] + 3); // the arm is raised to the side
 });

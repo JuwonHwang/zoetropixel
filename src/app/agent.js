@@ -75,7 +75,8 @@ const BACKENDS = {
 	},
 	codex: {
 		program: "codex",
-		args: (prompt, session, cwd) => ["exec", "--json", "--skip-git-repo-check", "-s", "workspace-write", "-C", cwd, ...(session ? ["resume", session] : []), prompt],
+		// images: files attached to the prompt (each -i takes one path; the next flag ends its value list)
+		args: (prompt, session, cwd, images = []) => ["exec", "--json", "--skip-git-repo-check", "-s", "workspace-write", ...images.flatMap((f) => ["-i", f]), "-C", cwd, ...(session ? ["resume", session] : []), prompt],
 		parse(j, st) {
 			if (j.type === "thread.started") st.session = j.thread_id;
 			const it = j.item;
@@ -114,12 +115,12 @@ export const requireEngine = (engine) => (engine === "codex" ? requireProgram("c
 export const withInstall = (names) => Object.fromEntries(Object.entries(names).map(([k, n]) => [k, installed[k] === false ? t("{name} (not installed)", { name: t(n) }) : t(n)]));
 
 // One agent run: steps go to onStep, onFile (path) after a file is written or edited, resolves to { text, session, cost }
-export async function runAgent({ backend, cwd, prompt, session, onStep, onFile, onStart }) {
+export async function runAgent({ backend, cwd, prompt, session, images, onStep, onFile, onStart }) {
 	const B = BACKENDS[backend];
 	if (!B) throw new Error(t("Unknown agent: {backend}", { backend }));
 	await requireProgram(B.program, AGENT_NAMES[backend]);
 	const st = { session: session ?? null, text: "", cost: null, error: null, step: (l) => onStep?.(l), file: (f) => onFile?.(f), writes: new Map(), errLines: [] };
-	const p = await spawn(B.program, B.args(prompt, session, cwd), cwd, (line, err) => {
+	const p = await spawn(B.program, B.args(prompt, session, cwd, images), cwd, (line, err) => {
 		if (err) return void (st.errLines.push(line), st.errLines.length > 30 && st.errLines.shift());
 		try {
 			B.parse(JSON.parse(line), st);
@@ -136,9 +137,10 @@ export async function runAgent({ backend, cwd, prompt, session, onStep, onFile, 
 // ---------- Image engine ----------
 export const ENGINE_NAMES = { codex: "Codex", local: "Local (SD)" };
 // One image: the engine makes it and saves a PNG at out (absolute path)
-export async function genImage({ engine, cwd, prompt, out, onStart }) {
+// refs: reference images from the user, attached to the request (whether the engine follows them has not been measured)
+export async function genImage({ engine, cwd, prompt, out, onStart, refs = [] }) {
 	if (engine !== "codex") throw new Error(t("The {name} engine is not connected yet.", { name: t(ENGINE_NAMES[engine] ?? engine) }));
-	const ask = `Generate exactly one image with your image generation tool, using this prompt:\n\n${prompt}\n\nThen copy the generated PNG file to this exact path: ${out}\nDo nothing else. Reply with only the path.`;
-	const r = await runAgent({ backend: "codex", cwd, prompt: ask, onStart });
+	const ask = `Generate exactly one image with your image generation tool, using this prompt:\n\n${prompt}\n\n${refs.length ? "The attached images are reference images from the user. Follow them where the prompt refers to them.\n\n" : ""}Then copy the generated PNG file to this exact path: ${out}\nDo nothing else. Reply with only the path.`;
+	const r = await runAgent({ backend: "codex", cwd, prompt: ask, images: refs, onStart });
 	return r;
 }

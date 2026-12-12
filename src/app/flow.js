@@ -8,7 +8,8 @@ import ModelWorker from "./model-worker.js?worker";
 import AGENT_MD from "../agent/AGENT.md?raw";
 import STUDIO_MJS from "../agent/studio.mjs?raw";
 import VOXEL_JS from "./voxel.js?raw";
-import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, h, library, palCopy } from "./state.js";
+import AGENT_MESH_MD from "../agent/AGENT_MESH.md?raw";
+import { ASSETS, isMesh, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, h, library, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
 import { activate, claimBlank, evenAngles, fileName, touch } from "./files.js";
 import { renderAll, side, step } from "./view.js";
 import { toast } from "./main.js";
@@ -148,8 +149,8 @@ export const animList = (d) => d.anims.map((a) => animLabel(d, a)).join(" · ");
 export const isStd8 = (d) => d.angles.length === 8 && d.angles.every((a, i) => a === i * 45);
 export const voxelAsk = (d) =>
 	d.model
-		? t('Drag in the center view to rotate the model and check its shape (the corner shows the actual sprite at the current angle). Set the export directions and size in the voxel panel (view angle: {view}, so the directions are set to {dirs}). When it is ready, click "Use these directions". To fix something, describe it or mark it on the model.', { view: viewName(d.elev), dirs: dirSummary(d) })
-		: t('I made the voxel model. Rotate it in the voxel panel and choose the directions to export as sprites (view angle: {view}, so the directions are set to {dirs}). You can also change the size here. When it is ready, click "Use these directions". To fix something in the model, describe it or mark it on the canvas.', { view: viewName(d.elev), dirs: dirSummary(d) });
+		? t('Drag in the center view to rotate the model and check its shape (the corner shows the actual sprite at the current angle; view angle: {view}). Set the size in the panel. When it is ready, click "Use this model". To fix something, describe it or mark it on the model.', { view: viewName(d.elev) })
+		: t('I made the voxel model. Rotate it in the panel and check its shape (view angle: {view}). You can also change the size here. When it is ready, click "Use this model". To fix something in the model, describe it or mark it on the canvas.', { view: viewName(d.elev) });
 export const dirSummary = (d) => (isStd8(d) ? t("8 directions") : d.angles.length === 2 && d.angles.includes(90) && d.angles.includes(270) ? t("left and right") : t("{n} directions", { n: d.angles.length }));
 export function startCreate(d) {
 	d.created = true;
@@ -167,11 +168,11 @@ export function refitVoxel(d) {
 // Export directions: sheet key and export name (nearest of 8 directions; if two share a slot, the key itself)
 export const exportDirs = (d) => d.angles.map((a) => ({ angle: a, key: dirKeyOf(a), name: d.angles.filter((b) => slotOf(b) === slotOf(a)).length > 1 ? dirKeyOf(a) : slotOf(a) }));
 export const viewName = (e) => (Math.abs(e) <= 5 ? t("Side view") : e >= 80 ? t("Top-down") : e <= -80 ? t("From below") : e >= 20 && e <= 45 ? t("Quarter view {e}°", { e }) : e > 0 ? t("Looking down {e}°", { e }) : t("Looking up {e}°", { e: -e }));
-// Confirming the voxels opens the sprite settings (height · directions · animations). Initial directions follow the view angle
+// Confirming the voxels opens the sprite settings (animations · directions · rendering) in the animation stage
 export function openSprite(d) {
-	say(d, { who: "user", text: t("Export at {h}px · {dirs}.", { h: d.height, dirs: dirSummary(d) }), stage: "voxel", auto: true });
+	say(d, { who: "user", text: t("Use this model at {h}px.", { h: d.height }), stage: "voxel", auto: true });
 	d.phase = "sprite";
-	say(d, { who: "agent", text: t('Which animations should I make? For an object that does not move, choose "None" and I will export one image per direction.'), auto: true });
+	say(d, { who: "agent", text: t('Which animations should I make, and in which directions ({dirs} now)? For an object that does not move, choose "None" and I will export one image per direction.', { dirs: dirSummary(d) }), auto: true });
 	openPanel(d, "sprite");
 	// The sprite settings (animations · frames · rendering) live in the animation stage
 	d.stage = "anim";
@@ -214,14 +215,14 @@ export async function workDir(d) {
 	const dir = (await join(await appDataDir(), "work", d.workId)).replace(/\\/g, "/");
 	await io.ensureDir(`${dir}/tools`);
 	await io.ensureDir(`${dir}/cands`);
-	await Promise.all([io.writeText(`${dir}/AGENT.md`, AGENT_MD), io.writeText(`${dir}/tools/studio.mjs`, STUDIO_MJS), io.writeText(`${dir}/tools/voxel.js`, VOXEL_JS)]);
+	await Promise.all([io.writeText(`${dir}/AGENT.md`, isMesh(d) ? AGENT_MESH_MD : AGENT_MD), io.writeText(`${dir}/tools/studio.mjs`, STUDIO_MJS), io.writeText(`${dir}/tools/voxel.js`, VOXEL_JS)]);
 	if (d.modelSrc) await io.writeText(`${dir}/model.mjs`, d.modelSrc);
 	// Work folders unused for a while are cleaned up at startup: put back the images the agent reads, from the project file
 	const restore = [...d.cands.map((i) => [`cands/cand-${i + 1}.png`, candKey(i, d)]), ...(d.concept != null ? [["concept.png", candKey(d.concept, d)]] : [])];
 	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
-export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), ...extra }, null, 1);
+export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), method: d.method ?? "voxel", ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
 	new Promise((res) => {
 		const r = new FileReader();
@@ -239,7 +240,7 @@ export function rgbaUrl(w, h, data) {
 export let worker = null;
 export let workerSeq = 0;
 export const workerWait = new Map();
-export function buildModelSrc(src, palette, sheet = null, frames = null) {
+export function buildModelSrc(src, palette, sheet = null, frames = null, method = "voxel") {
 	if (!worker) {
 		worker = new ModelWorker();
 		worker.onmessage = (e) => {
@@ -251,13 +252,17 @@ export function buildModelSrc(src, palette, sheet = null, frames = null) {
 	const id = ++workerSeq;
 	return new Promise((res, rej) => {
 		workerWait.set(id, { res, rej });
-		worker.postMessage({ id, src, palette, frames, ...(sheet ? { op: "sheet", sheet } : {}) });
+		worker.postMessage({ id, src, palette, frames, method, ...(sheet ? { op: "sheet", sheet } : {}) });
 		setTimeout(() => workerWait.has(id) && (workerWait.delete(id), rej(new Error(t("model.mjs did not finish within 10 seconds")))), 10000);
 	});
 }
+// Task texts are written for voxels; the mesh method keeps the same tasks in its own terms (AGENT.md explains the shapes)
+const meshWords = (p) => p.replace(/voxel model/gi, "mesh model").replace(/(\d+) cells tall/g, "$1 units tall").replace(/Height about (\d+) cells/g, "Height about $1 units");
+// The current model again, after a setting it depends on changed (palette · frames · open file)
+export const rebuildModel = (d) => buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null, d.method);
 export async function loadModel(d, dir) {
 	const src = await io.readText(`${dir}/model.mjs`);
-	d.model = await buildModelSrc(src, d.palette?.colors ?? [], null, d.frames ?? null);
+	d.model = await buildModelSrc(src, d.palette?.colors ?? [], null, d.frames ?? null, d.method);
 	d.modelSrc = src;
 	d.voxel = true;
 	d._turn = null;
@@ -267,7 +272,7 @@ function liveModel(d, job, dir) {
 	if (!job.live) return;
 	const seq = (job.liveSeq = (job.liveSeq ?? 0) + 1);
 	io.readText(`${dir}/model.mjs`)
-		.then((src) => buildModelSrc(src, d.palette?.colors ?? [], null, d.frames ?? null))
+		.then((src) => buildModelSrc(src, d.palette?.colors ?? [], null, d.frames ?? null, d.method))
 		.then((m) => {
 			if (!job.live || d.job !== job || seq !== job.liveSeq) return;
 			d.model = m;
@@ -310,6 +315,7 @@ export async function realJob(d, kind, stage, body) {
 	renderAll();
 	const ctx = {
 		dir: null,
+		job,
 		step(label, st) {
 			if (job.cancelled) throw Object.assign(new Error("Pause"), { cancelled: true });
 			if (label) job.steps.push({ t: Date.now(), label });
@@ -323,14 +329,14 @@ export async function realJob(d, kind, stage, body) {
 			const backend = effAgent(d);
 			if (d.agentSession?.backend !== backend) d.agentSession = null;
 			job.live = true;
-			const r = await runAgent({ backend, cwd: ctx.dir, prompt: `${prompt}\n\n${replyRule()}`, session: d.agentSession?.id, onStep: (l) => !job.cancelled && ctx.step(l), onFile: (f) => /(^|[\\/])model\.mjs$/.test(f) && liveModel(d, job, ctx.dir), onStart: (id) => job.procs.add(id) }).finally(() => (job.live = false));
+			const r = await runAgent({ backend, cwd: ctx.dir, prompt: `${isMesh(d) ? meshWords(prompt) : prompt}\n\n${replyRule()}`, session: d.agentSession?.id, onStep: (l) => !job.cancelled && ctx.step(l), onFile: (f) => /(^|[\\/])model\.mjs$/.test(f) && liveModel(d, job, ctx.dir), onStart: (id) => job.procs.add(id) }).finally(() => (job.live = false));
 			if (job.cancelled) throw Object.assign(new Error("Pause"), { cancelled: true });
 			if (r.session) d.agentSession = { backend, id: r.session };
 			job.cost += r.cost ?? 0;
 			return r;
 		},
-		async image(prompt, out) {
-			const r = await genImage({ engine: effEngine(d), cwd: ctx.dir, prompt, out, onStart: (id) => job.procs.add(id) });
+		async image(prompt, out, refs = []) {
+			const r = await genImage({ engine: effEngine(d), cwd: ctx.dir, prompt, out, refs, onStart: (id) => job.procs.add(id) });
 			if (job.cancelled) throw Object.assign(new Error("Pause"), { cancelled: true });
 			return r;
 		},
@@ -356,11 +362,11 @@ export async function realJob(d, kind, stage, body) {
 }
 
 export const readJson = async (p) => JSON.parse((await io.readText(p)).replace(/^\uFEFF/, ""));
-export const candPrompt = (d, feedback) =>
+export const candPrompt = (d, feedback, refs = []) =>
 	`Read AGENT.md first. Task: candidate image prompts.
 Decide on 4 looks that each interpret the job.json description ("${d.brief}") differently, and write English prompts for the image engine to prompts.json as a JSON array of 4 items [{"prompt": "..."}].
 Put these in each prompt: single subject, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
-Draw exactly what the description says; do not add anything it does not mention.
+Draw exactly what the description says; do not add anything it does not mention.${refs.length ? `\nThe user attached reference images: ${refs.join(", ")}. Open them. Where the description refers to them, carry what it asks for into the prompts. The image engine also receives these images.` : ""}
 The sprite height is small at ${d.height}px. Have it drawn with big chunks and a clear silhouette that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
 Also write title.txt: a short title for this file (1 to 3 words) in the language of the description.
 Do not make images. Write only prompts.json and title.txt, then reply with a single word: "Done".`;
@@ -372,11 +378,12 @@ export function realCands(d, feedback) {
 		x.step(t("Prepare work folder · settings"), "image");
 		await requireEngine(effEngine(d));
 		await io.writeText(`${x.dir}/job.json`, jobJson(d, { feedback: feedback ?? null }));
+		const refs = await writeRefs(d, x.dir);
 		x.step(t("{agent}: write candidate prompts", { agent: t(AGENT_LABEL[effAgent(d)]) }));
-		await x.agent(candPrompt(d, feedback));
+		await x.agent(candPrompt(d, feedback, refs));
 		// Short title for an unsaved file the user has not renamed
 		const title = await io.readText(`${x.dir}/title.txt`).then((s) => tempTitle(s.replace(/^\uFEFF/, "").split("\n")[0]), () => "");
-		if (title && !d.path && d.name === d.autoName) (d.name = title), (d.autoName = title), renderAll();
+		if (title && !d.plan && !d.path && d.name === d.autoName) (d.name = title), (d.autoName = title), renderAll();
 		const prompts = (await readJson(`${x.dir}/prompts.json`)).map((p) => p.prompt ?? p).filter(Boolean).slice(0, 4);
 		if (!prompts.length) throw new Error(t("prompts.json has no prompts"));
 		const round = (d.candRound = (d.candRound ?? 0) + 1);
@@ -397,7 +404,7 @@ export function realCands(d, feedback) {
 			prompts.map(async (p, k) => {
 				const i = base + k;
 				const out = `${x.dir}/cands/cand-${i + 1}.png`;
-				await x.image(p, out);
+				await x.image(p, out, refs.map((f) => `${x.dir}/${f}`));
 				const key = `${d.workId}:c${round}-${i + 1}`;
 				addAsset(key, await bytesToUrl(await io.readBytes(out)));
 				d.candKeys[i] = key;
@@ -449,10 +456,10 @@ export function realSuggestAnims(d) {
 	});
 }
 export async function afterModel(d, x) {
-	x.step(t("Load voxel model"), "voxel");
+	x.step(t("Load 3D model"), "voxel");
 	await loadModel(d, x.dir);
 	await readSuggest(d, x.dir);
-	d.fitHeight = d.height; // the height this model was built for
+	if (!isMesh(d)) d.fitHeight = d.height; // the height this voxel model was built for (a mesh model has no cell size to refit)
 	d.phase = "voxel";
 	openPanel(d, "voxel");
 }
@@ -465,7 +472,7 @@ export function realVoxel(d, i) {
 		say(d, { who: "system", text: t("Reference image: candidate {n}", { n: i + 1 }) });
 		await io.writeBytes(`${x.dir}/concept.png`, dataUrlBytes(ASSETS.get(candKey(i, d)).url));
 		await io.writeText(`${x.dir}/job.json`, jobJson(d, { stage: "model" }));
-		x.step(t("{agent}: build voxel model", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
+		x.step(t("{agent}: build 3D model", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
 		const r = await x.agent(modelPrompt(d));
 		await afterModel(d, x);
 		return `${r.text}\n\n${voxelAsk(d)}`;
@@ -474,7 +481,7 @@ export function realVoxel(d, i) {
 export function realVoxelFix(d, text, marks, note) {
 	realJob(d, "voxel", "voxel", async (x) => {
 		await io.writeText(`${x.dir}/job.json`, jobJson(d, { stage: "model", feedback: text, marks: marks.map((m) => m.label) }));
-		x.step(t("{agent}: fix voxel model", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
+		x.step(t("{agent}: fix 3D model", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
 		const r = await x.agent(`Task: fix the voxel model. ${note ?? `User's words: ${text || "(no message)"}`}${markText(marks)}
 Fix model.mjs, verify with check · preview, then reply in 2 sentences on what you changed.`);
 		await afterModel(d, x);
@@ -482,27 +489,31 @@ Fix model.mjs, verify with check · preview, then reply in 2 sentences on what y
 	});
 }
 export function realAnim(d) {
+	say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: !d.anims.length ? t("Still image") : animList(d) }), stage: "anim", auto: true });
+	realJob(d, "anim", "anim", (x) => animSteps(d, x));
+}
+// Motion poses (when motions are chosen), then drawing the sheet as a new version
+async function animSteps(d, x) {
 	const still = !d.anims.length;
-	say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: still ? t("Still image") : animList(d) }), stage: "anim", auto: true });
-	realJob(d, "anim", "anim", async (x) => {
-		await io.writeText(`${x.dir}/job.json`, jobJson(d));
-		let text = "";
-		if (!still) {
-			x.step(t("{agent}: make animations ({anims})", { agent: t(AGENT_LABEL[effAgent(d)]), anims: animList(d) }), "anim");
-			const r = await x.agent(`Task: animations. Add the animations ${d.anims.map((a) => `${a} (${animLabel(d, a)}: ${animDesc(d, a)}${timingAsk(d.frames, a) ? `; ${timingAsk(d.frames, a)}` : ""})`).join(", ")} to model.mjs with k.anim (refine them if they already exist). For an id not in the default list of AGENT.md, pass the given name and description as name and desc. Where frames · fps · loop time are given for an animation, the user set them: use exactly those in its k.anim options (loop time = frames / fps). Do not change the shape.
+	await io.writeText(`${x.dir}/job.json`, jobJson(d));
+	let text = "";
+	if (!still) {
+		x.job.part = "poses";
+		x.step(t("{agent}: make animations ({anims})", { agent: t(AGENT_LABEL[effAgent(d)]), anims: animList(d) }), "anim");
+		const r = await x.agent(`Task: animations. Add the animations ${d.anims.map((a) => `${a} (${animLabel(d, a)}: ${animDesc(d, a)}${timingAsk(d.frames, a) ? `; ${timingAsk(d.frames, a)}` : ""})`).join(", ")} to model.mjs with k.anim (refine them if they already exist). For an id not in the default list of AGENT.md, pass the given name and description as name and desc. Where frames · fps · loop time are given for an animation, the user set them: use exactly those in its k.anim options (loop time = frames / fps). Do not change the shape.
 For each animation, make an image with node tools/studio.mjs preview <anim>, open it, check that it loops seamlessly · that no parts come apart or poke through, and fix it.${cellAsk(d)} Reply: one sentence per animation.`);
-			text = r.text;
-			x.step(t("Reload model"), "anim");
-			await loadModel(d, x.dir);
-			const miss = d.anims.filter((a) => !d.model.anims[a]);
-			if (miss.length) text += ` ${t("(Left out because the model has no animation for: {anims}.)", { anims: miss.map((a) => animLabel(d, a)).join(" · ") })}`;
-		}
-		x.step(t("Draw sprites"), "anim");
-		const n = renderVersion(d, d.versions.length ? t("{h}px · {dirs} directions · {anims}", { h: d.height, dirs: d.angles.length, anims: still ? t("Still") : animList(d) }) : t("First version"));
-		if (still) (d.view.frame = 0), (d.view.playing = false);
-		openPanel(d, "anim");
-		return `${text ? `${text}\n\n` : ""}${still ? t("Made version v{n}: still image, {dirs} directions, height {h}px.", { n, dirs: d.angles.length, h: d.height }) : t("Made version v{n}: animations {anims}, {dirs} directions, height {h}px.", { n, anims: animList(d), dirs: d.angles.length, h: d.height })}`;
-	});
+		text = r.text;
+		x.step(t("Reload model"), "anim");
+		await loadModel(d, x.dir);
+		const miss = d.anims.filter((a) => !d.model.anims[a]);
+		if (miss.length) text += ` ${t("(Left out because the model has no animation for: {anims}.)", { anims: miss.map((a) => animLabel(d, a)).join(" · ") })}`;
+	}
+	x.job.part = "draw";
+	x.step(t("Draw sprites"), "anim");
+	const n = await renderVersion(d, d.versions.length ? t("{h}px · {dirs} directions · {anims}", { h: d.height, dirs: d.angles.length, anims: still ? t("Still") : animList(d) }) : t("First version"));
+	if (still) (d.view.frame = 0), (d.view.playing = false);
+	openPanel(d, "anim");
+	return `${text ? `${text}\n\n` : ""}${still ? t("Made version v{n}: still image, {dirs} directions, height {h}px.", { n, dirs: d.angles.length, h: d.height }) : t("Made version v{n}: animations {anims}, {dirs} directions, height {h}px.", { n, anims: animList(d), dirs: d.angles.length, h: d.height })}`;
 }
 export function realFeedback(d, text, marks) {
 	realJob(d, "feedback", "voxel", async (x) => {
@@ -516,7 +527,7 @@ Fix whatever is needed among shape · color · animation in model.mjs, and verif
 		// New animations added through chat go straight into this version
 		for (const a of Object.keys(d.model?.anims ?? {})) if (!had.has(a) && !d.anims.includes(a)) d.anims.push(a);
 		x.step(t("Draw sprites"), "anim");
-		renderVersion(d, t("Fix: {what}", { what: text.slice(0, 24) || t("{n} marks", { n: marks.length }) }));
+		await renderVersion(d, t("Fix: {what}", { what: text.slice(0, 24) || t("{n} marks", { n: marks.length }) }));
 		openPanel(d, "anim");
 		return r.text;
 	});
@@ -540,7 +551,7 @@ export function tempTitle(text) {
 	return (cut.lastIndexOf(" ") > 8 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).trim();
 }
 export function setBrief(d, text) {
-	if (d.created) return;
+	if (d.voxel || d.job) return;
 	claimBlank(d);
 	d.brief = text;
 	touch(d);
@@ -551,8 +562,6 @@ export function startFromForm(d) {
 	d.brief = d.brief.trim();
 	// The description is what the user typed, so it stays in the history
 	say(d, { who: "user", text: d.brief, stage: "image" });
-	// Initial directions follow the view angle; adjusted later while checking the voxels
-	if (!d.spriteSet) (d.angles = Math.abs(d.elev) <= 5 ? [90, 270] : evenAngles(8, 0)), (d.dirs = d.angles.length);
 	d.setupStep = null;
 	// A temporary title from the description until the file is saved (the agent gives a shorter one with the candidates)
 	if (!d.path) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
@@ -585,4 +594,218 @@ export function askedPanel(text) {
 	if (/복셀|모델|voxel|model/i.test(text)) return "voxel";
 	if (/동작|재생|방향|프레임|animation|play|direction|frame/i.test(text)) return "anim";
 	return null;
+}
+
+// ---------- Plan: the agent reads the prompt (with reference images and the user's own images) and fills the settings ----------
+// Where a setting came from (d.src): "plan" = the agent read it from the prompt, "user" = changed by hand. A plan never overwrites "user"
+export const PLAN_KEYS = ["palette", "elev", "height", "method", "angles", "anims"];
+export function markUser(d, k) {
+	if (PLAN_KEYS.includes(k)) d.src = { ...d.src, [k]: "user" };
+}
+const PLAN_DIRS = [1, 2, 4, 8, 16];
+const PLAN_FIELD = { palette: "palette", elev: "view", height: "height", method: "method", angles: "directions", anims: "anims" };
+export const planPrompt = (d, refs, own) => {
+	const fixed = PLAN_KEYS.filter((k) => d.src?.[k] === "user" || (k === "method" && d.voxel)).map((k) => PLAN_FIELD[k]);
+	return `Task: plan. Read the description in job.json${refs.length ? ` and open the reference images ${refs.join(", ")} (the user attached them to the description)` : ""}${own.length ? ` and open the user's own drawing${own.length > 1 ? "s" : ""} ${own.join(", ")} (the sprite will be built from it)` : ""}. Decide the settings for a game sprite and write plan.json:
+{
+ "title": "a short title for the file, 1 to 3 words, in the language of the description",
+ "palette": {"builtin": "one id of: ${BUILTIN_PALETTES.map((p) => `${p.id} (${p.name}, ${p.colors.length} colors)`).join(", ")}"} or {"name": "short name", "colors": ["#rrggbb", ...]} (2 to 32 colors from dark to light, the outline color first),
+ "view": camera angle in degrees from -90 to 90 (0 side view, 30 quarter view, 90 top-down),
+ "height": sprite height in pixels, 8 to 128,
+ "method": "voxel" (built from cells: blocky shapes, small pixel sprites) or "mesh" (built from shapes: round or smooth forms),
+ "directions": one of 1, 2, 4, 8, 16,
+ "anims": [{"id": "lowercase_english_id (use idle, walk, run, attack, hit or down when the motion is one of those)", "name": "short name in the language of the description", "desc": "one sentence on the motion, same language", "sec": loop time in seconds or null, "fps": frames per second or null}],
+ "quotes": ["phrases copied exactly from the description that decided the values above"]
+}
+Take every value the description states. Where it says nothing, choose what suits the subject and a game sprite. Leave anims empty for an object that does not move.${fixed.length ? `\nThe user set these by hand; leave them out of plan.json: ${fixed.join(", ")}.` : ""}
+Do not draw anything and do not write other files. Reply in 1–2 sentences about the plan; do not mention plan.json or other files.`;
+};
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export function applyPlan(d, p) {
+	const free = (k) => d.src?.[k] !== "user";
+	const src = { ...d.src };
+	if (p.palette && free("palette")) {
+		const b = BUILTIN_PALETTES.find((x) => x.id === p.palette.builtin);
+		const colors = (Array.isArray(p.palette.colors) ? p.palette.colors : []).map((c) => String(c).trim().toLowerCase()).filter((c) => HEX.test(c)).slice(0, 32);
+		const pal = b ? palCopy(b) : colors.length >= 2 ? { name: String(p.palette.name || t("Planned palette")).slice(0, 40), colors } : null;
+		if (pal) (d.palette = pal), (src.palette = "plan");
+	}
+	if (Number.isFinite(+p.view) && p.view !== null && free("elev")) (d.elev = clamp(Math.round(+p.view), -90, 90)), (d.viewPreset = null), (src.elev = "plan");
+	if (Number.isFinite(+p.height) && p.height !== null && free("height")) (d.height = clamp(Math.round(+p.height), 8, 128)), (src.height = "plan");
+	if ((p.method === "voxel" || p.method === "mesh") && free("method") && !d.voxel) (d.method = p.method), (src.method = "plan");
+	if (PLAN_DIRS.includes(+p.directions) && free("angles")) {
+		const n = +p.directions;
+		d.angles = n === 2 && Math.abs(d.elev) <= 5 ? sidePair(d.sideTurn ?? 15) : evenAngles(n);
+		d.dirs = n;
+		src.angles = "plan";
+	}
+	if (Array.isArray(p.anims) && free("anims")) {
+		const list = p.anims.filter((x) => x && /^[a-z][a-z0-9_]{0,31}$/.test(x.id) && x.name).slice(0, 12);
+		const custom = { ...d.customAnims };
+		const per = { ...(d.frames?.per ?? {}) };
+		for (const x of list) {
+			custom[x.id] = { name: String(x.name).slice(0, 24), desc: String(x.desc ?? "").slice(0, 200) };
+			const o = {};
+			if (+x.sec > 0) o.sec = clamp(Math.round(+x.sec * 100) / 100, 0.05, 10);
+			if (+x.fps > 0) o.fps = clamp(Math.round(+x.fps), 1, 60);
+			if (Object.keys(o).length) per[x.id] = o;
+		}
+		d.customAnims = custom;
+		d.anims = list.map((x) => x.id);
+		d.frames = { fps: d.frames?.fps ?? null, per };
+		src.anims = "plan";
+	}
+	d.src = src;
+	d.spriteSet = true;
+	const title = String(p.title ?? "").trim();
+	if (title && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(title)), (d.autoName = d.name);
+	d.plan = { at: Date.now(), quotes: (Array.isArray(p.quotes) ? p.quotes : []).map((q) => String(q).trim()).filter((q) => q.length > 1 && d.brief.includes(q)).slice(0, 40) };
+}
+// Image files handed to the agent: reference images (refs/) and the user's own images (own/)
+async function writeImages(dir, sub, name, keys) {
+	keys = keys.filter((k) => ASSETS.has(k));
+	if (!keys.length) return [];
+	await io.ensureDir(`${dir}/${sub}`);
+	return Promise.all(
+		keys.map(async (k, n) => {
+			const f = `${sub}/${name}-${n + 1}.png`;
+			await io.writeBytes(`${dir}/${f}`, dataUrlBytes(ASSETS.get(k).url));
+			return f;
+		}),
+	);
+}
+const writeRefs = (d, dir) => writeImages(dir, "refs", "ref", d.refs ?? []);
+const writeOwn = (d, dir) => writeImages(dir, "own", "own", (d.mine ?? []).filter((i) => d.cands.includes(i)).map((i) => candKey(i, d)));
+async function planSteps(d, x) {
+	x.job.part = "plan";
+	x.step(t("{agent}: plan from the prompt", { agent: t(AGENT_LABEL[effAgent(d)]) }));
+	await io.writeText(`${x.dir}/job.json`, jobJson(d));
+	const r = await x.agent(planPrompt(d, await writeRefs(d, x.dir), await writeOwn(d, x.dir)));
+	applyPlan(d, await readJson(`${x.dir}/plan.json`));
+	return r.text;
+}
+const hasInput = (d) => !!(d.brief.trim() || d.refs?.length || d.mine?.length);
+// A temporary title from the prompt until the file is saved (the plan gives a shorter one)
+function firstWords(d) {
+	claimBlank(d);
+	d.brief = d.brief.trim();
+	if (!d.plan && !d.created && d.brief) say(d, { who: "user", text: d.brief, stage: "image" });
+	if (d.brief && !d.plan && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
+}
+export function realPlan(d) {
+	if (d.job || d.voxel || !hasInput(d)) return;
+	firstWords(d);
+	const phase = d.phase;
+	realJob(d, "plan", null, async (x) => {
+		const text = await planSteps(d, x);
+		d.phase = phase;
+		return text;
+	});
+}
+// Candidate images from the prompt and the plan
+export function startCands(d) {
+	if (d.job || d.voxel || !(d.brief.trim() || d.refs?.length)) return;
+	firstWords(d);
+	startCreate(d);
+}
+// What the prompt's main button does now
+export function promptAction(d) {
+	if (d.job || d.voxel) return null;
+	if (!d.plan) return hasInput(d) ? "plan" : null;
+	return d.cands.length ? null : "cands";
+}
+export function runPromptAction(d) {
+	const a = promptAction(d);
+	if (a === "plan") realPlan(d);
+	else if (a === "cands") startCands(d);
+}
+// Start: the chosen candidate → (a plan, if there is none yet) → 3D model → motion poses → sheet, as one task.
+// Stopping after the 3D model keeps the model
+export function realBuild(d, i) {
+	if (d.job || d.voxel || !d.cands.includes(i)) return;
+	firstWords(d);
+	say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image", auto: true });
+	realJob(d, "build", "voxel", async (x) => {
+		const out = [];
+		x.job.withPlan = !d.plan;
+		if (!d.plan) out.push(await planSteps(d, x));
+		x.job.part = "model";
+		d.concept = i;
+		d.why = i === d.suggest ? d.why : t("Chosen by the user");
+		d.candSel = null;
+		say(d, { who: "system", text: t("Reference image: candidate {n}", { n: i + 1 }) });
+		await io.writeBytes(`${x.dir}/concept.png`, dataUrlBytes(ASSETS.get(candKey(i, d)).url));
+		await io.writeText(`${x.dir}/job.json`, jobJson(d, { stage: "model" }));
+		x.step(t("{agent}: build 3D model", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
+		out.push((await x.agent(modelPrompt(d))).text);
+		await afterModel(d, x);
+		d.phase = "sprite";
+		x.job.before = { phase: "sprite", model: d.model, voxel: d.voxel, round: d.candRound, cands: d.cands, candKeys: d.candKeys, concept: d.concept, candSel: null, suggest: d.suggest, why: d.why };
+		out.push(await animSteps(d, x));
+		return out.filter(Boolean).join("\n\n");
+	});
+}
+// An image file or pasted image as PNG, at most 1024 px on its longer side
+async function toPng(url, max = 1024) {
+	const im = new Image();
+	im.src = url;
+	await im.decode();
+	const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+	const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.naturalWidth * k)), height: Math.max(1, Math.round(im.naturalHeight * k)) });
+	const g = c.getContext("2d");
+	g.imageSmoothingEnabled = k < 1;
+	g.drawImage(im, 0, 0, c.width, c.height);
+	return c.toDataURL("image/png");
+}
+const imageKey = (d, tag) => `${d.workId}:${tag}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+// The user's own image: one more candidate, marked as theirs and chosen at once
+export async function addOwnImage(d, url) {
+	if (d.job || d.voxel) return;
+	claimBlank(d);
+	const key = imageKey(d, "m");
+	addAsset(key, await toPng(url));
+	const i = d.cands.length ? Math.max(...d.cands) + 1 : 0;
+	d.candKeys = { ...d.candKeys, [i]: key };
+	d.cands = [...d.cands, i];
+	d.mine = [...(d.mine ?? []), i];
+	d.candSel = i;
+	d.phase = "pick";
+	d.created = true;
+	touch(d);
+	renderAll();
+}
+// Reference images that go with the prompt
+export async function addRefs(d, urls) {
+	if (d.job || d.voxel) return;
+	claimBlank(d);
+	for (const u of urls) {
+		const key = imageKey(d, "r");
+		addAsset(key, await toPng(u));
+		d.refs = [...(d.refs ?? []), key];
+	}
+	touch(d);
+	renderAll();
+}
+export function removeRef(d, key) {
+	if (d.job || d.voxel) return;
+	d.refs = (d.refs ?? []).filter((k) => k !== key);
+	touch(d);
+	renderAll();
+}
+// Image files from disk (a drop or a file dialog) as data URLs
+export const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
+export async function fileUrl(path) {
+	const ext = path.split(".").pop().toLowerCase();
+	return bytesToUrl(await io.readBytes(path), `image/${ext === "jpg" ? "jpeg" : ext}`);
+}
+export const blobUrl = async (b) => bytesToUrl(new Uint8Array(await b.arrayBuffer()), b.type || "image/png");
+// File dialogs for the two kinds of images
+export async function pickRefs(d) {
+	if (!d || d.job || d.voxel) return;
+	const ps = await io.pickImages(t("Reference images"), true);
+	if (ps.length) await addRefs(d, await Promise.all(ps.map(fileUrl)));
+}
+export async function pickOwnImage(d) {
+	if (!d || d.job || d.voxel) return;
+	for (const p of await io.pickImages(t("My image"))) await addOwnImage(d, await fileUrl(p));
 }

@@ -102,7 +102,7 @@ function pumpPreview(d) {
 	d._pvBusy = true;
 	// Preview is only the first frame of the viewed anim (all directions). Other frames are drawn with the new version
 	const anim = d.anims.includes(d.view.anim) ? d.view.anim : d.anims[0];
-	buildModelSrc(d.modelSrc, d.palette?.colors ?? [], { angles: d.angles, elev: d.elev, height: d.height, anims: anim ? [anim] : [], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), firstFrame: true, boxAnims: d.anims, cell: d.cell ?? null }, d.frames ?? null)
+	buildModelSrc(d.modelSrc, d.palette?.colors ?? [], { angles: d.angles, elev: d.elev, height: d.height, anims: anim ? [anim] : [], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), firstFrame: true, boxAnims: d.anims, cell: d.cell ?? null }, d.frames ?? null, d.method)
 		.then((sheet) => (d._pv = { key, sheet, part: anim ?? null }))
 		.catch(() => {})
 		.finally(() => {

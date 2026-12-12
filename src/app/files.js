@@ -1,7 +1,7 @@
 // Project files: doc state, opening, recent files, file list
 import * as io from "./io.js";
 import { $, ASSETS, HOME_DIR, S, addAsset, doc } from "./state.js";
-import { buildModelSrc, stopJob } from "./flow.js";
+import { rebuildModel, stopJob } from "./flow.js";
 import { renderAll } from "./view.js";
 import { GLIGHT } from "./render-panel.js";
 import { closeMenu, confirmBox, toast } from "./main.js";
@@ -12,9 +12,17 @@ export const FORMAT = "zoetropixel";
 // Bump when the saved shape changes, and add a step to migrate() so older files still open.
 // A file from a newer app is refused instead of opened, so saving it here can't drop fields this version doesn't know
 // 2: version sheets wrap into rows (meta.cols, see sheet.js). Version 1 sheets are one row, which no cols already means
-export const FORMAT_VERSION = 2;
-function migrate(x) {
-	// if ((x.version ?? 1) < 3) { …; x.version = 3; }
+export const FORMAT_VERSION = 4;
+export function migrate(x) {
+	// 3: the 3D method. Earlier files all hold a voxel model. An older app must not open a mesh file, whose model.mjs
+	// it would build as voxels, so files saved from 3 on are refused there
+	if ((x.version ?? 1) < 3) {
+		x.doc.method ??= "voxel";
+		x.version = 3;
+	}
+	// 4: reference images (refs), the user's own images among the candidates (mine), the plan and where settings came from (src).
+	// Nothing to convert; an older app would drop these fields on save, so it must not open these files
+	if (x.version < 4) x.version = 4;
 	return x;
 }
 export const RECENT_KEY = "zoetropixel-recent";
@@ -80,7 +88,7 @@ export function newDocState(base) {
 	if (!base.angles) base.angles = evenAngles(base.dirs ?? 8, 0);
 	base.elev ??= 30;
 	return {
-		id: ++docSeq, dirty: 0, savedAt: null, marks: [], draft: "", target: null, job: null, follow: true, viewing: null, candSel: null, ex: null, created: false,
+		id: ++docSeq, dirty: 0, savedAt: null, marks: [], draft: "", target: null, job: null, follow: true, node: null, focus: null, viewing: null, candSel: null, ex: null, created: false, refs: [], mine: [], plan: null, src: {},
 		stage: base.versions?.length ? "anim" : "image",
 		view: { anim: "idle", dir: "s", frame: 0, playing: true, compare: false, all: false, byStage: {}, bg: "check", turn: 0, glight: { ...GLIGHT } },
 		...base,
@@ -106,9 +114,9 @@ function addDoc(x, path, name) {
 	d.savedAt = x.savedAt ?? null;
 	d.workId ??= crypto.randomUUID();
 	if (d.modelSrc)
-		buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null)
+		rebuildModel(d)
 			.then((m) => ((d.model = m), (d._turn = null), renderAll()))
-			.catch((err) => toast(t("Could not rebuild the voxel model: {err}", { err: err.message })));
+			.catch((err) => toast(t("Could not rebuild the 3D model: {err}", { err: err.message })));
 	// An untouched blank new file is replaced by the opened file
 	const cur = doc();
 	if (cur && pristine(cur)) S.docs.splice(S.docs.indexOf(cur), 1);
@@ -124,13 +132,13 @@ export function openRecovered(x) {
 	touch(d);
 	return d;
 }
-export const pristine = (d) => !d.created && !d.thread.length && !d.path;
+export const pristine = (d) => !d.created && !d.thread.length && !d.path && !d.refs?.length;
 // blank: hidden empty file kept when all tabs are closed. Only the input box shows; sending a message makes it a normal file via claimBlank
 export function newDoc({ blank = false } = {}) {
 	closeMenu();
 	for (const x of S.docs.filter((x) => x.blank)) S.docs.splice(S.docs.indexOf(x), 1);
 	if (!blank) untitled++;
-	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
+	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, method: "voxel", brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
 	d.blank = blank;
 	S.docs.push(d);
 	S.sideTab = "agent";

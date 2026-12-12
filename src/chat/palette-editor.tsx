@@ -5,11 +5,58 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useHost } from "./ctx";
 import type { Palette } from "./host";
 import { t } from "./i18n";
+// palette-sample.js has no type declarations (allowJs is off), so it is typed below
+// @ts-ignore
+import * as paletteSampleJs from "../app/palette-sample.js";
 
 // Palettes are picked, created and edited inside the chat panel (no popup window). Built-in palettes are copied before editing
 type Draft = { id?: string; name: string; colors: string[] };
 
 // Color strip: fits all colors into one row of fixed width regardless of count
+type SampleImg = { url: string; w: number; h: number };
+const { paletteSample, randomSample } = paletteSampleJs as { paletteSample: (colors: string[] | null) => SampleImg; randomSample: () => SampleImg };
+// The same small figure drawn with a palette, shown at a whole-number scale so its pixels stay square
+// cycle (with no palette): redraws the figure in random colors every 1.2 s, unless the system asks for reduced motion
+// fill: the figure takes the whole box it is in, at the largest whole-number scale that fits
+export const Sample: FC<{ colors: string[] | null; scale?: number; cycle?: boolean; fill?: boolean; className?: string }> = ({ colors, scale = 2, cycle, fill, className }) => {
+	const fixed = useMemo(() => paletteSample(colors), [colors?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+	const [rand, setRand] = useState<SampleImg | null>(null);
+	const spin = !!cycle && !colors?.length;
+	useEffect(() => {
+		setRand(null);
+		if (!spin || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		setRand(randomSample());
+		const id = setInterval(() => setRand(randomSample()), 1200);
+		return () => clearInterval(id);
+	}, [spin]);
+	const s = (spin && rand) || fixed;
+	const box = useRef<HTMLDivElement>(null);
+	const [fit, setFit] = useState(scale);
+	const [boxW, setBoxW] = useState(0);
+	useEffect(() => {
+		const el = box.current;
+		if (!fill || !el) return;
+		// The box takes its parent's height; its width follows the figure's aspect ratio
+		const measure = () => {
+			const h = el.clientHeight;
+			setBoxW(Math.round((h * s.w) / s.h));
+			setFit(Math.max(1, Math.floor(h / s.h)));
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [fill, s.w, s.h]);
+	const img = <img src={s.url} alt="" draggable={false} width={s.w * (fill ? fit : scale)} height={s.h * (fill ? fit : scale)} className={cn("shrink-0 [image-rendering:pixelated]", fill && "absolute inset-0 m-auto", className)} />;
+	// The image is out of the layout, so the box height comes from its parent only
+	return fill ? (
+		<div ref={box} className="relative h-full" style={{ width: boxW }}>
+			{img}
+		</div>
+	) : (
+		img
+	);
+};
 export const Swatches: FC<{ colors: string[]; className?: string; size?: string }> = ({ colors, className, size = "h-2.5" }) => (
 	<span className={cn("flex overflow-hidden rounded-[3px]", size, className)}>
 		{colors.length ? colors.map((c, i) => <i key={`${c}-${i}`} className="h-full min-w-0 flex-1" style={{ background: c }} />) : <span className="text-muted-foreground text-[12px] leading-none">{t("No colors")}</span>}
@@ -119,6 +166,9 @@ const Editor: FC<{ start: Draft; fresh: boolean; onDone: (p: Draft | null) => vo
 				</button>
 				<input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} aria-label={t("Palette name")} className="border-input bg-well focus:border-primary/70 h-8 min-w-0 flex-1 rounded-md border px-2.5 text-[14px] font-semibold outline-none" />
 				<span className="text-muted-foreground font-mono text-[12.5px]">{t("{n} colors", { n: draft.colors.length })}</span>
+			</div>
+			<div className="bg-well flex justify-center rounded-md p-2">
+				<Sample colors={draft.colors} scale={3} />
 			</div>
 
 			<div role="listbox" aria-label={t("colors")} className="flex flex-wrap gap-1.5">
@@ -353,18 +403,24 @@ export const PaletteField: FC<{ disabled?: boolean; footer?: ReactNode }> = ({ d
 					{over === "ok" ? t("Drop to make a palette.") : t("You can drop only one palette file (.gpl · .hex) or one image.")}
 				</div>
 			) : null}
-			<ul role="listbox" aria-label={t("Palette")} className="flex flex-col">
-				<Row p={null} on={!cur} />
-				{own ? <Row p={own} on note={t("Only in this file")} /> : null}
-				{mine.length ? <Head>{t("My palettes")}</Head> : null}
-				{mine.map((p) => (
-					<Row key={p.id} p={p} on={cur?.id === p.id} />
-				))}
-				<Head>{t("Built-in")}</Head>
-				{builtin.map((p) => (
-					<Row key={p.id} p={p} on={cur?.id === p.id} />
-				))}
-			</ul>
+			<div className="flex items-stretch gap-3">
+				{/* One sample figure: picking a palette redraws it in that palette's colors */}
+				<figure title={cur ? t("Sample drawn with {name}", { name: cur.name }) : t("The agent picks the colors, so the sample shows random colors")} className="bg-well flex shrink-0 rounded-md p-1.5">
+					<Sample colors={cur?.colors ?? null} cycle fill />
+				</figure>
+				<ul role="listbox" aria-label={t("Palette")} className="flex min-w-0 flex-1 flex-col">
+					<Row p={null} on={!cur} />
+					{own ? <Row p={own} on note={t("Only in this file")} /> : null}
+					{mine.length ? <Head>{t("My palettes")}</Head> : null}
+					{mine.map((p) => (
+						<Row key={p.id} p={p} on={cur?.id === p.id} />
+					))}
+					<Head>{t("Built-in")}</Head>
+					{builtin.map((p) => (
+						<Row key={p.id} p={p} on={cur?.id === p.id} />
+					))}
+				</ul>
+			</div>
 			<div className="flex flex-wrap items-center gap-1.5">
 				<Btn onClick={() => open({ name: t("New palette"), colors: ["#1a1a1f", "#f2f2f2"] }, true)}>
 					<PlusIcon className="size-3.5" />

@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ArrowUpIcon, CircleAlertIcon, HistoryIcon, Loader2Icon, SparklesIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CircleAlertIcon, HistoryIcon, Loader2Icon, MapPinIcon, SparklesIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FC } from "react";
 import { useHost } from "./ctx";
 import type { Entry, Stage } from "./host";
@@ -81,6 +81,20 @@ export const RequestBar: FC = () => {
 					</div>
 				) : null}
 				<div className="flex items-end gap-1.5">
+					{start ? null : (
+						<button
+							type="button"
+							aria-pressed={snap.markOn}
+							disabled={!!snap.job}
+							title={`${t("Mark")} (M)`}
+							aria-label={t("Mark")}
+							onClick={() => host.toggleMark()}
+							className={cn("grid size-[30px] shrink-0 place-items-center rounded-md transition-colors disabled:opacity-35", snap.markOn ? "bg-pin/15 text-pin" : "text-muted-foreground enabled:hover:text-foreground enabled:hover:bg-white/8")}
+						>
+							<MapPinIcon className="size-4" />
+						</button>
+					)}
+					{start ? null : <span className="bg-primary/15 text-accent-foreground mb-[3px] block h-6 max-w-40 shrink-0 truncate rounded-full px-2 text-[12.5px] leading-6" title={t("Request target")}>{snap.doc.nodeName}</span>}
 					<textarea
 						ref={box}
 						id="composer-text"

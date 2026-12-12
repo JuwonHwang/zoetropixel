@@ -1,11 +1,12 @@
 // MCP: a connected agent drives the app in the user's seat. Rust (mcp.rs) forwards JSON-RPC received on 127.0.0.1 and it is answered here.
 // Tools take the same path as the user (chatHost · send): view (look · see) → choose (act) · talk (say) · mark (mark) → wait (wait)
+import { closeNode, openNode, selectNode } from "./graph.js";
 import { t } from "../i18n/i18n.js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
+import { S, METHODS, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
 import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, touch } from "./files.js";
-import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName } from "./flow.js";
+import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
 import { renderAll, addMark, layoutStage, setStage } from "./view.js";
 import { chatHost } from "./host.js";
 import { snapshot } from "./main.js";
@@ -13,6 +14,7 @@ import { forgetRecovery } from "./recovery.js";
 import { ENGINE_NAMES, withInstall } from "./agent.js";
 import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
 import * as io from "./io.js";
+import { rerender } from "./render-panel.js";
 import { framePos } from "./sheet.js";
 
 const VERSION = "0.1.0";
@@ -21,7 +23,7 @@ export let mcpPort = null;
 
 const INSTRUCTIONS = `Sprite studio: describe something in words and the in-app agent makes candidate images → a voxel model → directional animated sprites. You sit in the user's seat, talk with the in-app agent and make the choices.
 Loop: use look to see the current question, panel and available actions (asking is the verbatim text of the last question; trust panel and doc for current values) → answer with act (choose in the panel) or say (talk) → while a job runs, use wait until it finishes → use see to look at images and judge them.
-Steps: description (say) → setup form (palette · view angle · size, any order, then start) → pick a candidate image → review the voxel model (export directions · height) → pick animations → version (sprite sheet). After a version exists, send fixes with say (use mark to point at a spot if needed).
+Steps: description (say), optionally with reference images (refs.add) → plan (the agent fills palette · view angle · size · method · directions · motions from the description; anything you set first is kept) → candidate images (start), or the user's own image (image.add) → pick one and cands.choose: 3D model → motion poses → version (sprite sheet) in one job. After a version exists, send fixes with say (use mark to point at a spot if needed).
 The user sees the same conversation on screen; your messages are shown as "Connected agent". Each image or voxel job takes a few minutes and costs money.`;
 
 // ---------- Current state: what the user sees, as text ----------
@@ -44,24 +46,29 @@ function actionsOf(d) {
 			{ act: null, how: "say replaces the description" },
 			{ act: "palette.use", args: { id: "library palette id, or \"free\" (the agent picks the colors)" } },
 			{ act: "palette.make", args: { text: "the palette in words (e.g. \"dark forest 12 colors\")" }, how: "the agent makes a palette and selects it (about a minute)" },
-			{ act: "view.set", args: { preset: "side (side-scroller · 2 directions, left/right) | quarter (3/4 view 30° · 8 directions) | top (top-down 90° · 4 directions). Sets the view angle and directions together", turn: "for side: how far the profile is turned toward the front: 0 | 15 | 30", elev: "angle only, instead of preset (degrees, -90 to 90)" } },
+			{ act: "view.set", args: { preset: "side (side-scroller 0°) | quarter (3/4 view 30°) | top (top-down 90°). Sets only the view angle; directions are separate", turn: "for side: also sets the directions to the left/right pair turned this far toward the front: 0 | 15 | 30", elev: "angle only, instead of preset (degrees, -90 to 90)" } },
 			{ act: "size.set", args: { height: "height in px (8-256)" } },
+			{ act: "plan", how: "the agent reads the description (and reference images) and fills the settings; values you set by hand are kept (about a minute)" },
 			{ act: "start", how: "make candidate images with these settings (a few minutes)" },
+			{ act: "refs.add", args: { paths: "list of image file paths" }, how: "reference images that go with the description to the plan and the candidate images" },
 		);
-	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start making the voxel model from that candidate (a few minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
+	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "image.add", args: { path: "image file path" }, how: "the user's own image as a candidate, chosen at once" });
+	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
 	if (s === "voxel")
 		A.push(
-			{ act: "voxel.angles", args: { angles: "list of export direction angles (degrees). 0 = front, 90 = facing left, 180 = back. e.g. [0,45,90,135,180,225,270,315]" } },
 			{ act: "voxel.height", args: { height: "height in px. Only changes the value; a following voxel.approve refits the model to that height (a few minutes)" } },
-			{ act: "voxel.approve", how: "if the height changed, refit the voxels to it; otherwise confirm these directions and height and go next (animations)" },
+			{ act: "voxel.approve", how: "if the height changed, refit the voxels to it; otherwise confirm the model at this height and go next (animations · directions)" },
 			{ act: null, how: "send model fixes with say (point at a spot with mark on=voxel)" },
 		);
 	if (s === "sprite" || s === "done")
 		A.push(
-			{ act: "view.set", args: { preset: "side | quarter | top (changes view angle and directions together; used for the next version)", turn: "for side: 0 | 15 | 30" } },
+			{ act: "view.set", args: { preset: "side | quarter | top (changes only the view angle; used for the next version)", turn: "for side: also sets the left/right pair: 0 | 15 | 30" } },
+			{ act: "dirs.set", args: { angles: "list of export direction angles (degrees), any count with any view. 0 = front, 90 = facing left, 180 = back. e.g. [0,90,180,270]" } },
 			{ act: "sprite.anims", args: { anims: `list of animations; empty list = still image. Available: ${animIds(d).join(", ")}. For a new animation, describe it with say and the agent adds it to the model` } },
 			{ act: "sprite.make", how: s === "done" ? "make a new version with the current settings (a few minutes)" : "make the sprites (a few minutes)" },
+			...(s === "done" ? [{ act: "sprite.redraw", how: "draw a new version from the current model without the agent (seconds); fails if an animation has no poses yet" }] : []),
 		);
+	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "method.set", args: { method: '"voxel" (the model is made of cells) or "mesh" (the model is made of shapes: boxes, spheres, cylinders, capsules, lathed profiles, triangles)' } });
 	if (["setup", "voxel", "sprite", "done"].includes(s)) A.push({ act: "frame.set", args: { size: '"WxH" in px (e.g. "48x48"): every frame of every direction is exactly that size and poses outside it are cut off; "auto": each version fits its frame to the poses' } });
 	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" });
 	if (s === "busy") A.push({ act: null, how: "use wait until the job finishes" });
@@ -70,17 +77,31 @@ function actionsOf(d) {
 }
 function panelOf(d) {
 	const s = stepOf(d);
-	if (s === "setup") return { kind: "setup", brief: d.brief, palette: palInfo(d.palette) ?? "free", library: library().map(palInfo), elev: d.elev, view: viewName(d.elev), height: d.height };
+	if (s === "setup") return { kind: "setup", method: d.method ?? "voxel", brief: d.brief, palette: palInfo(d.palette) ?? "free", library: library().map(palInfo), elev: d.elev, view: viewName(d.elev), height: d.height };
 	if (s === "pick") return { kind: "cands", count: d.cands.length, cands: d.cands.map((i) => i + 1), suggest: d.suggest != null ? d.suggest + 1 : null, why: d.why || null, see: "see what=candidates" };
-	if (s === "voxel") return { kind: "voxel", height: d.height, elev: d.elev, angles: d.angles, parts: d.model?.parts.map((p) => p.name) ?? [], see: "see what=voxel" };
+	if (s === "voxel") return { kind: "voxel", method: d.method ?? "voxel", height: d.height, elev: d.elev, angles: d.angles, parts: d.model?.parts.map((p) => p.name) ?? [], see: "see what=voxel" };
 	if (s === "sprite" || s === "done") return { kind: "sprite", anims: d.anims, height: d.height, angles: d.angles };
 	return null;
 }
 const lastAsk = (d) => [...d.thread].reverse().find((e) => e.who === "agent")?.text ?? null;
+// The app's open dialog (it blocks the window until answered), as the user sees it
+const dialogInfo = () => (S.dialog ? { title: S.dialog.title, text: S.dialog.sub, buttons: S.dialog.buttons.filter((b) => !b.disabled?.()).map((b) => b.label), how: "answer with the dialog tool (button = one of these labels)" } : null);
+function dialogTool(a) {
+	const dl = S.dialog;
+	if (!dl) throw err("no dialog is open");
+	if (a.button == null) return dialogInfo();
+	const b = dl.buttons.find((x) => x.label === a.button);
+	if (!b) throw err(`no button "${a.button}". Buttons: ${dl.buttons.map((x) => x.label).join(" · ")}`);
+	if (b.disabled?.()) throw err(`"${a.button}" is disabled now`);
+	dl.done(b.value);
+	return { pressed: b.label, dialog: dialogInfo() };
+}
 function look(d, n = 8) {
-	if (!d) return { doc: null, how: "no file is open. Create one with docs op=new" };
+	const dialog = dialogInfo();
+	if (!d) return { doc: null, ...(dialog ? { dialog } : {}), how: dialog ? "a dialog is open: answer it with the dialog tool first" : "no file is open. Create one with docs op=new" };
 	const v = curVer(d);
 	return {
+		...(dialog ? { dialog } : {}),
 		doc: { id: d.id, name: d.path ? d.name : `${d.name} (unsaved)`, path: d.path ?? null, brief: d.brief || null, palette: palInfo(d.palette) ?? "free", view: viewName(d.elev), elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, versions: d.versions.map((x) => ({ n: x.n, note: x.note })), current: d.current, engine: { agent: withInstall(AGENT_LABEL)[effAgent(d)], image: effAgent(d) === "mock" ? "not used (mock uses sample images)" : withInstall(ENGINE_NAMES)[effEngine(d)] } },
 		step: stepOf(d),
 		busy: d.job ? { kind: d.job.kind, steps: d.job.steps.slice(-5).map((s) => s.label) } : null,
@@ -137,15 +158,33 @@ const ACTS = {
 		if (w < 8 || h < 8 || w > 512 || h > 512) throw err("width and height must be 8-512 px");
 		chatHost.set("cell", { w, h });
 	},
-	start: (d) => (need(d, ["setup"]), chatHost.create()),
+	"method.set": (d, a) => {
+		need(d, ["brief", "setup", "pick"]);
+		if (d.voxel) throw err("the 3D model already exists; the method is chosen before it is made");
+		if (!METHODS.includes(a.method)) throw err('method must be "voxel" or "mesh"');
+		chatHost.set("method", a.method);
+	},
+	start: (d) => (need(d, ["setup"]), startCands(d)),
+	plan: (d) => (need(d, ["brief", "setup", "pick"]), realPlan(d)),
+	"refs.add": async (d, a) => {
+		need(d, ["brief", "setup", "pick"]);
+		const ps = (a.paths ?? []).map(String);
+		if (!ps.length || ps.some((p) => !IMAGE_EXT.test(p))) throw err("paths must list image files (png, jpg, webp, gif, bmp)");
+		await addRefs(d, await Promise.all(ps.map(fileUrl)));
+	},
+	"image.add": async (d, a) => {
+		need(d, ["brief", "setup", "pick"]);
+		if (!IMAGE_EXT.test(String(a.path ?? ""))) throw err("path must be an image file (png, jpg, webp, gif, bmp)");
+		await addOwnImage(d, await fileUrl(String(a.path)));
+	},
 	"cands.choose": (d, a) => {
 		need(d, ["pick"]);
 		const i = Number(a.n) - 1;
 		if (!d.cands.includes(i)) throw err(`no candidate ${a.n}. Available candidates: ${d.cands.map((x) => x + 1).join(", ")}`);
 		chatHost.chooseCand(i);
 	},
-	"voxel.angles": (d, a) => {
-		need(d, ["voxel", "sprite", "done"]);
+	"dirs.set": (d, a) => {
+		need(d, ["sprite", "done"]);
 		const list = [...new Set((a.angles ?? []).map(Number).filter(Number.isFinite).map((x) => +(((x % 360) + 360) % 360).toFixed(1)))].sort((x, y) => x - y);
 		if (!list.length) throw err("angles needs at least one angle");
 		chatHost.set("angles", list);
@@ -162,6 +201,14 @@ const ACTS = {
 		renderAll();
 	},
 	"sprite.make": (d) => (need(d, ["sprite", "done"]), chatHost.makeSprite()),
+	// The app draws a new version from the current model; never runs the agent
+	"sprite.redraw": (d) => {
+		need(d, ["sprite", "done"]);
+		if (!d.model) throw err("no model yet");
+		const miss = d.anims.filter((a) => !d.model.anims?.[a]);
+		if (miss.length) throw err(`the model has no poses for ${miss.join(", ")}; sprite.make asks the agent for them`);
+		if (!rerender(d, "Redraw")) throw err("cannot redraw now (a task is running)");
+	},
 	"engine.set": (d, a) => {
 		if (d.job) throw err("cannot change while a job is running");
 		if ("agent" in a) {
@@ -193,6 +240,15 @@ function mark(d, a) {
 		if (!d.model) throw err("no voxel model");
 		const p = d.model.parts.find((x) => x.name === a.part);
 		if (!p) throw err(`no part ${a.part}. Available parts: ${d.model.parts.map((x) => x.name).join(", ")}`);
+		// mesh model: a point in part space (rest pose), not a cell
+		if (d.model.mesh) {
+			const P = (a.point ?? a.voxel ?? []).map(Number);
+			if (P.length !== 3 || P.some((q) => !isFinite(q))) throw err("a mesh model is marked at point: [x, y, z] (part space)");
+			const M = partMatrices(d.model).get(p.name);
+			const world = [M[0] * P[0] + M[1] * P[1] + M[2] * P[2] + M[3], M[4] * P[0] + M[5] * P[1] + M[6] * P[2] + M[7], M[8] * P[0] + M[9] * P[1] + M[10] * P[2] + M[11]];
+			const [x, y, z] = P;
+			return addMark(d, { kind: "voxel", part: p.name, point: P, world, label: t("Mesh · part {part} · point ({x}, {y}, {z})", { part: p.name, x, y, z }) + (a.note ? ` · ${a.note}` : "") });
+		}
 		const [x, y, z] = (a.voxel ?? []).map(Math.round);
 		const v = p.voxels.find((q) => q[0] === x && q[1] === y && q[2] === z);
 		if (!v) throw err(`part ${a.part} has no cell (${x}, ${y}, ${z})`);
@@ -238,7 +294,7 @@ function see(d, a) {
 		const scale = d.height / restHeight(d.model);
 		return angles.flatMap((ang) => {
 			const t = renderVoxel(d.model, { angle: ang, elev, scale, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
-			return [{ type: "text", text: `Voxel · ${ang}° · view ${elev}° · ${t.w}×${t.h}px (8x zoom)` }, pngPart(canvasUrl(t.w, t.h, t.data, 8))];
+			return [{ type: "text", text: `${d.model.mesh ? "Mesh" : "Voxel"} · ${ang}° · view ${elev}° · ${t.w}×${t.h}px (8x zoom)` }, pngPart(canvasUrl(t.w, t.h, t.data, 8))];
 		});
 	}
 	if (what === "sprite") {
@@ -349,6 +405,11 @@ async function windowShot(a = {}) {
 		if (!["image", "voxel", "anim"].includes(a.stage)) throw err("stage must be image · voxel · anim");
 		setStage(d, a.stage);
 	}
+	if (a.node !== undefined) {
+		if (!d) throw err("no open file");
+		if (a.node === null) closeNode(d);
+		else (a.open ? openNode : selectNode)(d, a.node);
+	}
 	if (a.side) {
 		if (!["settings", "history"].includes(a.side)) throw err("side must be settings · history");
 		S.sideTab = a.side === "history" ? "ver" : "agent";
@@ -361,6 +422,7 @@ async function windowShot(a = {}) {
 		await new Promise((r) => setTimeout(r, 150));
 	}
 	const info = layoutInfo();
+	if (S.dialog) info.dialog = dialogInfo();
 	const png = await invoke("capture_window").catch((e) => {
 		info.captureError = String(e);
 		return null;
@@ -373,12 +435,13 @@ const TOOLS = [
 	{ name: "look", description: "Current state: open file · step · the app agent's question · current panel · available actions (actions) · marks · recent conversation. Look first before doing anything.", inputSchema: { type: "object", properties: { messages: { type: "number", description: "how many recent messages (default 8)" } } } },
 	{ name: "act", description: "Choose in the panel (same as the user clicking a panel button). action and args are listed in look's actions.", inputSchema: { type: "object", properties: { action: { type: "string" }, args: { type: "object" } }, required: ["action"] } },
 	{ name: "say", description: "Talk to the app agent (same as the user typing in the chat). First the description of what to make, then fixes. Pending marks are sent along.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
-	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=voxel (part, voxel: [x,y,z]) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "voxel", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, part: { type: "string" }, voxel: { type: "array", items: { type: "number" } }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
+	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=voxel (part, voxel: [x,y,z]; a mesh model takes point: [x,y,z]) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "voxel", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, part: { type: "string" }, voxel: { type: "array", items: { type: "number" } }, point: { type: "array", items: { type: "number" } }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
 	{ name: "see", description: "View images. what=candidates (candidate images) · concept (reference image) · voxel (the voxel model at the given angles, rendered the same way as sprites) · sprite (the whole current version sheet, or only those frames enlarged when anim or dir is given).", inputSchema: { type: "object", properties: { what: { type: "string", enum: ["candidates", "concept", "voxel", "sprite"] }, angles: { type: "array", items: { type: "number" } }, elev: { type: "number" }, anim: { type: "string" }, dir: { type: "string", description: "s · sw · w · nw · n · ne · e · se" } }, required: ["what"] } },
 	{ name: "wait", description: "Wait until the app agent's job finishes (up to 300 seconds). When done, returns new messages and the next available actions. If not done, call again.", inputSchema: { type: "object", properties: { timeout_s: { type: "number" } } } },
 	{ name: "docs", description: "Files: op=list (open files) · new (new file; with brief, sends the description right away) · open (path) · switch (id) · save (path, required on first save).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "new", "open", "switch", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" } }, required: ["op"] } },
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
-	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, side: { type: "string", enum: ["settings", "history"] } } } },
+	{ name: "dialog", description: "The app's open dialog (for example the crash-recovery question at startup). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
+	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
 ];
 const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
 async function callTool(name, a = {}) {
@@ -421,6 +484,8 @@ async function callTool(name, a = {}) {
 				return json(look(doc()));
 			case "window":
 				return await windowShot(a);
+			case "dialog":
+				return json(dialogTool(a));
 		}
 		throw err(`unknown tool: ${name}`);
 	} finally {

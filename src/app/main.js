@@ -13,11 +13,12 @@ import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
 import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameMs, h, img, kbd, put, sheetOf } from "./state.js";
 import { FORMAT, FORMAT_VERSION, curVer, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
-import { exportDirs, say, shadingOf, stopJob } from "./flow.js";
-import { forgetRecovery, recoverSession, startAutosave } from "./recovery.js";
+import { exportDirs, promptAction, realBuild, runPromptAction, say, shadingOf, stopJob } from "./flow.js";
+import { forgetRecovery, recoverSession, recoveryIdle, startAutosave } from "./recovery.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
 import { canUndoVox, undoVoxel } from "./voxel-edit.js";
+import { closeNode, initBoardDrop } from "./graph.js";
 import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
@@ -27,6 +28,7 @@ export function dialog({ title, sub, body = [], buttons, wide = false, onEnter }
 	return new Promise((resolve) => {
 		const prev = document.activeElement;
 		const done = (v) => {
+			if (S.dialog?.done === done) S.dialog = null;
 			put($("#layer"));
 			$("#window").inert = false;
 			dialogClose = null;
@@ -42,6 +44,8 @@ export function dialog({ title, sub, body = [], buttons, wide = false, onEnter }
 			}
 		};
 		dialogClose = done;
+		// Open dialog for the MCP dialog tool: a connected agent reads it and presses a button by its label
+		S.dialog = { title, sub: sub ?? "", buttons, done };
 		addEventListener("keydown", key, true);
 		const btns = buttons.map((b) => {
 			const el = h("button", { type: "button", className: `${b.primary ? "primary" : ""}${b.danger ? " danger" : ""}${b.left ? " left" : ""}`, onclick: () => done(b.value) }, b.label);
@@ -70,7 +74,7 @@ export async function openFile() {
 // Save
 // extra: more top-level fields (recovery copies note which file they belong to)
 export function snapshot(d, extra = {}) {
-	const keep = ["workId", "autoName", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell"];
+	const keep = ["workId", "autoName", "method", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell", "refs", "mine", "plan", "src"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
 	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
 }
@@ -237,7 +241,7 @@ export async function closeDoc(d) {
 	}
 	const i = S.docs.indexOf(d);
 	S.docs.splice(i, 1);
-	forgetRecovery(d);
+	await forgetRecovery(d);
 	if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;
 	renderAll();
 }
@@ -262,6 +266,8 @@ export async function quit() {
 	}
 	S.closingAll = false;
 	S.quit = true;
+	// An autosave pass that was writing a closed file's copy removes it when it ends (see recovery.js)
+	await recoveryIdle();
 	await io.win.destroy();
 }
 
@@ -271,7 +277,7 @@ export function MENUS() {
 	return [
 		{ name: t("File"), items: [[t("New"), `${MOD}N`, newDoc], [t("Open…"), `${MOD}O`, openFile], ...(recent.length ? [["-"], ...recent.slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split(/[\\/]/).pop() }), "", () => openPath(p)])] : []), ["-"], [t("Save"), `${MOD}S`, () => save(d), !d || d.blank], [t("Save as…"), `⇧${MOD}S`, () => save(d, true), !d || d.blank], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
 		{ name: t("Edit"), edit: true, items: [[t("Clear all marks"), "", () => d && ((d.marks = []), renderAll()), !d?.marks.length], [t("Stop agent task"), "", () => stopJob(d), !d?.job]] },
-		{ name: t("View"), items: [[S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("Image"), "1", () => setStage(d, "image"), !d], [t("Voxel"), "2", () => setStage(d, "voxel"), !d], [t("Animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
+		{ name: t("View"), items: [[S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
 		{ name: t("Settings"), items: Object.entries(LANGS).map(([k, n]) => [`${k === lang ? "✓ " : "　"}${n}`, "", () => setLang(k)]) },
 		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys], ["-"], [t("Open log folder"), "", () => io.openLogDir().catch((err) => toast(t("Could not open the log folder: {err}", { err })))]] },
@@ -297,7 +303,7 @@ export function closeMenu(redraw = true) {
 	if (redraw) for (const b of document.querySelectorAll(".menu-btn")) b.setAttribute("aria-expanded", "false");
 }
 export function showKeys() {
-	const rows = [[`${MOD}N`, t("New")], [`${MOD}O`, t("Open")], [`${MOD}S`, t("Save")], [`⇧${MOD}S`, t("Save as")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · Voxel · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M · H · Z", t("Mark · Hand · Zoom")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [t("Alt + click"), t("Pick cell color (voxel editing)")], [`${MOD}Enter`, t("Send")]];
+	const rows = [[`${MOD}N`, t("New")], [`${MOD}O`, t("Open")], [`${MOD}S`, t("Save")], [`⇧${MOD}S`, t("Save as")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · Voxel · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [t("Alt + click"), t("Pick cell color (voxel editing)")], [`${MOD}Enter`, t("Send")]];
 	dialog({ title: t("Keyboard shortcuts"), body: [h("table", { className: "keys" }, ...rows.map(([k, what]) => h("tr", {}, h("td", {}, kbd(k)), h("td", {}, what))))], buttons: [{ label: t("Close"), value: null, primary: true }] });
 }
 
@@ -327,10 +333,16 @@ addEventListener("keydown", (e) => {
 	if (mod && k === "q") return e.preventDefault(), quit();
 	if (mod && k === "b" && d) return e.preventDefault(), toggleExplorer();
 	if (mod && k === "z" && !e.shiftKey && d && d.stage === "voxel" && canUndoVox(d) && !e.target.closest("input, textarea, .chat-root")) return e.preventDefault(), undoVoxel(d);
+	// The main button of the board: start from the chosen candidate, or the prompt's plan / draw step
+	if (mod && k === "enter" && d && !d.job && !e.target.closest("input, textarea, select, .chat-root")) {
+		if (d.phase === "pick" && !d.voxel && d.candSel != null) return e.preventDefault(), realBuild(d, d.candSel);
+		if (d.node === "prompt" && promptAction(d)) return e.preventDefault(), runPromptAction(d);
+	}
 	if (mod && k === "0" && d) return e.preventDefault(), fitView(d);
 	if (mod && (k === "=" || k === "+") && d) return e.preventDefault(), zoomBy(d, 1);
 	if (mod && k === "-" && d) return e.preventDefault(), zoomBy(d, -1);
 	if (mod || e.altKey || !d || e.target.closest("input, textarea, select, .chat-root")) return;
+	if (k === "escape" && d.focus) return e.preventDefault(), closeNode(d);
 	if (k === "1" || k === "2" || k === "3") return setStage(d, STAGES[+k - 1][0]);
 	// Space: hold and drag to pan; release without dragging to play/pause
 	if (k === " ") return e.preventDefault(), !e.repeat && ((S.space = true), (S.spaceUsed = false), $(".canvas-area")?.classList.add("space"));
@@ -345,7 +357,7 @@ addEventListener("keydown", (e) => {
 	}
 	if (k === "g") return (d.view.all = !d.view.all), renderAll();
 	if (k === "c") return (d.view.compare = !d.view.compare), renderAll();
-	if (k === "m" || k === "h" || k === "z") return toggleTool({ m: "mark", h: "hand", z: "zoom" }[k]);
+	if (k === "m") return toggleTool("mark");
 	if ("beai".includes(k) && k.length === 1 && d.model) return toggleTool({ b: "paint", e: "erase", a: "add", i: "pick" }[k]);
 	if (k === "?") return showKeys();
 });
@@ -437,6 +449,7 @@ async function pruneWork(alsoKeep = []) {
 	// Clean up work folders only once every file that may need one is known (including copies the user chose to restore later)
 	Promise.all([refreshFiles(), recoverSession().catch((err) => (console.error("Crash recovery failed", err), []))]).then(([, kept]) => pruneWork(kept));
 	startAutosave();
+	initBoardDrop();
 	await startMcp();
 	renderAll();
 })();

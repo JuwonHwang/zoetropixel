@@ -15,17 +15,16 @@ export const dirLabel = (a) => (norm(a) % 45 === 0 ? t(DIR_NAME[slotOf(a)]) : `$
 
 // View presets set elevation and the direction list together. Side view also turns the profiles toward the front by `turn`
 export const SIDE_TURNS = [0, 15, 30];
-export const VIEW_PRESETS = {
-	side: { elev: 0, angles: (turn) => [90 - turn, 270 + turn] },
-	quarter: { elev: 30, angles: () => [0, 45, 90, 135, 180, 225, 270, 315] },
-	top: { elev: 90, angles: () => [0, 90, 180, 270] },
-};
+// View presets set only the view angle. The directions are a separate setting (any count with any view)
+export const VIEW_PRESETS = { side: { elev: 0 }, quarter: { elev: 30 }, top: { elev: 90 } };
+// Side view's left/right pair, turned toward the front by turn degrees (a direction shortcut shown with the side preset)
+export const sidePair = (turn) => [90 - turn, 270 + turn];
 const sameSet = (a, b) => a.length === b.length && [...a].map(norm).sort((x, y) => x - y).join() === [...b].map(norm).sort((x, y) => x - y).join();
-// Which preset the current view and directions match. Docs set to 'Custom' stay custom even when values match
+// Which preset the current view angle matches. Docs set to 'Custom' stay custom even when values match
 export function presetOf(d) {
 	if (d.viewPreset === "custom") return { k: "custom" };
-	for (const turn of [d.sideTurn ?? 15, ...SIDE_TURNS]) if (d.elev === 0 && sameSet(d.angles, VIEW_PRESETS.side.angles(turn))) return { k: "side", turn };
-	for (const k of ["quarter", "top"]) if (d.elev === VIEW_PRESETS[k].elev && sameSet(d.angles, VIEW_PRESETS[k].angles())) return { k };
+	for (const k of ["side", "quarter", "top"])
+		if (d.elev === VIEW_PRESETS[k].elev) return k === "side" ? { k, turn: [d.sideTurn ?? 15, ...SIDE_TURNS].find((n) => sameSet(d.angles, sidePair(n))) ?? null } : { k };
 	return { k: "custom" };
 }
 export const ANIM_NAME = { idle: "Idle", walk: "Walk", run: "Run", attack: "Attack", hit: "Hit", down: "Down" };
@@ -44,9 +43,14 @@ const animMeta = (d, a) => d?.model?.anims?.[a]?.name ? d.model.anims[a] : (d?.a
 export const animLabel = (d, a) => animMeta(d, a)?.name ?? (ANIM_NAME[a] ? t(ANIM_NAME[a]) : a);
 export const animDesc = (d, a) => animMeta(d, a)?.desc || (ANIM_DESC[a] ? t(ANIM_DESC[a]) : "");
 // Selectable anims: what the model has, what the agent suggested for it, what the user added, and what is selected
-export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? {}), ...(d?.animSuggest ?? []).map((x) => x.id), ...Object.keys(d?.customAnims ?? {}), ...(d?.anims ?? [])])];
-export const STAGES = [["image", "Image"], ["voxel", "Voxel"], ["anim", "Animation"]];
+// Before a model exists the built-in motions are offered, so motions can be chosen while picking a candidate
+export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? (d?.voxel ? {} : ANIM_NAME)), ...(d?.animSuggest ?? []).map((x) => x.id), ...Object.keys(d?.customAnims ?? {}), ...(d?.anims ?? [])])];
+// Stage tabs: candidate images (2D) → 3D model → sprite animation (2D)
+export const STAGES = [["image", "2D image"], ["voxel", "3D model"], ["anim", "2D animation"]];
 export const STAGE_NAME = Object.fromEntries(STAGES);
+// 3D method: "voxel" (cells) or "mesh" (shapes made of triangles). Both use the same stages, renderer and 3D view
+export const METHODS = ["voxel", "mesh"];
+export const isMesh = (d) => d?.method === "mesh";
 export let HOME_DIR = ""; // Documents/ZoetroPixel (set at startup)
 export const setHomeDir = (p) => (HOME_DIR = p);
 export const GAME_DIR_KEY = "zoetropixel-game-dir";
@@ -89,6 +93,7 @@ export const sheetOf = (src) => ASSETS.get(src).meta;
 export function assetKeys(d) {
 	const keys = new Set(d.versions.flatMap((v) => (v.maps ? [v.src, `${v.src}:alb`, `${v.src}:nm`] : [v.src])));
 	for (const i of d.cands) keys.add(candKey(i, d));
+	for (const k of d.refs ?? []) keys.add(k);
 	return [...keys];
 }
 export function frameIndex(src, anim, dir, f) {

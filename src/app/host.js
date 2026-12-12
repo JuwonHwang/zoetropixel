@@ -2,13 +2,14 @@
 import * as io from "./io.js";
 import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { ASSETS, VIEW_PRESETS, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
+import { ASSETS, METHODS, isMesh, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
 import { claimBlank, curVer, prevVer, touch } from "./files.js";
 import { RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
 import { rendererName, rendererPart, rerender, revertRender, setPreset, shadingPart } from "./render-panel.js";
 import { anglesChanged, cellKey, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
-import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm } from "./flow.js";
-import { renderAll, setStage, side, voxInspector } from "./view.js";
+import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, rebuildModel, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, pickRefs } from "./flow.js";
+import { renderAll, setStage, side, toggleTool, voxInspector } from "./view.js";
+import { nodeName, selectNode, validNode } from "./graph.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
 import { DEFAULT_FPS, MAX_FRAMES, timingOf } from "./timing.js";
@@ -29,7 +30,7 @@ export function agentPanel() {
 export const chatSubs = new Set();
 export let chatSnap = null;
 // Anim pipeline: per stage, whether it differs from the current version · anims missing from the model (the agent must make them)
-const PIPE_NAME = { anim: "Animation", frames: "Frames", view: "View angle", cell: "Frame size", render: "Renderer", shade: "Shading" };
+const PIPE_NAME = { anim: "Animation", frames: "Frames", view: "View angle", dirs: "Directions", cell: "Frame size", render: "Renderer", shade: "Shading" };
 // What each animation in the model was made with (before frame overrides)
 const animBase = (d) => Object.fromEntries(Object.entries(d.model?.anims ?? {}).map(([k, a]) => [k, a.base ?? { frames: a.frames.length, fps: a.fps }]));
 const optOf = (style) => ({ ...RENDER_DEFAULTS, ...rendererOpt(style) });
@@ -40,7 +41,8 @@ function pipeState(d) {
 	const steps = {
 		anim: has && [...d.anims].sort().join() !== [...specAnims(d)].sort().join(),
 		frames: has && (spec.frames ?? "null") !== framesKey(d),
-		view: has && ((spec.elev != null && spec.elev !== d.elev) || anglesChanged(d)),
+		view: has && spec.elev != null && spec.elev !== d.elev,
+		dirs: has && anglesChanged(d),
 		cell: has && JSON.stringify(spec.cell ?? null) !== cellKey(d),
 		// Shading bands live in renderer settings but are edited in the shading stage, so count them there
 		render: has && JSON.stringify({ ...optOf(specStyle), bands: 0 }) !== JSON.stringify({ ...optOf(styleOf(d)), bands: 0 }),
@@ -48,6 +50,24 @@ function pipeState(d) {
 	};
 	const pending = has && redoList(d).includes("sprite");
 	return { steps, other: pending && !Object.values(steps).some(Boolean), pending, next: nextVer(d), shading: shadingOf(d), missing: d.model ? d.anims.filter((a) => !d.model.anims?.[a]) : [], inModel: Object.keys(d.model?.anims ?? {}) };
+}
+// The running job as a fixed list of parts (candidates · 3D model · motion poses · drawing), each done · running · waiting.
+// The job's own step lines mix app steps with the agent's progress lines, so the part is read from the job kind and the steps passed
+function jobPlan(d) {
+	const j = d.job;
+	const drew = j.steps.some((s) => s.label === t("Draw sprites"));
+	const row = (id, name, state) => ({ id, name: t(name), state });
+	if (j.kind === "plan") return [row("plan", "Plan", "run")];
+	if (j.kind === "build") {
+		const parts = [...(j.withPlan ? [["plan", "Plan"]] : []), ["model", "3D model"], ...(d.anims.length ? [["poses", "Motion poses"]] : []), ["draw", "Draw sprites"]];
+		const at = parts.findIndex(([id]) => id === j.part);
+		return parts.map(([id, name], i) => row(id, name, i < at ? "done" : i === at ? "run" : "wait"));
+	}
+	if (j.kind === "create") return [row("cands", "Candidate images", "run")];
+	if (j.kind === "voxel") return [row("model", "3D model", "run")];
+	if (j.kind === "anim") return [...(d.anims.length ? [row("poses", "Motion poses", drew ? "done" : "run")] : []), row("draw", "Draw sprites", drew ? "run" : "wait")];
+	if (j.kind === "feedback") return [row("fix", "Fix", drew ? "done" : "run"), row("draw", "Draw sprites", drew ? "run" : "wait")];
+	return null; // small side jobs (palette · motion suggestions) keep the settings on screen
 }
 export const chatHost = {
 	subscribe: (fn) => (chatSubs.add(fn), () => chatSubs.delete(fn)),
@@ -59,6 +79,8 @@ export const chatHost = {
 		send(d);
 	},
 	cancel: () => doc() && stopJob(doc()),
+	toggleMark: () => toggleTool("mark"),
+	selectNode: (id) => doc() && selectNode(doc(), id),
 	view: (n) => {
 		const d = doc();
 		if (!d.versions.some((v) => v.n === n)) return toast(t("v{n} was deleted.", { n }));
@@ -75,22 +97,26 @@ export const chatHost = {
 	set: (k, v) => {
 		const d = doc();
 		if (!d || d.job) return;
+		// The 3D method is chosen before the 3D model is made
+		if (k === "method" && (d.voxel || !METHODS.includes(v))) return;
 		// Remember the height the voxels were fitted to: changing height alone doesn't refit; the button below does
-		if (k === "height" && d.voxel && d.fitHeight == null) d.fitHeight = d.height;
+		if (k === "height" && d.voxel && d.fitHeight == null && !isMesh(d)) d.fitHeight = d.height;
 		d[k] = v;
+		markUser(d, k);
 		if (k === "angles") d.dirs = v.length;
 		if (k === "height" || k === "angles") d.spriteSet = true;
 		touch(d);
 		renderAll();
 	},
-	// View preset: changes view and directions together. custom only changes the label; values come from the sliders and voxel-stage directions
+	// View preset: changes only the view angle (custom only changes the label; the angle comes from the slider). With the
+	// side preset, turn picks the left/right direction pair turned that far toward the front
 	setViewPreset: (k, turn) => {
 		const d = doc();
 		if (!d || d.job) return;
 		d.viewPreset = k;
-		if (k === "side" && turn != null) d.sideTurn = turn;
 		const p = VIEW_PRESETS[k];
-		if (p) (d.elev = p.elev), (d.angles = p.angles(d.sideTurn ?? 15)), (d.dirs = d.angles.length), (d.spriteSet = true);
+		if (p) (d.elev = p.elev), markUser(d, "elev");
+		if (k === "side" && turn != null) (d.sideTurn = turn), (d.angles = sidePair(turn)), (d.dirs = 2), (d.spriteSet = true), markUser(d, "angles");
 		touch(d);
 		renderAll();
 	},
@@ -99,6 +125,7 @@ export const chatHost = {
 		if (!d || d.job) return;
 		const off = d.anims.includes(a);
 		d.anims = off ? d.anims.filter((x) => x !== a) : [...d.anims, a];
+		markUser(d, "anims");
 		// An added animation the model does not have yet goes away when unselected
 		if (off && d.customAnims?.[a] && !d.model?.anims?.[a]) delete d.customAnims[a];
 		touch(d);
@@ -118,6 +145,7 @@ export const chatHost = {
 		for (let n = 2; known(id); n++) id = `${base}_${n}`;
 		d.customAnims = { ...d.customAnims, [id]: { name, desc: desc.trim() } };
 		d.anims = [...d.anims, id];
+		markUser(d, "anims");
 		touch(d);
 		renderAll();
 	},
@@ -150,7 +178,7 @@ export const chatHost = {
 		d.frames = f.fps == null && !Object.keys(f.per).length ? null : f;
 		touch(d);
 		const want = JSON.stringify(d.frames);
-		buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null)
+		rebuildModel(d)
 			.then((m) => JSON.stringify(d.frames) === want && ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll()))
 			.catch((err) => toast(err.message ?? String(err)));
 		renderAll();
@@ -201,7 +229,13 @@ export const chatHost = {
 		d.candSel = i === d.concept ? null : i;
 		setStage(d, "image");
 	},
-	chooseCand: (i) => doc() && !doc().job && startVoxel(doc(), i),
+	chooseCand: (i) => doc() && !doc().job && realBuild(doc(), i),
+	plan: () => doc() && realPlan(doc()),
+	drawCands: () => doc() && startCands(doc()),
+	runPrompt: () => doc() && runPromptAction(doc()),
+	addOwnImage: () => pickOwnImage(doc()),
+	addRefs: () => pickRefs(doc()),
+	removeRef: (key) => doc() && removeRef(doc(), key),
 	approveVoxel: () => {
 		const d = doc();
 		if (!d || d.job || d.phase !== "voxel") return;
@@ -234,7 +268,7 @@ export const chatHost = {
 		const frames = JSON.parse(spec?.frames ?? "null");
 		if (JSON.stringify(frames) !== JSON.stringify(d.frames ?? null)) {
 			d.frames = frames;
-			buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null).then((m) => ((d._voxKeep = m), (d.model = m), renderAll()));
+			rebuildModel(d).then((m) => ((d._voxKeep = m), (d.model = m), renderAll()));
 		}
 		revertRender(d);
 	},
@@ -281,9 +315,10 @@ export const chatHost = {
 			const orig = BUILTIN_PALETTES.find((x) => x.id === p.id) ?? (d.palette && p.id === d.palette.id && p.colors.join() === d.palette.colors.join() ? d.palette : null);
 			d.palette = palCopy(orig ? { ...p, name: orig.name } : p);
 		}
+		markUser(d, "palette");
 		touch(d);
 		// Voxel colors are palette indices, so rebuild the model with the new palette (a few ms)
-		if (d.modelSrc) buildModelSrc(d.modelSrc, d.palette?.colors ?? [], null, d.frames ?? null).then((m) => ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll())).catch((err) => toast(t("Could not build the voxel model with the new palette: {err}", { err: err.message ?? err })));
+		if (d.modelSrc) rebuildModel(d).then((m) => ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll())).catch((err) => toast(t("Could not build the 3D model with the new palette: {err}", { err: err.message ?? err })));
 		renderAll();
 	},
 	savePalette: (p) => {
@@ -364,14 +399,23 @@ export function docVM(d) {
 		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }).map((f) => f.split("/").pop());
 		summary = `${files.join(" + ")} · ${sheetOf(ev.src).w}×${sheetOf(ev.src).h} · ${t("{n} frames", { n: frames })}`;
 	}
+	const node = validNode(d);
 	return {
 		created: !!d.created,
+		node,
+		nodeName: nodeName(d, node),
+		focus: d.focus ?? null,
 		setupStep: d.setupStep ?? null,
 		brief: d.brief ?? "",
+		refs: (d.refs ?? []).map((k) => ({ key: k, url: ASSETS.get(k)?.url ?? "" })),
+		mine: d.mine ?? [],
+		plan: d.plan ? { quotes: d.plan.quotes ?? [] } : null,
+		src: { ...d.src },
+		promptAction: promptAction(d),
 		phase: d.phase ?? null,
 		elev: d.elev,
 		viewPreset: presetOf(d).k,
-		sideTurn: presetOf(d).turn ?? d.sideTurn ?? 15,
+		sideTurn: presetOf(d).turn ?? null, // the left/right pair the directions match, if any
 		hasVersion: d.versions.length > 0,
 		suggest: d.suggest ?? null,
 		angles: d.angles,
@@ -405,6 +449,7 @@ export function docVM(d) {
 		sel: d.candSel ?? d.concept ?? d.cands[0] ?? null,
 		why: d.why,
 		voxel: !!d.voxel,
+		method: d.method ?? "voxel",
 		turn: DIRS[d.view.turn],
 		has3d: !!d.model,
 		versions: d.versions.map((x) => ({ n: x.n, note: verLabel(x) })),
@@ -422,13 +467,14 @@ export function chatPublish() {
 				id: d.id,
 				// Older files have setup messages without the auto mark: mark them here so the request bar skips them too
 				thread: d.thread.map((e) => (!e.auto && isAuto(e) ? { ...e, auto: true } : e)),
-				job: d.job ? { started: d.job.started, steps: [...d.job.steps], cancellable: !d.job.quick } : null,
+				job: d.job ? { started: d.job.started, steps: [...d.job.steps], cancellable: !d.job.quick, plan: jobPlan(d) } : null,
 				marks: [...d.marks],
 				target: d.target,
 				draft: d.draft,
 				hasVersion: d.versions.length > 0,
 				current: d.current,
-				placeholder: d.created ? t("What to change? Click the canvas to mark a spot") : t("What should we make?"),
+				markOn: S.tool === "mark",
+				placeholder: d.created ? t("What to change?") : t("What should we make?"),
 				library: library().map(shownPalette),
 				doc: docVM(d),
 			}

@@ -1,15 +1,15 @@
 import { cn } from "cn";
-import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon, ShuffleIcon } from "lucide-react";
+import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useHost } from "./ctx";
-import type { Dir, PanelKind, PipeStep, RedoKind, Stage } from "./host";
+import type { Dir, PanelKind, PipeStep, PlanKey, RedoKind, Stage } from "./host";
 import { t } from "./i18n";
 // timing.js has no type declarations (allowJs is off), so it is typed here
 // @ts-ignore
 import * as timingJs from "../app/timing.js";
 import { PaletteField } from "./palette-editor";
-import { DIR_VARIANTS, DirField, FrameSizeField, SIZE_VARIANTS, SizeField, VariantPick, ViewField, useVariant } from "./setup-fields";
+import { DirField, FrameSizeField, MethodField, SIZE_VARIANTS, SizeField, VariantPick, ViewField, useVariant } from "./setup-fields";
 
 // Tool panels the agent opens in the chat. Changes are reflected in the center canvas immediately.
 const PANEL: Record<PanelKind, { name: string; icon: LucideIcon }> = {
@@ -18,7 +18,7 @@ const PANEL: Record<PanelKind, { name: string; icon: LucideIcon }> = {
 	view: { name: "View angle", icon: EyeIcon },
 	size: { name: "Size", icon: RulerIcon },
 	cands: { name: "Candidate images", icon: ImagesIcon },
-	voxel: { name: "Voxel model", icon: BoxIcon },
+	voxel: { name: "3D model", icon: BoxIcon },
 	sprite: { name: "Sprite settings", icon: Grid3x3Icon },
 	anim: { name: "Animation", icon: FilmIcon },
 	export: { name: "Export", icon: UploadIcon },
@@ -82,11 +82,32 @@ const Chip: FC<{ on: boolean; onClick: () => void; disabled?: boolean; title?: s
 	</button>
 );
 
-const Primary: FC<{ onClick: () => void; disabled?: boolean; children: ReactNode }> = ({ onClick, disabled, children }) => (
-	<button type="button" onClick={onClick} disabled={disabled} className="bg-primary text-primary-foreground flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold shadow-sm transition-colors hover:bg-[#4590f5] disabled:opacity-35">
+const Primary: FC<{ onClick: () => void; disabled?: boolean; children: ReactNode; className?: string }> = ({ onClick, disabled, children, className }) => (
+	<button type="button" onClick={onClick} disabled={disabled} className={cn("bg-primary text-primary-foreground flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold shadow-sm transition-colors hover:bg-[#4590f5] disabled:opacity-35", className)}>
 		{children}
 	</button>
 );
+const Secondary: FC<{ onClick: () => void; disabled?: boolean; children: ReactNode; className?: string }> = ({ onClick, disabled, children, className }) => (
+	<button type="button" onClick={onClick} disabled={disabled} className={cn("border-input bg-well flex h-8 items-center justify-center gap-1.5 rounded-md border px-3 text-[13px] font-medium enabled:hover:bg-white/6 disabled:opacity-40", className)}>
+		{children}
+	</button>
+);
+// The shortcut of a panel's main button
+const MOD = /Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl+";
+const Kbd: FC = () => <kbd className="rounded border border-white/35 px-1 font-sans text-[10.5px] leading-4 font-medium">{MOD}↵</kbd>;
+// Where a planned setting came from: ✦ the plan read it from the prompt, ✎ changed by hand
+const SRC_MARK = { plan: ["✦", "Set from the prompt", "text-work-text"], user: ["✎", "Changed by you", "text-accent-foreground"] } as const;
+const Src: FC<{ k: PlanKey }> = ({ k }) => {
+	const { snap } = useHost();
+	const s = snap.doc.src[k];
+	if (!s) return null;
+	const [m, title, cls] = SRC_MARK[s];
+	return (
+		<span title={t(title)} aria-label={t(title)} className={cn("ms-1 text-[11px]", cls)}>
+			{m}
+		</span>
+	);
+};
 
 const IconBtn: FC<{ label: string; onClick: () => void; children: ReactNode; on?: boolean; className?: string }> = ({ label, onClick, children, on, className }) => (
 	<button type="button" aria-label={label} title={label} onClick={onClick} className={cn("text-muted-foreground hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors hover:bg-white/8", on && "bg-primary hover:bg-primary text-white hover:text-white", className)}>
@@ -163,64 +184,6 @@ const StartStep: FC<{ n: number; title: string; hint?: string; children: ReactNo
 		{children}
 	</section>
 );
-const StartForm: FC = () => {
-	const { host, snap } = useHost();
-	const d = snap.doc;
-	const busy = !!snap.job;
-	const [brief, setBrief] = useState(d.brief ?? "");
-	const [sizeV] = useVariant("size", "A");
-	const box = useRef<HTMLTextAreaElement>(null);
-	// Follow changes from elsewhere (a connected agent) unless the user is typing here
-	useEffect(() => {
-		if (document.activeElement !== box.current) setBrief(d.brief ?? "");
-	}, [d.brief]);
-	const put = (s: string) => (setBrief(s), host.setBrief(s));
-	return (
-		<div className="flex flex-col gap-3">
-			<header className="flex flex-col items-center gap-1 py-2 text-center">
-				<h2 className="text-[20px] font-semibold">{t("What should we make?")}</h2>
-			</header>
-			<StartStep n={1} title={t("Description")}>
-				<textarea
-					ref={box}
-					id="composer-text"
-					rows={2}
-					value={brief}
-					disabled={busy}
-					onChange={(e) => put(e.target.value)}
-					placeholder={t("Describe what to make")}
-					aria-label={t("Description")}
-					className="border-input bg-well placeholder:text-muted-foreground/70 focus:border-primary/70 min-h-16 rounded-md border px-2.5 py-2 text-[14px] leading-6"
-				/>
-				<div className="flex flex-wrap gap-1">
-					<Chip on={false} toggle={false} disabled={busy} title={t("Combines a random subject, setting and mood")} onClick={() => host.suggestBrief()}>
-						<ShuffleIcon className="size-3.5" />
-						{t("Random pick")}
-					</Chip>
-				</div>
-			</StartStep>
-			<StartStep n={2} title={t("Palette")}>
-				<PaletteField disabled={busy} />
-			</StartStep>
-			<StartStep n={3} title={t("View angle")}>
-				<ViewPresetField disabled={busy} />
-			</StartStep>
-			<StartStep n={4} title={t("Height")}>
-				<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
-			</StartStep>
-			<StartStep n={5} title={t("Frame size")}>
-				<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
-			</StartStep>
-			<div className="bg-background sticky bottom-0 py-2">
-				<Primary onClick={() => host.create()} disabled={busy || !brief.trim()}>
-					<SparklesIcon className="size-3.5" />
-					{brief.trim() ? t("Draw candidates") : t("Write a description first")}
-				</Primary>
-			</div>
-			<EngineRowFlat />
-		</div>
-	);
-};
 const EngineRowFlat: FC = () => (
 	<div className="px-3.5 pb-3.5">
 		<EngineRow />
@@ -244,6 +207,30 @@ const AddAnim: FC<{ disabled?: boolean }> = ({ disabled }) => {
 				{t("Add")}
 			</button>
 		</div>
+	);
+};
+
+// Motion chips (built-in · suggested · added) plus adding a new one. Used while picking a candidate and in the animation stage
+const AnimPicker: FC<{ disabled: boolean }> = ({ disabled }) => {
+	const { host, snap } = useHost();
+	const d = snap.doc;
+	return (
+		<>
+			<div className="flex flex-wrap gap-1">
+				{Object.entries(d.animNames).map(([k, n]) => (
+					<Chip key={k} on={d.anims.includes(k)} disabled={disabled} title={d.animDescs[k] || undefined} onClick={() => host.toggleAnim(k)}>
+						{n}
+					</Chip>
+				))}
+				{d.has3d ? (
+					<button type="button" disabled={disabled} onClick={() => host.suggestAnims()} title={t("The agent suggests motions that suit this model")} className="text-accent-foreground flex h-7 items-center gap-1 rounded-full px-2 text-[12.5px] font-semibold enabled:hover:underline disabled:opacity-40">
+						<SparklesIcon className="size-3.5" />
+						{Object.keys(d.animNames).length ? t("Suggest again") : t("Get suggestions")}
+					</button>
+				) : null}
+			</div>
+			<AddAnim disabled={disabled} />
+		</>
 	);
 };
 
@@ -301,20 +288,20 @@ const FramesField: FC = () => {
 	);
 };
 // Animation stage pipeline: animation → frames → view → renderer → shading → version. Run from the single bar below
-const PIPE: [PipeStep, string][] = [["anim", "Animation"], ["frames", "Frames"], ["view", "View angle"], ["cell", "Frame size"], ["render", "Renderer"], ["shade", "Shading"]];
+const PIPE: [PipeStep, string][] = [["anim", "Animation"], ["frames", "Frames"], ["view", "View angle"], ["dirs", "Directions"], ["cell", "Frame size"], ["render", "Renderer"], ["shade", "Shading"]];
 const SHADE_NAME = { none: "No shading", baked: "Painted shading", live: "Real-time lighting" };
 const PIPE_KEY = "zoetropixel-pipe-closed";
-// View presets set both elevation and the direction list. Custom uses the slider plus the voxel stage's directions
+// View presets set only the view angle. Custom uses the slider. Directions are set on their own (DirField)
 type ViewPreset = "side" | "quarter" | "top" | "custom";
 const PRESETS: [ViewPreset, string, string][] = [
-	["side", "Side view", "Seen from the side. Two directions, left and right; turning toward the front shows more of the face and front of the body."],
-	["quarter", "Quarter view", "Looks down at an angle. Eight directions."],
-	["top", "Top-down", "Looks straight down from above. Four directions."],
-	["custom", "Custom", "Set the view angle with the slider and the directions in the voxel stage."],
+	["side", "Side view", "Seen from the side (0°)."],
+	["quarter", "Quarter view", "Looks down at an angle (30°)."],
+	["top", "Top-down", "Looks straight down from above (90°)."],
+	["custom", "Custom", "Set the view angle with the slider."],
 ];
 const SIDE_TURNS = [0, 15, 30];
-const presetSummary = (d: { viewPreset: ViewPreset; sideTurn: number; elev: number; angles: number[] }) =>
-	d.viewPreset === "side" ? t("Side view · turned {n}°", { n: d.sideTurn }) : d.viewPreset === "custom" ? t("Custom · {e}° · {n} directions", { e: d.elev, n: d.angles.length }) : t(PRESETS.find((x) => x[0] === d.viewPreset)![1]);
+const presetSummary = (d: { viewPreset: ViewPreset; elev: number }) =>
+	d.viewPreset === "custom" ? t("Custom · {e}°", { e: d.elev }) : t(PRESETS.find((x) => x[0] === d.viewPreset)![1]);
 const ViewPresetField: FC<{ disabled?: boolean; compact?: boolean }> = ({ disabled, compact }) => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
@@ -330,10 +317,10 @@ const ViewPresetField: FC<{ disabled?: boolean; compact?: boolean }> = ({ disabl
 			</div>
 			{d.viewPreset === "side" ? (
 				<div className="flex items-center gap-2 text-[12.5px]">
-					<span className="text-muted-foreground shrink-0">{t("Toward front")}</span>
-					<div role="radiogroup" aria-label={t("Angle turned toward the front")} className="border-input flex flex-1 overflow-hidden rounded-md border">
+					<span className="text-muted-foreground shrink-0">{t("Left/right pair")}</span>
+					<div role="radiogroup" aria-label={t("Left/right directions turned toward the front")} className="border-input flex flex-1 overflow-hidden rounded-md border">
 						{SIDE_TURNS.map((n) => (
-							<button key={n} type="button" role="radio" aria-checked={d.sideTurn === n} disabled={disabled} onClick={() => host.setViewPreset("side", n)} className={cn("flex-1 py-0.5 font-mono tabular-nums", d.sideTurn === n ? "bg-primary/15 text-accent-foreground font-semibold" : "text-muted-foreground enabled:hover:text-foreground")}>
+							<button key={n} type="button" role="radio" aria-checked={d.sideTurn === n} disabled={disabled} onClick={() => host.setViewPreset("side", n)} title={t("Export only left and right, turned {n}° toward the front", { n })} className={cn("flex-1 py-0.5 font-mono tabular-nums", d.sideTurn === n ? "bg-primary/15 text-accent-foreground font-semibold" : "text-muted-foreground enabled:hover:text-foreground")}>
 								{n}°
 							</button>
 						))}
@@ -349,6 +336,7 @@ const Sprite: FC = () => {
 	const d = snap.doc;
 	const p = d.pipe;
 	const busy = !!snap.job;
+	const [dirV] = useVariant("dir", "A");
 	const [closed, setClosed] = useState<string[]>(() => JSON.parse(localStorage.getItem(PIPE_KEY) ?? "[]"));
 	const toggle = (k: string) => {
 		const next = closed.includes(k) ? closed.filter((x) => x !== k) : [...closed, k];
@@ -361,32 +349,19 @@ const Sprite: FC = () => {
 		anim: d.anims.length ? d.anims.map(animName).join(" · ") : t("Still image"),
 		frames: d.anims.length ? `${d.anims.map(frameOf).join(" · ")} ${t("Frames")}` : "–",
 		view: presetSummary(d),
+		dirs: t("{n} directions", { n: d.angles.length }),
 		cell: d.cell ? `${d.cell.w}×${d.cell.h}px` : d.frameSize ? `${t("Auto")} · ${d.frameSize.w}×${d.frameSize.h}px` : t("Auto"),
 		render: d.rendererName,
 		shade: t(SHADE_NAME[p.shading]),
 	};
 	const body: Record<PipeStep, ReactNode> = {
-		anim: (
-			<>
-				<div className="flex flex-wrap gap-1">
-					{Object.entries(d.animNames).map(([k, n]) => (
-						<Chip key={k} on={d.anims.includes(k)} disabled={busy} title={d.animDescs[k] || undefined} onClick={() => host.toggleAnim(k)}>
-							{n}
-						</Chip>
-					))}
-					<button type="button" disabled={busy || !d.has3d} onClick={() => host.suggestAnims()} title={t("The agent suggests motions that suit this model")} className="text-accent-foreground flex h-7 items-center gap-1 rounded-full px-2 text-[12.5px] font-semibold enabled:hover:underline disabled:opacity-40">
-						<SparklesIcon className="size-3.5" />
-						{Object.keys(d.animNames).length ? t("Suggest again") : t("Get suggestions")}
-					</button>
-				</div>
-				<AddAnim disabled={busy} />
-			</>
-		),
+		anim: <AnimPicker disabled={busy} />,
 		frames: <FramesField />,
 		view: <ViewPresetField disabled={busy} compact />,
+		dirs: <DirField angles={d.angles} disabled={busy} onChange={(a) => host.set("angles", a)} variant={dirV} />,
 		cell: <FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />,
-		render: d.has3d ? <AppPart part="renderer" /> : <p className="text-muted-foreground text-[12px]">{t("A voxel model is needed to change this.")}</p>,
-		shade: d.has3d ? <AppPart part="shading" /> : <p className="text-muted-foreground text-[12px]">{t("A voxel model is needed to change this.")}</p>,
+		render: d.has3d ? <AppPart part="renderer" /> : <p className="text-muted-foreground text-[12px]">{t("A 3D model is needed to change this.")}</p>,
+		shade: d.has3d ? <AppPart part="shading" /> : <p className="text-muted-foreground text-[12px]">{t("A 3D model is needed to change this.")}</p>,
 	};
 	const changed = PIPE.filter(([k]) => p.steps[k]).map(([, n]) => t(n));
 	const plan: ReactNode[] = [];
@@ -407,7 +382,7 @@ const Sprite: FC = () => {
 	return (
 		<Dense.Provider value={true}>
 			<div className="flex flex-col">
-				<p className="text-muted-foreground mb-2 text-[12px]">{t("Height {h}px · {n} directions (set in the voxel stage)", { h: d.height, n: d.angles.length })}</p>
+				<p className="text-muted-foreground mb-2 text-[12px]">{t("Height {h}px (set in the 3D model stage)", { h: d.height })}</p>
 				<ol className="flex flex-col">
 					{PIPE.map(([k, n], i) => {
 						const on = p.steps[k], open = !closed.includes(k);
@@ -488,17 +463,22 @@ const Cands: FC = () => {
 						<button key={`cand-${c.i}`} type="button" role="option" aria-selected={on} title={t("View candidate {n}", { n: c.i + 1 })} onClick={() => host.pickCand(c.i)} className={cn("relative aspect-square overflow-hidden rounded-md border-2 transition-colors", on ? "border-primary" : "border-transparent hover:border-[#4a4d57]")}>
 							<img src={c.url} alt={t("Candidate {n}", { n: c.i + 1 })} className="size-full object-cover [image-rendering:pixelated]" draggable={false} />
 							<span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 font-mono text-[11px] font-bold text-white">{c.i + 1}</span>
-							{c.i === d.concept ? <span className="bg-ok absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-[#0d2a14]">{t("Reference")}</span> : d.concept === null && c.i === d.suggest ? <span className="bg-work absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-[#2a1405]">{t("Recommended")}</span> : null}
+							{c.i === d.concept ? <span className="bg-ok absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-[#0d2a14]">{t("Reference")}</span> : d.concept === null && c.i === d.suggest ? <span className="bg-work absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-[#2a1405]">{t("Recommended")}</span> : d.mine.includes(c.i) ? <span className="absolute inset-x-0 bottom-0 bg-black/75 text-center text-[11px] font-medium text-white">{t("My image")}</span> : null}
 						</button>
 					);
 				})}
+				{d.voxel ? null : (
+					<button type="button" onClick={() => host.addOwnImage()} disabled={!!snap.job} title={t("Add my image")} aria-label={t("Add my image")} className="text-muted-foreground enabled:hover:text-foreground grid aspect-square place-items-center rounded-md border border-dashed border-[#3b3e47] enabled:hover:bg-white/5 disabled:opacity-40">
+						<PlusIcon className="size-4" />
+					</button>
+				)}
 			</div>
-			{d.phase === "pick" && d.sel !== null && !snap.job ? (
-				<Primary onClick={() => host.chooseCand(d.sel!)}>
-					<BoxIcon className="size-3.5" />
-					{t("Make voxel from candidate {n}", { n: d.sel + 1 })}
-				</Primary>
-			) : null}
+			{d.voxel ? null : (
+				<Secondary onClick={() => host.drawCands()} disabled={!!snap.job || !d.brief.trim()}>
+					<ImagesIcon className="size-3.5" />
+					{d.cands.length ? t("Draw more candidates") : t("Draw candidates")}
+				</Secondary>
+			)}
 			{d.phase !== "pick" && d.sel !== null && d.concept !== null && d.sel !== d.concept ? (
 				<Primary onClick={() => host.chooseCand(d.sel!)} disabled={!!snap.job}>
 					{t("Remake from this candidate")}
@@ -514,14 +494,10 @@ const Voxel: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	const [sizeV, setSizeV] = useVariant("size", "A");
-	const [dirV, setDirV] = useVariant("dir", "A");
-	if (!d.voxel) return <p className="text-muted-foreground text-[13px]">{t("Making the voxel model.")}</p>;
+	if (!d.voxel) return <p className="text-muted-foreground text-[13px]">{t("Making the 3D model.")}</p>;
 	const i = DIRS.indexOf(d.turn);
 	const busy = !!snap.job;
 	const picking = d.phase === "voxel";
-	// Turntable's 8 directions go in 45° steps from 0° (front)
-	const turnAngle = i * 45;
-	const inSet = d.angles.includes(turnAngle);
 	return (
 		<>
 		{d.has3d ? null : (
@@ -535,25 +511,10 @@ const Voxel: FC = () => {
 			</IconBtn>
 			<span className="text-muted-foreground text-[13px]">{t("Direction: {dir}", { dir: d.dirNames[d.turn] })}</span>
 			<span className="grow" />
-			{picking ? (
-				<button
-					type="button"
-					aria-pressed={inSet}
-					disabled={busy}
-					onClick={() => host.toggleAngle(turnAngle)}
-					className={cn("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors disabled:opacity-40", inSet ? "border-primary bg-primary/15 text-foreground" : "border-input bg-well hover:bg-white/6")}
-				>
-					{inSet ? <CheckIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
-					{inSet ? t("Output direction") : t("Add this direction")}
-				</button>
-			) : null}
 		</div>
 		)}
 		{picking ? (
 			<>
-				<Field label={t("Output directions")} extra={<VariantPick value={dirV} onPick={setDirV} items={DIR_VARIANTS} />}>
-					<DirField angles={d.angles} disabled={busy} onChange={(a) => host.set("angles", a)} variant={dirV} />
-				</Field>
 				<Field label={t("Height")} extra={<VariantPick value={sizeV} onPick={setSizeV} items={SIZE_VARIANTS} />}>
 					<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
 				</Field>
@@ -568,7 +529,7 @@ const Voxel: FC = () => {
 				) : (
 					<Primary onClick={() => host.approveVoxel()} disabled={busy}>
 						<FilmIcon className="size-3.5" />
-						{t("Use these directions")} ({t("{n} directions", { n: d.angles.length })} · {d.height}px)
+						{t("Use this model")} ({d.height}px)
 					</Primary>
 				)}
 			</>
@@ -812,7 +773,6 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 	return <B />;
 };
 // ---------- Inspector (left column): collapsible panels for the current stage ----------
-const STAGE_PANELS: Record<Stage, PanelKind[]> = { image: ["palette", "view", "size", "cands"], voxel: ["voxel"], anim: [] };
 // Parts rendered by the app (DOM): render settings and voxel editing. Remounted on every state change
 const AppPart: FC<{ part: "renderer" | "shading" | "voxedit" }> = ({ part }) => {
 	const { host, snap } = useHost();
@@ -825,9 +785,9 @@ const AppPart: FC<{ part: "renderer" | "shading" | "voxedit" }> = ({ part }) => 
 // Section header: collapse arrow, icon, name. Collapsed state is remembered by the app
 // redo: if changing this section's settings requires rebuilding a stage, show a rebuild button in the header
 type Redo = { label: string; run: () => void; disabled: boolean };
-const InspSection: FC<{ id: string; title: string; icon: LucideIcon; redo?: Redo | null; children: ReactNode }> = ({ id, title, icon: Icon, redo, children }) => {
+const InspSection: FC<{ id: string; title: string; icon: LucideIcon; redo?: Redo | null; closed?: boolean; children: ReactNode }> = ({ id, title, icon: Icon, redo, closed, children }) => {
 	const key = `zoetropixel-insp-${id}`;
-	const [open, setOpen] = useState(() => localStorage.getItem(key) !== "0");
+	const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (closed ? "0" : "1")) !== "0");
 	const toggle = () => (localStorage.setItem(key, open ? "0" : "1"), setOpen(!open));
 	return (
 		<section className="border-b border-[#2a2c33]">
@@ -848,10 +808,64 @@ const InspSection: FC<{ id: string; title: string; icon: LucideIcon; redo?: Redo
 		</section>
 	);
 };
-// While working, the whole inspector is inert; progress and stop are in the request bar
+// The one action of the candidate step, pinned under the panel
+const PickFooter: FC = () => {
+	const { host, snap } = useHost();
+	const d = snap.doc;
+	if (!(d.phase === "pick" && !d.voxel && d.sel !== null)) return null;
+	return (
+		<div className="sticky bottom-0 mt-auto flex flex-col border-t border-[#2a2c33] bg-[#23252b] p-3">
+			<Primary onClick={() => host.chooseCand(d.sel!)} disabled={!!snap.job}>
+				<FilmIcon className="size-3.5" />
+				{t("Start")}
+				<Kbd />
+			</Primary>
+		</div>
+	);
+};
+// While working, the panel shows the job's parts and a stop button instead of the settings
+const JobPanel: FC = () => {
+	const { host, snap } = useHost();
+	const job = snap.job!;
+	if (!job.plan) return null;
+	return (
+		<div className="flex flex-1 flex-col">
+			<ol aria-label={t("Progress")} className="flex flex-col gap-3 px-3 pt-3 pb-3.5">
+				{job.plan.map((p) => (
+					<li key={p.id} aria-current={p.state === "run" ? "step" : undefined} className="flex items-center gap-2.5 text-[13px]">
+						{p.state === "done" ? (
+							<span className="bg-ok/15 text-ok grid size-5 shrink-0 place-items-center rounded-full">
+								<CheckIcon className="size-3" />
+							</span>
+						) : p.state === "run" ? (
+							<Loader2Icon className="text-work size-5 shrink-0 animate-spin" />
+						) : (
+							<span className="size-5 shrink-0 rounded-full border border-[#3b3e47]" />
+						)}
+						<span className={cn("min-w-0 flex-1 truncate font-semibold", p.state === "wait" && "text-muted-foreground font-normal")}>{p.name}</span>
+					</li>
+				))}
+			</ol>
+			{job.cancellable ? (
+				<div className="sticky bottom-0 mt-auto border-t border-[#2a2c33] bg-[#23252b] p-3">
+					<button type="button" onClick={() => host.cancel()} className="border-input bg-well flex h-8 w-full items-center justify-center rounded-md border text-[13px] font-medium hover:bg-white/6">
+						{t("Stop")}
+					</button>
+				</div>
+			) : null}
+		</div>
+	);
+};
 export const Inspector: FC = () => {
 	const { snap } = useHost();
-	if (!snap.job) return <InspectorBody />;
+	if (snap.job?.plan) return <JobPanel />;
+	if (!snap.job)
+		return (
+			<div className="flex flex-1 flex-col">
+				<InspectorBody />
+				{snap.doc.node === "prompt" ? <PromptFooter /> : <PickFooter />}
+			</div>
+		);
 	return (
 		<div className="flex flex-col">
 			<p role="status" className="text-muted-foreground border-b border-[#2a2c33] px-3 py-2 text-[12px]">{t("You can change settings again when it finishes.")}</p>
@@ -861,6 +875,7 @@ export const Inspector: FC = () => {
 		</div>
 	);
 };
+// The settings of the selected node of the pipeline board
 const InspectorBody: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
@@ -871,39 +886,167 @@ const InspectorBody: FC = () => {
 		const r = d.redo.find((x) => REDO_FOR[x].includes(k));
 		return r ? { label: redoLabel[r], run: () => host.redo(r), disabled: busy } : null;
 	};
-	if (!d.created) return <StartForm />;
-	const kinds = STAGE_PANELS[d.stage].filter((k) => d.reached.includes(k));
-	// The animation stage is a single pipeline (the run bar handles rebuilding)
-	const pipe = d.stage === "anim" && d.has3d;
-	const voxedit = d.stage === "voxel" && d.has3d;
-	// On the start screen nothing shows until the first setting is asked
-	if (!kinds.length && !pipe && !voxedit && !(d.stage === "image" && d.brief)) return !d.created ? null : <p className="text-muted-foreground p-3 text-[12.5px]">{t("This step has no settings yet. They appear here as the work goes on.")}</p>;
-	if (pipe)
-		return (
-			<div className="px-3 pt-3 pb-3.5 text-[13px]">
-				<Sprite />
-			</div>
-		);
 	const section = (k: PanelKind) => (
 		<InspSection key={k} id={k} title={t(PANEL[k].name)} icon={PANEL[k].icon} redo={redoFor(k)}>
 			<ReBody kind={k} />
 		</InspSection>
 	);
-	return (
-		<Dense.Provider value={true}>
-			<div className="flex flex-col text-[13px]">
-				{d.stage === "image" && d.brief ? (
-					<InspSection id="brief" title={t("Description")} icon={FileTextIcon}>
-						<p className="selectable text-[13px] leading-relaxed break-words whitespace-pre-wrap">{d.brief}</p>
-					</InspSection>
-				) : null}
-				{voxedit ? (
+	const n = d.node;
+	const anim = n.startsWith("anim:") ? n.slice(5) : null;
+	let body: ReactNode;
+	if (n === "prompt") body = <PromptNode />;
+	else if (n === "style") body = (["palette", "view", "size"] as PanelKind[]).map(section);
+	else if (n === "cands") body = section("cands");
+	else if (n === "model")
+		body = (
+			<>
+				{d.has3d && d.method !== "mesh" ? (
 					<InspSection id="voxedit" title={t("Voxel editing")} icon={BoxIcon}>
 						<AppPart part="voxedit" />
 					</InspSection>
 				) : null}
-				{kinds.map(section)}
+				{d.voxel ? section("voxel") : null}
+				<InspSection id="model-method" title={t("3D method")} icon={BoxIcon}>
+					<MethodField value={d.method} disabled={busy || d.voxel} onChange={(v) => host.set("method", v)} />
+				</InspSection>
+			</>
+		);
+	else if (anim) body = <AnimNode a={anim} />;
+	else if (n === "anims")
+		body = (
+			<InspSection id="pick-anims" title={t("Motions")} icon={FilmIcon}>
+				<AnimPicker disabled={busy} />
+			</InspSection>
+		);
+	else if (d.has3d)
+		body = (
+			<div className="px-3 pt-3 pb-3.5 text-[13px]">
+				<Sprite />
 			</div>
+		);
+	else
+		body = (
+			<>
+				<InspSection id="pick-dirs" title={t("Directions")} icon={CompassIcon}>
+					<DirField angles={d.angles} disabled={busy} onChange={(a) => host.set("angles", a)} variant="A" />
+				</InspSection>
+				<InspSection id="pick-more" title={t("Other settings")} icon={SlidersHorizontalIcon}>
+					<Field label={t("Frame size")}>
+						<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
+					</Field>
+					<Field label={t("Frames")}>
+						<FramesField />
+					</Field>
+				</InspSection>
+			</>
+		);
+	return (
+		<Dense.Provider value={true}>
+			<div className="flex flex-col text-[13px]">{body}</div>
 		</Dense.Provider>
+	);
+};
+// One motion node: what the motion is, its timing, and removing it
+const AnimNode: FC<{ a: string }> = ({ a }) => {
+	const { host, snap } = useHost();
+	const d = snap.doc;
+	const busy = !!snap.job;
+	const x = timingOf(d.frames, a),
+		o = d.frames.per[a] ?? {},
+		name = d.animNames[a] ?? a;
+	const r2 = (v: number | null) => (v == null ? t("Auto") : String(Math.round(v * 100) / 100));
+	return (
+		<>
+			<InspSection id="anim-desc" title={t("Motion description")} icon={FileTextIcon}>
+				<p className="selectable text-[13px] leading-relaxed break-words whitespace-pre-wrap">{d.animDescs[a] || "–"}</p>
+			</InspSection>
+			<InspSection id="anim-timing" title={t("Timing")} icon={FilmIcon}>
+				<Field label={t("Time (s)")}>
+					<NumBox value={o.sec ?? null} step={0.05} placeholder={r2(x.sec)} label={t("{anim} cycle time (s)", { anim: name })} disabled={busy} onSet={(v) => host.setTiming(a, "sec", v)} />
+				</Field>
+				<Field label="FPS">
+					<NumBox value={o.fps ?? null} placeholder={r2(x.fps)} label={t("{anim} FPS", { anim: name })} disabled={busy} onSet={(v) => host.setTiming(a, "fps", v)} />
+				</Field>
+				<Field label={t("Frames")}>
+					<NumBox value={o.sec != null ? x.n : null} placeholder={x.n == null ? t("Auto") : String(x.n)} label={t("{anim} frame count", { anim: name })} disabled={busy} onSet={(v) => host.setTiming(a, "frames", v)} />
+				</Field>
+			</InspSection>
+			<div className="p-3">
+				<button type="button" disabled={busy} onClick={() => host.toggleAnim(a)} className="border-input bg-well flex h-8 w-full items-center justify-center rounded-md border text-[13px] font-medium hover:bg-white/6 disabled:opacity-40">
+					{t("Remove this motion")}
+				</button>
+			</div>
+		</>
+	);
+};
+
+// Prompt node: the plan the agent made from the prompt, the settings of steps that have no node yet, and the engines
+const PRESET_NAME: Record<string, string> = { side: "Side view", quarter: "Quarter view", top: "Top-down", custom: "Custom" };
+const PromptNode: FC = () => {
+	const { host, snap } = useHost();
+	const d = snap.doc;
+	const busy = !!snap.job;
+	const row = (label: string, value: string, k: PlanKey) => (
+		<button type="button" onClick={() => host.selectNode("style")} className="grid h-6 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-x-2 rounded text-left hover:bg-white/5">
+			<span className="text-muted-foreground text-[12px]">{label}</span>
+			<span className="truncate text-[13px]">{value}</span>
+			<Src k={k} />
+		</button>
+	);
+	return (
+		<>
+			{d.plan ? (
+				<InspSection id="plan" title={t("Plan")} icon={SparklesIcon}>
+					{row(t("Palette"), d.palette ? d.palette.name : t("Agent picks"), "palette")}
+					{row(t("View angle"), d.viewPreset === "custom" ? `${d.elev}°` : `${t(PRESET_NAME[d.viewPreset] ?? "Custom")} ${d.elev}°`, "elev")}
+					{row(t("Height"), `${d.height}px`, "height")}
+					<Field label={t("3D method")} extra={<Src k="method" />}>
+						<MethodField value={d.method} disabled={busy || d.voxel} onChange={(v) => host.set("method", v)} />
+					</Field>
+					{/* Wide fields: label above, full width */}
+					<Dense.Provider value={false}>
+						<Field label={t("Directions")} extra={<Src k="angles" />}>
+							<DirField angles={d.angles} disabled={busy} onChange={(a) => host.set("angles", a)} variant="A" />
+						</Field>
+						<Field label={t("Motions")} extra={<Src k="anims" />}>
+							<AnimPicker disabled={busy} />
+						</Field>
+					</Dense.Provider>
+				</InspSection>
+			) : null}
+			<EngineRowFlat />
+		</>
+	);
+};
+const PromptFooter: FC = () => {
+	const { host, snap } = useHost();
+	const d = snap.doc;
+	const busy = !!snap.job;
+	if (d.voxel) return null;
+	return (
+		<div className="sticky bottom-0 mt-auto flex gap-2 border-t border-[#2a2c33] bg-[#23252b] p-3">
+			{d.plan ? (
+				<Secondary onClick={() => host.plan()} disabled={busy} className="flex-1">
+					{t("Plan again")}
+				</Secondary>
+			) : (
+				<Secondary onClick={() => host.addOwnImage()} disabled={busy} className="flex-1">
+					{t("My image")}
+				</Secondary>
+			)}
+			{!d.plan ? (
+				<Primary onClick={() => host.plan()} disabled={busy || d.promptAction !== "plan"} className="flex-[2]">
+					<SparklesIcon className="size-3.5" />
+					{t("Make a plan")}
+					<Kbd />
+				</Primary>
+			) : d.promptAction === "cands" ? (
+				<Primary onClick={() => host.drawCands()} disabled={busy} className="flex-[2]">
+					<ImagesIcon className="size-3.5" />
+					{t("Draw candidates")}
+					<Kbd />
+				</Primary>
+			) : null}
+		</div>
 	);
 };
