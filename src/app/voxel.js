@@ -311,6 +311,10 @@ function bounds(m, cam, pose) {
 	return { lo, hi };
 }
 
+// How many cells tall a voxel model is made for a sprite height in px: at least 64, so small sprites are drawn
+// from a finer model (a 32-cell model drawn at 32px turns eyes and mouths into single pixels or loses them)
+export const MIN_MODEL_CELLS = 64;
+export const modelCells = (height) => Math.max(MIN_MODEL_CELLS, Math.round(height));
 // rest-pose height in cells, used to scale sprites to a target height
 export function restHeight(m) {
 	let lo = Infinity, hi = -Infinity;

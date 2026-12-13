@@ -25,7 +25,7 @@ The window shows these steps on one board of nodes: prompt and style, candidates
 
 The 3D model node chooses how the model is made. The method cannot change once the model exists.
 
-- **Voxel** (default). The agent builds `model.mjs` from cells. You can edit cells by hand in the 3D view.
+- **Voxel** (default). The agent builds `model.mjs` from cells. You can edit cells by hand in the 3D view. The model is at least 64 cells tall (64 cells for any sprite up to 64px, otherwise as many cells as pixels), and the renderer scales it to the sprite height. A 32-cell model drawn at 32px turns eyes and mouths into single pixels; the same character built with 64 cells keeps them at 32px. Changing the sprite height rebuilds the voxels only when the cell count changes.
 - **Mesh.** The agent builds `model.mjs` from shapes made of triangles: boxes, ellipsoids, cylinders and cones, capsules (limbs between two points), lathed profiles, and polygons it lists itself. Shapes take any coordinates and rotations, so curves, slopes and thin parts keep their shape at any sprite height. Cells cannot be edited by hand, and the height refit does not apply: the model is scaled to the sprite height.
 
 Both methods share the parts, pivots, poses, 3D view, renderer, shading settings and fixed frame size. The renderer draws a mesh model by rasterizing its triangles at the same sample points it casts voxel rays through, with normals interpolated across each triangle. The "darken crevices" option reads voxel cells and has no effect on a mesh model.

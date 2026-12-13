@@ -56,8 +56,8 @@ function actionsOf(d) {
 	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
 	if (s === "voxel")
 		A.push(
-			{ act: "voxel.height", args: { height: "height in px. Only changes the value; a following voxel.approve refits the model to that height (a few minutes)" } },
-			{ act: "voxel.approve", how: "if the height changed, refit the voxels to it; otherwise confirm the model at this height and go next (animations · directions)" },
+			{ act: "voxel.height", args: { height: "sprite height in px. Only changes the value. The voxel model is max(64, height) cells tall, so a following voxel.approve rebuilds it only when that number changes (a few minutes); heights up to 64px share one model" } },
+			{ act: "voxel.approve", how: "if the height change needs a different cell count, refit the voxels; otherwise confirm the model and go next (animations · directions)" },
 			{ act: null, how: "send model fixes with say (point at a spot with mark on=voxel)" },
 		);
 	if (s === "sprite" || s === "done")

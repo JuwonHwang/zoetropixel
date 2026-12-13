@@ -7,7 +7,7 @@ import { claimBlank, curVer, prevVer, touch } from "./files.js";
 import { RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
 import { rendererName, rendererPart, rerender, revertRender, setPreset, shadingPart } from "./render-panel.js";
 import { anglesChanged, cellKey, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
-import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, rebuildModel, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, pickRefs } from "./flow.js";
+import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, rebuildModel, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitNeeded, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, pickRefs } from "./flow.js";
 import { renderAll, setStage, side, toggleTool, voxInspector } from "./view.js";
 import { nodeName, selectNode, validNode } from "./graph.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
@@ -239,7 +239,7 @@ export const chatHost = {
 	approveVoxel: () => {
 		const d = doc();
 		if (!d || d.job || d.phase !== "voxel") return;
-		if (d.fitHeight != null && d.fitHeight !== d.height) return refitVoxel(d);
+		if (refitNeeded(d)) return refitVoxel(d);
 		openSprite(d);
 	},
 	// Per-renderer thumbnail of the current model at 45° (not redrawn while model · palette · view · height are unchanged)
@@ -438,7 +438,7 @@ export function docVM(d) {
 		generating: !!d.generating,
 		// Slots in number order: received candidates plus, while generating, the numbers still being drawn
 		candSlots: d.generating ? [...new Set([...d.cands, ...(d.candPending ?? [])])].sort((a, b) => a - b) : d.cands,
-		refit: d.fitHeight != null && d.fitHeight !== d.height,
+		refit: refitNeeded(d),
 		redo: redoList(d),
 		pipe: pipeState(d),
 		renderer: d.renderer ?? "app",

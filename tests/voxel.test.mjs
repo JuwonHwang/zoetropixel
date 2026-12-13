@@ -258,3 +258,14 @@ test("mesh model in the 3D view: every triangle, posed", () => {
 	assert.equal(wave.count, n * 3);
 	assert.ok(wave.hi[0] > rest.hi[0] + 3); // the arm is raised to the side
 });
+
+test("modelCells: at least 64 cells, otherwise one cell per px", async () => {
+	const { modelCells, MIN_MODEL_CELLS } = await import("../src/app/voxel.js");
+	assert.equal(MIN_MODEL_CELLS, 64);
+	assert.equal(modelCells(16), 64);
+	assert.equal(modelCells(32), 64);
+	assert.equal(modelCells(64), 64);
+	assert.equal(modelCells(96), 96);
+	assert.equal(modelCells(47.6), 64);
+	assert.equal(modelCells(128.4), 128);
+});
