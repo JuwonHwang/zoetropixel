@@ -20,6 +20,7 @@ import { listen } from "@tauri-apps/api/event";
 import { canUndoVox, undoVoxel } from "./voxel-edit.js";
 import { closeNode, initBoardDrop } from "./graph.js";
 import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
+import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll } from "./studio.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -265,6 +266,15 @@ export async function quit() {
 		}
 	}
 	S.closingAll = false;
+	// Engine assets edited in the studio and not saved yet
+	// a value still being typed in a studio field is committed before the check
+	if (S.studio) document.activeElement?.blur?.();
+	const unsaved = studioDirty();
+	if (unsaved.length) {
+		const v = await dialog({ title: t("Save changes to {n} engine assets?", { n: unsaved.length }), sub: unsaved.map((a) => a.doc.name).join(", "), buttons: [{ label: t("Don't save"), value: "drop", danger: true, left: true }, { label: t("Cancel"), value: null }, { label: t("Save all"), value: "save", primary: true }] });
+		if (!v) return renderAll();
+		if (v === "save" && !(await studioSaveAll())) return renderAll();
+	}
 	S.quit = true;
 	// An autosave pass that was writing a closed file's copy removes it when it ends (see recovery.js)
 	await recoveryIdle();
@@ -273,11 +283,14 @@ export async function quit() {
 
 // ---------- Menus ----------
 export function MENUS() {
+	return S.studio ? studioMenus(boardMenus()) : boardMenus();
+}
+function boardMenus() {
 	const d = doc();
 	return [
 		{ name: t("File"), items: [[t("New"), `${MOD}N`, newDoc], [t("Open…"), `${MOD}O`, openFile], ...(recent.length ? [["-"], ...recent.slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split(/[\\/]/).pop() }), "", () => openPath(p)])] : []), ["-"], [t("Save"), `${MOD}S`, () => save(d), !d || d.blank], [t("Save as…"), `⇧${MOD}S`, () => save(d, true), !d || d.blank], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
 		{ name: t("Edit"), edit: true, items: [[t("Clear all marks"), "", () => d && ((d.marks = []), renderAll()), !d?.marks.length], [t("Stop agent task"), "", () => stopJob(d), !d?.job]] },
-		{ name: t("View"), items: [[S.studio ? t("Back to board") : t("Engine studio"), "", () => ((S.studio = !S.studio), renderAll())], ["-"], [S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
+		{ name: t("View"), items: [[t("Engine studio"), "", openStudio], ["-"], [S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
 		{ name: t("Settings"), items: Object.entries(LANGS).map(([k, n]) => [`${k === lang ? "✓ " : "　"}${n}`, "", () => setLang(k)]) },
 		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys], ["-"], [t("Open log folder"), "", () => io.openLogDir().catch((err) => toast(t("Could not open the log folder: {err}", { err })))]] },
@@ -320,11 +333,15 @@ export function toast(text, action) {
 addEventListener("keydown", (e) => {
 	if (dialogClose) return;
 	if (e.key === "Escape" && S.menu) return closeMenu();
+	// The studio has its own shortcuts; keys it does not use fall through to the app's
+	if (S.studio && studioKeydown(e)) return;
 	const d = doc();
 	const mod = e.metaKey || e.ctrlKey;
 	const k = e.key.toLowerCase();
 	// On macOS the system menu shortcuts do the same thing (avoid doing it twice)
 	if (IS_MAC && mod && "seonwqb0=+-".includes(k)) return;
+	// In the studio the board's own shortcuts (close file, explorer, board zoom, voxel undo) do nothing; quitting still works
+	if (S.studio && mod && k !== "q") return;
 	if (mod && k === "s") return e.preventDefault(), save(d, e.shiftKey);
 	if (mod && k === "e") return e.preventDefault(), openExport(d);
 	if (mod && k === "o") return e.preventDefault(), openFile();
@@ -438,6 +455,8 @@ async function pruneWork(alsoKeep = []) {
 // Startup: read the project folder, then open a blank new file
 (async () => {
 	info(`UI started (${navigator.userAgent})`);
+	// The app opens where it was left: the engine studio (also on the first run) or the pipeline board
+	S.studio = localStorage.getItem("zoetropixel-mode") !== "board";
 	setHomeDir(await io.homeDir());
 	renderAll();
 	// Files from double-click · Open With · a second launch: those that came before the page was ready, then each new batch
