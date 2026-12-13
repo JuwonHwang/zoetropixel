@@ -47,8 +47,8 @@ function cameraPopup(btn) {
 		const src = CAMERA_KEYS.some((k) => ST.style[k] !== undefined);
 		const assetAngle = a?.doc.style?.angle ?? STYLE_DEFAULT.angle, assetElev = a?.doc.style?.elev ?? STYLE_DEFAULT.elev;
 		return h("div", { className: "zs-form zs-cam" },
-			h("div", { className: "zs-compass", role: "group", "aria-label": t("Direction") }, DIRS8.map(([deg, name]) => h("button", { type: "button", className: `d${deg}${Math.round(styleNow("angle")) === deg ? " on" : ""}`, title: `${t(name)} ${deg}°`, onclick: () => (setStyle("angle", deg), redraw()) }, String(deg))), h("i", { className: "needle", style: `transform:rotate(${-styleNow("angle")}deg)` })),
-			row(t("Direction"), slider(styleNow("angle"), (v) => setStyle("angle", v), { min: 0, max: 359, step: 1, unit: "°", def: assetAngle }), { hint: t("0° faces the camera, 90° faces screen left") }),
+			h("div", { className: "zs-compass", role: "group", "aria-label": t("Direction") }, DIRS8.map(([deg, name]) => h("button", { type: "button", className: `d${deg}${Math.round(styleNow("angle")) === deg ? " on" : ""}`, title: `${t(name)} ${deg}°`, onclick: () => (setStyle("angle", deg), redraw()) }, String(deg))), h("i", { className: "needle", style: `transform:rotate(${styleNow("angle")}deg)` })),
+			row(t("Direction"), slider(styleNow("angle"), (v) => (setStyle("angle", v), sync()), { min: 0, max: 359, step: 1, unit: "°", def: assetAngle }), { hint: t("0° faces the camera, 90° faces screen left") }),
 			row(t("Elevation"), slider(styleNow("elev"), (v) => setStyle("elev", v), { min: -30, max: 90, step: 1, unit: "°", def: assetElev }), { hint: t("0° is a side view, 90° looks straight down") }),
 			row(t("Projection"), seg(styleNow("projection"), [["ortho", t("Orthographic")], ["oblique", t("Oblique"), t("Heights stay unforeshortened; depth moves the image up")]], (v) => (setStyle("projection", v), redraw()))),
 			h("div", { className: "zs-btns" }, h("button", { type: "button", className: "small", disabled: !src, title: `${assetAngle}° · ${assetElev}°`, onclick: () => (CAMERA_KEYS.forEach((k) => delete ST.style[k]), schedule(20), bus.paint("vpbar"), redraw()) }, t("Back to asset camera")), h("button", { type: "button", className: "small", disabled: !src, onclick: () => (keepOverrides(), redraw()) }, t("Save as asset camera"))),
@@ -56,6 +56,13 @@ function cameraPopup(btn) {
 	};
 	const box = popup(btn, null, { content: draw(), width: 300 });
 	const redraw = () => box.isConnected && box.replaceChildren(draw());
+	// The slider stays in place while it is dragged; the needle and the marked direction follow its value.
+	// The needle points down at 0° and turns clockwise, the order of the labels (45 lower left, 90 left).
+	const sync = () => {
+		const deg = styleNow("angle"), needle = box.querySelector(".zs-compass .needle");
+		if (needle) needle.style.transform = `rotate(${deg}deg)`;
+		for (const [d] of DIRS8) box.querySelector(`.zs-compass .d${d}`)?.classList.toggle("on", Math.round(deg) === d);
+	};
 }
 function sizesPopup(btn) {
 	const draw = () => h("div", { className: "zs-form" }, SIZES.map((s) => h("label", { className: "menu-item" }, h("input", { type: "checkbox", className: "zs-check", checked: ST.sizesShown.includes(s), onchange: (e) => ((ST.sizesShown = e.target.checked ? [...ST.sizesShown, s].sort((x, y) => x - y) : ST.sizesShown.filter((x) => x !== s)), savePrefs(), build()) }), h("span", {}, `${s} × ${s}`))), h("div", { className: "menu-sep" }), h("label", { className: "menu-item", title: t("One zoom for every size, so their relative size on screen is the real one") }, h("input", { type: "checkbox", className: "zs-check", checked: ST.sizesTrue, onchange: (e) => ((ST.sizesTrue = e.target.checked), savePrefs(), place()) }), h("span", {}, t("Same zoom for all"))));
