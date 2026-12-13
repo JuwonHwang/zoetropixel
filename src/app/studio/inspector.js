@@ -1,12 +1,12 @@
 // Right panel: properties of what is selected in the current workspace, grouped; advanced groups start closed.
 import { h, put, BUILTIN_PALETTES } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, curClip, edit, savePrefs, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, SIZES, EASES, CAMERA_KEYS, fmt, poseToFrame, frameToPose, isDirty } from "./core.js";
+import { ST, bus, cur, curClip, edit, savePrefs, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, SIZES, EASES, CAMERA_KEYS, fmt, poseToFrame, frameToPose, isDirty, expClips } from "./core.js";
 import { invalidate, seek } from "./engine.js";
 import { num, slider, vec, seg, select, check, text, color, row, section, ibtn, icon, popup, empty, easeCurve, pointsEditor, contextMenu } from "./widgets.js";
 import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
 import * as ops from "./ops.js";
-import { selectKey, duplicateKey, deleteKey, addKeyAtPlayhead } from "./timeline.js";
+import { selectKey, duplicateKey, canDuplicateKey, deleteKey, addKeyAtPlayhead } from "./timeline.js";
 
 let root = null, A = {};
 export const setInspectorActions = (a) => (A = a);
@@ -191,7 +191,7 @@ function keySection(d, c) {
 	const free = order.filter((b) => !bones.includes(b));
 	const iks = (d.ik ?? []).map((k) => k.name);
 	return section("anim.key", `${t("Key")} ${ki + 1} / ${c.keys.length}`, [
-		h("div", { className: "zs-keynav" }, ibtn("stepL", t("Previous key"), () => selectKey(ki - 1), { disabled: ki === 0 }), ibtn("stepR", t("Next key"), () => selectKey(ki + 1), { disabled: ki >= c.keys.length - 1 }), h("span", { className: "grow" }), ibtn("copy", t("Duplicate key"), () => duplicateKey(ki)), ibtn("trash", t("Delete key"), () => deleteKey(ki), { disabled: c.keys.length < 2 })),
+		h("div", { className: "zs-keynav" }, ibtn("stepL", t("Previous key"), () => selectKey(ki - 1), { disabled: ki === 0 }), ibtn("stepR", t("Next key"), () => selectKey(ki + 1), { disabled: ki >= c.keys.length - 1 }), h("span", { className: "grow" }), ibtn("copy", t("Duplicate key"), () => duplicateKey(ki), { disabled: !canDuplicateKey(c, ki) }), ibtn("trash", t("Delete key"), () => deleteKey(ki), { disabled: c.keys.length < 2 })),
 		row(t("Time"), num(key.t, (v) => (edit((dd) => (get(dd).t = v), { key: `key.${ki}.t` }), bus.paint("timeline")), { step: 1 / 60, digits: 3, min: Math.max(0, lo), max: hi, unit: "s" }), { hint: t("Pose time, between the neighboring keys. Frame {f} of the output", { f: Math.round(poseToFrame(c, key.t)) + 1 }) }),
 		row(t("Easing"), [select(key.ease || "inout", ["inout", ...EASES], (v) => edit((dd) => (get(dd).ease = v === "inout" ? "" : v), { structural: true })), easeCurve(key.ease || "inout")], { hint: t("How values move from the previous key into this one"), cls: "ease" }),
 		bones.length ? null : empty(t("This key holds no bone values")),
@@ -213,7 +213,7 @@ function effectSection(d, c, ek) {
 				h("div", { className: "zs-card-head", onclick: () => ((ST.sel.fx = open ? null : { kind: ek, i }), bus.paint("inspector")) }, icon(open ? "chevDown" : "chev", 11), h("b", {}, def.title(x)), h("span", { className: "grow" }), ibtn("trash", t("Remove"), (e) => (e.stopPropagation(), edit((dd) => dd.clips[ST.clip][ek].splice(i, 1), { structural: true })))),
 				open ? form((dd) => dd.clips[ST.clip]?.[ek]?.[i], def.fields, `fx.${ek}.${i}`) : null);
 		}),
-		h("div", { className: "zs-btns" }, btn(`${t("Add")} ${t(def.one)}`, () => (edit((dd) => (dd.clips[ST.clip][ek] ??= []).push(def.make(dd, tpNow())), { structural: true }), (ST.sel.fx = { kind: ek, i: list.length })), { icon: "plus" })),
+		h("div", { className: "zs-btns" }, btn(t("Add: {what}", { what: t(def.one) }), () => (edit((dd) => (dd.clips[ST.clip][ek] ??= []).push(def.make(dd, tpNow())), { structural: true }), (ST.sel.fx = { kind: ek, i: list.length })), { icon: "plus" })),
 	], { closed: !list.length && !(ST.sel.fx?.kind === ek), count: list.length, keepEmpty: true });
 }
 function animInspector(a) {
@@ -319,7 +319,8 @@ const CHANNEL_FILES = ["", "_albedo", "_normal", "_normal_geo", "_alpha", "_dept
 function exportInspector(a) {
 	const e = ST.exp, d = a.doc;
 	const names = Object.keys(d.clips ?? {});
-	const clips = e.clips === null ? names : e.clips.filter((c) => names.includes(c));
+	const picked = expClips();
+	const clips = picked === null ? names : picked.filter((c) => names.includes(c));
 	const framesOf = (c) => Math.max(1, Math.round((d.clips[c].duration + (d.clips[c].hitstops ?? []).reduce((s, x) => s + x.dur, 0)) * 60));
 	const total = clips.length ? clips.reduce((s, c) => s + framesOf(c), 0) : 1;
 	const toggle = (s) => ((e.sizes = e.sizes.includes(s) ? e.sizes.filter((x) => x !== s) : [...e.sizes, s].sort((x, y) => x - y)), savePrefs(), bus.paint("inspector"));
@@ -328,7 +329,7 @@ function exportInspector(a) {
 		title("export", t("Export"), d.name),
 		section("exp.what", t("What to export"), [
 			row(t("Sizes"), h("span", { className: "zs-seg", role: "group" }, SIZES.map((s) => h("button", { type: "button", className: e.sizes.includes(s) ? "on" : "", "aria-pressed": String(e.sizes.includes(s)), onclick: () => toggle(s) }, String(s))))),
-			row(t("Animations"), h("span", { className: "zs-val" }, clips.length ? (e.clips === null ? t("All ({n})", { n: names.length }) : clips.join(", ")) : t("Rest pose only")), { hint: t("Chosen in the list on the left") }),
+			row(t("Animations"), h("span", { className: "zs-val" }, clips.length ? (picked === null ? t("All ({n})", { n: names.length }) : clips.join(", ")) : t("Rest pose only")), { hint: t("Chosen in the list on the left") }),
 			row(t("Camera"), h("span", { className: "zs-val" }, `${Math.round(styleNow("angle"))}° · ${Math.round(styleNow("elev"))}° · ${t(styleNow("projection") === "oblique" ? "Oblique" : "Orthographic")}`), { hint: t("The camera of the viewport is the camera of the export"), state: over.length ? "preview" : undefined }),
 			row(t("Frame rate"), h("span", { className: "zs-val" }, "60 fps"), { hint: t("The engine renders every clip at 60 frames per second") }),
 		]),

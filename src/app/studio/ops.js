@@ -1,6 +1,6 @@
 // Document operations of the studio: add, duplicate, rename, delete for shapes, bones, materials, clips.
 // Every operation is a plain change of the asset document (the same data the fields edit) inside one undo step.
-import { ST, bus, cur, edit, uniqueName, clampSel } from "./core.js";
+import { ST, bus, cur, edit, uniqueName, clampSel, expClips } from "./core.js";
 import { PRIM_DEFAULT } from "./schema.js";
 
 const doc = () => cur()?.doc;
@@ -148,16 +148,16 @@ export function renameClip(old, name) {
 	const d = doc();
 	name = name.trim();
 	if (!d || !name || name === old || d.clips[name]) return false;
-	edit((dd) => { dd.clips[name] = dd.clips[old]; delete dd.clips[old]; }, { structural: true });
+	edit((dd) => { dd.clips = Object.fromEntries(Object.entries(dd.clips).map(([k, v]) => [k === old ? name : k, v])); }, { structural: true });
 	if (ST.clip === old) ST.clip = name;
-	if (ST.exp.clips) ST.exp.clips = ST.exp.clips.map((c) => (c === old ? name : c));
+	if (expClips()) ST.exp.clips = ST.exp.clips.map((c) => (c === old ? name : c));
 	return true;
 }
 export function deleteClip(name) {
 	const d = doc();
 	if (!d?.clips[name]) return;
 	edit((dd) => delete dd.clips[name], { structural: true });
-	if (ST.exp.clips) ST.exp.clips = ST.exp.clips.filter((c) => c !== name);
+	if (expClips()) ST.exp.clips = ST.exp.clips.filter((c) => c !== name);
 }
 
 // ---------- IK chains: animation keys name their chain, so a rename or removal updates the keys too ----------

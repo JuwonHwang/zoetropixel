@@ -54,11 +54,12 @@ export function addKeyAtPlayhead(atFrame = ST.frame) {
 	bus.paint("inspector", "timeline");
 }
 // The copy goes half way to the next key; without room for a separate time there is nothing to add
+// a copy goes halfway to the next key; it needs two frames of room
+export const canDuplicateKey = (c, i) => !!c?.keys[i] && (c.keys[i + 1]?.t ?? c.duration) - c.keys[i].t >= 2 / 60;
 export function duplicateKey(i = ST.sel.key) {
 	const c = curClip(), k = c?.keys[i];
-	if (!k) return;
+	if (!canDuplicateKey(c, i)) return;
 	const next = c.keys[i + 1]?.t ?? c.duration;
-	if (next - k.t < 2 / 60) return;
 	const tp = +(k.t + (next - k.t) / 2).toFixed(4);
 	edit((d) => d.clips[ST.clip].keys.splice(i + 1, 0, { ...structuredClone(k), t: tp }), { structural: true });
 	ST.sel.key = i + 1;
@@ -186,7 +187,8 @@ function paintTimeline() {
 		const up = (ev) => {
 			if (ev.pointerId !== e.pointerId) return;
 			for (const n of ["pointermove", "pointerup", "pointercancel", "lostpointercapture"]) lanes.removeEventListener(n, n === "pointermove" ? go : up);
-			pending = true;
+			// the lanes are kept when nothing asked for a rebuild: a second press of a double click lands on the same element
+			markKeys();
 			endGesture();
 			paintTransport();
 		};
@@ -248,7 +250,7 @@ function keyEl(k, r, X, ppf, c) {
 		el.addEventListener("pointermove", move);
 		for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(n, up);
 	});
-	el.addEventListener("contextmenu", (e) => (selectKey(k.i, { jump: false }), contextMenu(e, [[t("Duplicate key"), () => duplicateKey(k.i)], [t("Delete key"), () => deleteKey(k.i), { disabled: c.keys.length < 2, danger: true }], "-", ...["inout", ...EASES].map((ez) => [`${t("Easing")}: ${ez}`, () => edit((d) => (d.clips[ST.clip].keys[k.i].ease = ez === "inout" && !c.keys[k.i].ease ? "" : ez), { structural: true }), { checked: (c.keys[k.i].ease || "inout") === ez }])])));
+	el.addEventListener("contextmenu", (e) => (selectKey(k.i, { jump: false }), contextMenu(e, [[t("Duplicate key"), () => duplicateKey(k.i), { disabled: !canDuplicateKey(c, k.i) }], [t("Delete key"), () => deleteKey(k.i), { disabled: c.keys.length < 2, danger: true }], "-", ...["inout", ...EASES].map((ez) => [`${t("Easing")}: ${ez}`, () => edit((d) => (d.clips[ST.clip].keys[k.i].ease = ez === "inout" && !c.keys[k.i].ease ? "" : ez), { structural: true }), { checked: (c.keys[k.i].ease || "inout") === ez }])])));
 	return el;
 }
 function paintPlayhead() {

@@ -2,7 +2,7 @@
 // the bone / shape hierarchy, materials, animations, lights or the clips to export.
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, savePrefs, edit, resetLights } from "./core.js";
+import { ST, bus, cur, savePrefs, edit, resetLights, expClips } from "./core.js";
 import { thumb, invalidate } from "./engine.js";
 import { ibtn, icon, popup, contextMenu, check, splitter, seg } from "./widgets.js";
 import { PRIM_NAME } from "./schema.js";
@@ -118,8 +118,8 @@ function exportList() {
 	const a = cur();
 	if (!a) return [];
 	const names = Object.keys(a.doc.clips ?? {});
-	const sel = ST.exp.clips;
-	const setSel = (list) => ((ST.exp.clips = list.length === names.length ? null : list), savePrefs(), bus.paint("left", "inspector"));
+	const sel = expClips();
+	const setSel = (list) => ((ST.exp.clips = list.length === names.length ? null : list), (ST.exp.clipsOf = ST.cur), savePrefs(), bus.paint("left", "inspector"));
 	return [
 		listRow({ cls: "global", onclick: () => setSel(sel === null ? [] : names) }, check(sel === null, () => setSel(sel === null ? [] : names)), h("span", { className: "nm" }, t("All animations")), h("em", {}, String(names.length))),
 		...names.map((n) => {

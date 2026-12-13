@@ -126,7 +126,7 @@
 .zs .zs-chan button:hover { color: var(--text); background: transparent; }
 .zs .zs-chan button.on { color: var(--text); border-bottom-color: var(--accent); }
 .zs-pane-body { position: relative; overflow: hidden; min-height: 0; min-width: 0; cursor: crosshair; touch-action: none; }
-.zs.space .zs-pane-body, .zs-pane-body.panning { cursor: grab; }
+.zs-vp.space .zs-pane-body, .zs-pane-body.panning { cursor: grab; }
 .zs-pane[data-src="model"] .zs-pane-body { cursor: move; }
 .zs-pane-body.picking { cursor: progress; }
 .zs-frame { position: absolute; }
