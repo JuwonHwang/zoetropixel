@@ -14,7 +14,7 @@ import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openFi
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
 import { closeNode, graphBoard, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
 import { t } from "../i18n/i18n.js";
-import { studioScreen } from "./studio.js";
+import { studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
 export function renderAll() {
@@ -90,6 +90,11 @@ export function renderTitle() {
 		document.title = APP_NAME;
 		return;
 	}
+	// The title bar carries the mode switch (board / studio) and, in the studio, its workspaces and file state
+	const fill = $(".title-fill");
+	const head = titleContent();
+	if (fill.firstChild !== head) put(fill, head);
+	document.body.classList.toggle("studio-on", !!S.studio);
 	if (IS_MAC) syncNativeMenu(MENUS, quit, menuBlocked);
 	else put($("#menus"), ...MENUS().map((m) => h("button", { type: "button", className: "menu-btn", "aria-haspopup": "menu", "aria-expanded": String(S.menu === m.name), onclick: (e) => openMenu(m, e.currentTarget), onmouseenter: (e) => S.menu && S.menu !== m.name && openMenu(m, e.currentTarget) }, t(m.name))));
 	document.title = d && !d.blank ? `${fileName(d)}${d.dirty ? ` — ${t("Edited")}` : ""} — ${APP_NAME}` : APP_NAME;
@@ -98,6 +103,7 @@ export function renderTitle() {
 export function renderStatus() {
 	const d = doc();
 	if (S.quit) return put($("#statusbar"));
+	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(null));
 	if (!d || d.blank) return put($("#statusbar"), h("span", {}, t("No open file")), h("span", { className: "grow" }), engineButtons(null));
 	const v = curVer(d);
 	const m = v ? sheetOf(v.src) : null;
