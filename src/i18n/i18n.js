@@ -5,8 +5,9 @@ import view from "./ko/view.js";
 import app from "./ko/app.js";
 import flow from "./ko/flow.js";
 import chat from "./ko/chat.js";
+import studio from "./ko/studio.js";
 
-const DICTS = { ko: { ...core, ...view, ...app, ...flow, ...chat } };
+const DICTS = { ko: { ...studio, ...core, ...view, ...app, ...flow, ...chat } };
 const KEY = "zoetropixel-lang";
 const store = typeof localStorage === "undefined" ? null : localStorage;
 export const LANGS = { en: "English", ko: "한국어" };

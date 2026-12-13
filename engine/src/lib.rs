@@ -1,8 +1,10 @@
 //! ZoetroPixel engine: implicit-surface modeling, animation and pixel-art rendering with aligned channels.
 pub mod anim;
+pub mod cli;
 pub mod color;
 pub mod export;
 pub mod math;
+pub mod preview;
 pub mod relight;
 pub mod render;
 pub mod sdf;

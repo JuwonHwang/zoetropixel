@@ -1,4 +1,5 @@
 mod capture;
+mod engine;
 mod mcp;
 
 use serde::Serialize;
@@ -500,7 +501,11 @@ pub fn run() {
             open_log_dir,
             mcp::mcp_reply,
             mcp::mcp_port,
-            capture::capture_window
+            capture::capture_window,
+            engine::engine_render,
+            engine::engine_check,
+            engine::engine_export,
+            engine::engine_list
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the sprite studio app")

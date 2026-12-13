@@ -277,7 +277,7 @@ export function MENUS() {
 	return [
 		{ name: t("File"), items: [[t("New"), `${MOD}N`, newDoc], [t("Open…"), `${MOD}O`, openFile], ...(recent.length ? [["-"], ...recent.slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split(/[\\/]/).pop() }), "", () => openPath(p)])] : []), ["-"], [t("Save"), `${MOD}S`, () => save(d), !d || d.blank], [t("Save as…"), `⇧${MOD}S`, () => save(d, true), !d || d.blank], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
 		{ name: t("Edit"), edit: true, items: [[t("Clear all marks"), "", () => d && ((d.marks = []), renderAll()), !d?.marks.length], [t("Stop agent task"), "", () => stopJob(d), !d?.job]] },
-		{ name: t("View"), items: [[S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
+		{ name: t("View"), items: [[S.studio ? t("Back to board") : t("Engine studio"), "", () => ((S.studio = !S.studio), renderAll())], ["-"], [S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
 		{ name: t("Settings"), items: Object.entries(LANGS).map(([k, n]) => [`${k === lang ? "✓ " : "　"}${n}`, "", () => setLang(k)]) },
 		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys], ["-"], [t("Open log folder"), "", () => io.openLogDir().catch((err) => toast(t("Could not open the log folder: {err}", { err })))]] },
@@ -341,7 +341,7 @@ addEventListener("keydown", (e) => {
 	if (mod && k === "0" && d) return e.preventDefault(), fitView(d);
 	if (mod && (k === "=" || k === "+") && d) return e.preventDefault(), zoomBy(d, 1);
 	if (mod && k === "-" && d) return e.preventDefault(), zoomBy(d, -1);
-	if (mod || e.altKey || !d || e.target.closest("input, textarea, select, .chat-root")) return;
+	if (mod || e.altKey || !d || S.studio || e.target.closest("input, textarea, select, .chat-root")) return;
 	if (k === "escape" && d.focus) return e.preventDefault(), closeNode(d);
 	if (k === "1" || k === "2" || k === "3") return setStage(d, STAGES[+k - 1][0]);
 	// Space: hold and drag to pan; release without dragging to play/pause
@@ -457,6 +457,7 @@ async function pruneWork(alsoKeep = []) {
 // Dev-only test helpers: save/open without dialogs (editing main.js reloads the page and loses the doc)
 if (import.meta.env.DEV)
 	window.__studio = {
+		engine: () => import("./studio.js"),
 		saveTo: async (p) => {
 			const d = doc();
 			await io.writeText(p, snapshot({ ...d, savedAt: Date.now() }));

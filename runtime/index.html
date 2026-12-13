@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ZoetroPixel runtime lighting test</title>
+<style>
+	:root { color-scheme: dark; }
+	html, body { margin: 0; height: 100%; background: #14121c; color: #d6d3e4; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+	#wrap { display: grid; grid-template-columns: 1fr 250px; height: 100%; }
+	canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; background: #0c0b12; }
+	aside { padding: 12px; overflow: auto; border-left: 1px solid #2a2738; }
+	label { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0; align-items: center; }
+	select, input[type=range] { width: 130px; }
+	h2 { font-size: 12px; margin: 14px 0 4px; color: #9d98b8; font-weight: 600; }
+	pre { white-space: pre-wrap; margin: 0; }
+</style>
+</head>
+<body>
+<div id="wrap">
+	<canvas id="cv"></canvas>
+	<aside>
+		<h2>View</h2>
+		<label>Mode <select id="mode"><option value="lit">Lit</option><option value="baked">Baked</option><option value="split">Baked | Lit</option><option value="normal">Normal</option><option value="depth">Depth</option><option value="ao">AO</option><option value="material">Material</option><option value="albedo">Albedo</option><option value="emission">Emission</option></select></label>
+		<label>Sprite set <select id="res"></select></label>
+		<label>Objects <select id="count"><option>8</option><option>16</option><option>64</option><option>256</option></select></label>
+		<h2>Lights</h2>
+		<label>Time of day <input id="tod" type="range" min="0" max="1" step="0.001" value="0.3" /></label>
+		<label>Sun <input id="sun" type="checkbox" checked /></label>
+		<label>Pointer light <input id="mouse" type="checkbox" checked /></label>
+		<label>Orbiting lights <select id="orb"><option>0</option><option selected>2</option><option>4</option><option>6</option></select></label>
+		<label>Emitter lights <input id="emit" type="checkbox" checked /></label>
+		<label>Contact shadows <input id="shadow" type="checkbox" checked /></label>
+		<label>Tint <input id="tint" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
+		<label>Pause <input id="pause" type="checkbox" /></label>
+		<h2>Frame time</h2>
+		<pre id="stats"></pre>
+		<pre id="result"></pre>
+	</aside>
+</div>
+<script type="module" src="./demo.js"></script>
+</body>
+</html>
