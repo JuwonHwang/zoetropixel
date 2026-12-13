@@ -14,6 +14,7 @@ import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openFi
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
 import { closeNode, graphBoard, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
 import { t } from "../i18n/i18n.js";
+import { studioScreen } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
 export function renderAll() {
@@ -161,6 +162,8 @@ export function renderApp() {
 	drawers = [];
 	const app = $("#app");
 	if (S.quit) return put(app, quitScreen());
+	// Engine studio takes the whole work area; the board is rebuilt when it closes
+	if (S.studio) return void (app.firstChild === studioScreen() || put(app, studioScreen()));
 	const d = doc();
 	if (!d) return S.closingAll ? put(app) : newDoc({ blank: true });
 	const keep = captureFocus();

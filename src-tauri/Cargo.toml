@@ -20,6 +20,21 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-log = "2"
 log = "0.4"
+zpx_engine = { path = "../engine" }
+
+# the engine is always optimized: an unoptimized renderer is about 30 times slower
+[profile.dev.package.zpx_engine]
+opt-level = 3
+[profile.dev.package.rayon]
+opt-level = 3
+[profile.dev.package.rayon-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
 
 # Window capture (capture.rs): WKWebView snapshot → PNG
 [target.'cfg(target_os = "macos")'.dependencies]

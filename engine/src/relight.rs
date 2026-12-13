@@ -164,3 +164,4 @@ pub fn relight(l: &Layers, mats: &[MatInfo], lights: &[Light], env: &Env) -> Vec
     }
     out
 }
+pub const GLSL: &str = include_str!("../../runtime/relight.frag");

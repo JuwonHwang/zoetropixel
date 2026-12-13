@@ -43,6 +43,11 @@ export async function pickOpen(dir) {
 	const p = await open({ title: t("Open"), defaultPath: dir, filters: SPRITE(), multiple: false, directory: false });
 	return p ? slash(p) : null;
 }
+// Engine asset document (*.zpa.json)
+export async function pickAsset(dir) {
+	const p = await open({ title: t("Open"), defaultPath: dir, filters: [{ name: t("Engine asset"), extensions: ["json"] }], multiple: false, directory: false });
+	return p ? slash(p) : null;
+}
 export async function pickSave(defaultPath, title) {
 	const p = await save({ title, defaultPath, filters: SPRITE() });
 	if (!p) return null;
