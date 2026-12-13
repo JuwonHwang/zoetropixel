@@ -34,12 +34,12 @@ function actors(list, n, W, H, res, t, grid) {
 	const out = [];
 	if (grid) {
 		// fixed layout for screenshots: one cell per object, clip chosen by index
-		const cols = Math.min(n, Math.max(1, Math.floor(W / (res * 1.15)))), rows = Math.ceil(n / cols);
+		const cols = Math.min(n, Math.max(1, Math.floor(W / (res * 1.05)))), rows = Math.ceil(n / cols);
 		for (let i = 0; i < n; i++) {
 			const set = list[i % list.length], names = Object.keys(set.clips);
 			const clip = set.clips[names[Math.floor(i / list.length) % names.length]];
 			const f = Math.floor(t * 60);
-			const x = Math.round(((i % cols) + 0.5) * (W / cols) - res / 2), lane = Math.round(H - 8 - (rows - 1 - Math.floor(i / cols)) * ((H - 16) / rows));
+			const x = Math.round(((i % cols) + 0.5) * (W / cols) - res / 2), lane = Math.round(H - 6 - (rows - 1 - Math.floor(i / cols)) * (res + 6));
 			out.push({ set, frame: clip.from + (clip.loop ? f % clip.count : Math.min(clip.count - 1, f)), x, y: lane - set.pivot[1], flip: false, lane });
 		}
 		return out;
@@ -142,6 +142,8 @@ if (Q.get("bench")) {
 	fit();
 	const res = $("res").value;
 	$("mode").value = Q.get("shot");
+	for (const [id, q] of [["sun", "sun"], ["mouse", "mouse"]]) $(id).checked = Q.get(q) !== "0";
+	if (Q.get("tod")) $("tod").value = Q.get("tod");
 	const o = { ...opts(), grid: true, mouse: Q.get("mouse") !== "0", sun: Q.get("sun") !== "0", mode: Q.get("shot"), count: +(Q.get("count") ?? 8), orb: +(Q.get("orb") ?? 2), tod: +(Q.get("tod") ?? 0.3), mx: +(Q.get("mx") ?? 120), my: +(Q.get("my") ?? 90) };
 	drawScene(await sets(res), +res, +(Q.get("t") ?? 1.2), o);
 	gl.finish();

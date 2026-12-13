@@ -17,10 +17,9 @@ pub fn write_png(path: &Path, w: usize, h: usize, data: &[u8], color: png::Color
     enc.set_depth(depth);
     if srgb {
         enc.set_srgb(png::SrgbRenderingIntent::Perceptual);
-    } else {
-        // data texture: declared linear so no viewer or importer applies a gamma curve
-        enc.set_source_gamma(png::ScaledFloat::new(1.0));
     }
+    // a data texture carries no gAMA, sRGB or ICC chunk: decoders that honor such a chunk would convert the bytes.
+    // Its meaning is recorded in the meta JSON (conventions.color_space).
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;
     wr.write_image_data(data).map_err(|e| e.to_string())
 }
@@ -86,7 +85,8 @@ pub fn ramp_lut(ctx: &Ctx) -> (usize, usize, Vec<u8>) {
 pub fn depth8(l: &Layers) -> Vec<u8> {
     l.depth.iter().map(|d| (d >> 8) as u8).collect()
 }
-/// Packed data texture: R = AO, G = depth (8 bit), B = material id, A = flags * 16 + alpha bit.
+/// Packed data texture: R = AO, G = depth (8 bit), B = material id + flags * 32, A = 255 where solid.
+/// Alpha is only 0 or 255 so that loaders which premultiply alpha do not change the data.
 pub fn packed(l: &Layers) -> Vec<u8> {
     let n = l.w * l.h;
     let mut o = vec![0u8; n * 4];
@@ -96,8 +96,8 @@ pub fn packed(l: &Layers) -> Vec<u8> {
         }
         o[i * 4] = l.ao[i];
         o[i * 4 + 1] = (l.depth[i] >> 8) as u8;
-        o[i * 4 + 2] = l.material[i * 4];
-        o[i * 4 + 3] = 128 + l.material[i * 4 + 2] * 16;
+        o[i * 4 + 2] = (l.material[i * 4] & 31) | (l.material[i * 4 + 2] << 5);
+        o[i * 4 + 3] = 255;
     }
     o
 }
@@ -115,7 +115,7 @@ pub fn conventions(ctx: &Ctx) -> Value {
         "ao": "255 = open, 0 = fully occluded; applies to ambient light only",
         "motion": { "encoding": "r, g = (127.5 + 8 * pixels) / 255", "meaning": "screen motion of the surface point since the previous frame of the clip, x right, y down", "range_px": 15.9 },
         "material": { "r": "material id = row of the ramp texture", "g": "gloss 0-255", "b": "flags: 1 outline, 2 inner line, 4 unlit", "a": "alpha (0 or 255)" },
-        "packed": { "r": "ao", "g": "depth, 8 bit", "b": "material id", "a": "128 + flags * 16 when filled, 0 when empty" },
+        "packed": { "r": "ao", "g": "depth, 8 bit", "b": "material id (low 5 bits) + flags * 32", "a": "255 when filled, 0 when empty" },
         "ramps": { "layout": "one row per material, 16 px wide", "x0_7": "ramp dark to light", "x8": "(length, base index, kind id) as byte values", "x9": "(emission, gloss, 0)", "x10": "outline color", "kinds": KINDS },
         "light": { "baked_key_light_dir": ctx.style.light, "space": "view (x right, y up, z toward the viewer)" },
     })

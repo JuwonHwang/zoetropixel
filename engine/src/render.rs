@@ -155,8 +155,8 @@ impl Ctx {
             mat_idx.insert(name.clone(), mats.len() as u16);
             mats.push(MatInfo { name: name.clone(), kind, ramp, base: bi, emission: m.emission, outline, round: m.round.unwrap_or(0.0), dither: m.dither, gloss: m.gloss.unwrap_or(1.0) });
         }
-        if mats.len() > 255 {
-            return Err("more than 255 materials".into());
+        if mats.len() > 32 {
+            return Err(format!("{} materials; an asset can have at most 32 (the packed texture stores the id in 5 bits)", mats.len()));
         }
         let mut group_idx = HashMap::new();
         let mut part_idx = HashMap::new();
