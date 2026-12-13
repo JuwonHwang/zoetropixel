@@ -74,7 +74,7 @@ export async function openFile() {
 // Save
 // extra: more top-level fields (recovery copies note which file they belong to)
 export function snapshot(d, extra = {}) {
-	const keep = ["workId", "autoName", "method", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell", "refs", "mine", "plan", "src"];
+	const keep = ["workId", "autoName", "method", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "fitCells", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell", "refs", "mine", "plan", "src"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
 	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
 }

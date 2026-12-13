@@ -3,7 +3,7 @@ import * as io from "./io.js";
 import { packCols, sheetSize, toGrid } from "./sheet.js";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, requireEngine } from "./agent.js";
-import { render as renderVoxel, renderSheet } from "./voxel.js";
+import { modelCells, render as renderVoxel, renderSheet } from "./voxel.js";
 import ModelWorker from "./model-worker.js?worker";
 import AGENT_MD from "../agent/AGENT.md?raw";
 import STUDIO_MJS from "../agent/studio.mjs?raw";
@@ -113,7 +113,7 @@ export function redoList(d) {
 	const out = [];
 	// Versions without a record are assumed drawn with the default renderer · default light · current view angle · palette · height
 	const spec = specOf(d) ?? { elev: d.elev, pal: palKey(d), height: d.height };
-	if (d.voxel && d.fitHeight != null && d.fitHeight !== d.height) out.push("refit");
+	if (refitNeeded(d)) out.push("refit");
 	else if (d.versions.length && (spec.elev !== d.elev || spec.pal !== palKey(d) || spec.height !== d.height || specKey(spec) !== renderKey(d) || (spec.frames ?? "null") !== framesKey(d) || JSON.stringify(spec.cell ?? null) !== cellKey(d) || anglesChanged(d) || animsChanged(d))) out.push("sprite");
 	if (!d.voxel && d.phase === "pick" && d.candPal != null && d.candPal !== palKey(d)) out.push("cands");
 	return out;
@@ -159,11 +159,15 @@ export function startCreate(d) {
 }
 // Picking a candidate builds the voxels, then stops
 export const startVoxel = (d, i) => realVoxel(d, i);
-// After the height is changed in the voxel panel, the refit button rebuilds the voxels at that height
+// The cells the voxel model was built with. Files from before modelCells built one cell per px
+const fitCells = (d) => d.fitCells ?? d.fitHeight;
+// A height change needs new voxels only when the cell count for it changes (every height up to 64px uses 64 cells)
+export const refitNeeded = (d) => !!(d.voxel && !isMesh(d) && d.fitHeight != null && d.fitHeight !== d.height && fitCells(d) !== modelCells(d.height));
+// After the height is changed in the voxel panel, the refit button rebuilds the voxels for that height
 export function refitVoxel(d) {
 	if (d.job || !d.voxel) return;
 	say(d, { who: "user", text: t("Change the size to {h}px.", { h: d.height }), stage: "voxel", auto: true });
-	realVoxelFix(d, "", [], `The height was changed to ${d.height}px. Refit model.mjs to ${d.height} cells tall (keep proportions · features · parts).`);
+	realVoxelFix(d, "", [], `The sprite height was changed to ${d.height}px. Refit model.mjs to ${modelCells(d.height)} cells tall (job.json cells; keep proportions · features · parts).`);
 }
 // Export directions: sheet key and export name (nearest of 8 directions; if two share a slot, the key itself)
 export const exportDirs = (d) => d.angles.map((a) => ({ angle: a, key: dirKeyOf(a), name: d.angles.filter((b) => slotOf(b) === slotOf(a)).length > 1 ? dirKeyOf(a) : slotOf(a) }));
@@ -222,7 +226,7 @@ export async function workDir(d) {
 	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
-export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), method: d.method ?? "voxel", ...extra }, null, 1);
+export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, cells: isMesh(d) ? undefined : modelCells(d.height), angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), method: d.method ?? "voxel", ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
 	new Promise((res) => {
 		const r = new FileReader();
@@ -429,7 +433,7 @@ export function realCands(d, feedback) {
 }
 
 export const modelPrompt = (d) => `Task: voxel model. The user chose concept.png as the reference image. Open it and make model.mjs following AGENT.md.
-Height about ${d.height} cells, face toward z+.${cellAsk(d)} Following "Splitting into layers" in AGENT.md, write layers.md first, then split the parts (pivots at joints). Do not add animations yet.
+Height about ${isMesh(d) ? d.height : modelCells(d.height)} cells, face toward z+.${isMesh(d) || modelCells(d.height) === d.height ? "" : ` The sprite is ${d.height}px tall: the app scales the model down, so 1px is about ${+(modelCells(d.height) / d.height).toFixed(2)} cells.`}${cellAsk(d)} Following "Splitting into layers" in AGENT.md, write layers.md first, then split the parts (pivots at joints). Do not add animations yet.
 ${animsJsonRule}
 Make node tools/studio.mjs check show no warnings, make preview.png with node tools/studio.mjs preview, open it, compare it with the reference image per direction, and revise at least three times.
 Reply: 2 sentences on what you made and where the user should look. Do not mention the check tool · warnings · files.`;
@@ -459,7 +463,8 @@ export async function afterModel(d, x) {
 	x.step(t("Load 3D model"), "voxel");
 	await loadModel(d, x.dir);
 	await readSuggest(d, x.dir);
-	if (!isMesh(d)) d.fitHeight = d.height; // the height this voxel model was built for (a mesh model has no cell size to refit)
+	// The height and cell count this voxel model was built for (a mesh model has no cell size to refit)
+	if (!isMesh(d)) (d.fitHeight = d.height), (d.fitCells = modelCells(d.height));
 	d.phase = "voxel";
 	openPanel(d, "voxel");
 }

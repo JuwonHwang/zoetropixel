@@ -95,8 +95,9 @@ try {
 		const warn = [];
 		const mesh = !!m.mesh, unit = mesh ? "units" : "cells", any = mesh ? st.triangles : st.voxels;
 		if (!any) warn.push(mesh ? "There are no shapes" : "There are no voxels");
-		const want = job.height;
-		if (want && Math.abs(st.size[1] - want) > Math.max(2, want * 0.15)) warn.push(`Height is ${st.size[1]} ${unit}. Make it about ${want} ${unit} to match the sprite height of ${want}px`);
+		// A voxel model has its own cell count (job.cells); a mesh model is measured in units of 1px
+		const want = mesh ? job.height : (job.cells ?? job.height);
+		if (want && Math.abs(st.size[1] - want) > Math.max(2, want * 0.15)) warn.push(`Height is ${st.size[1]} ${unit}. Make it about ${want} ${unit}${want === job.height ? ` to match the sprite height of ${want}px` : ` (job.json cells; the sprite is ${job.height}px)`}`);
 		if (job.stage !== "model") for (const a of job.anims ?? []) if (!m.anims[a]) warn.push(`Animation "${a}" is missing`);
 		for (const p of m.parts) if (!(mesh ? p.tris.length : p.voxels.length)) warn.push(`Part ${p.name} is empty`);
 		if (m.skipped.length) warn.push(`edits refers to parts that do not exist: ${[...new Set(m.skipped.map((e) => e[0]))].join(", ")} (those cells were not applied. Move them to the new part names · coordinates)`);
