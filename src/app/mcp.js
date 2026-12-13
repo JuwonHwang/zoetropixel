@@ -16,7 +16,7 @@ import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
 import * as io from "./io.js";
 import { rerender } from "./render-panel.js";
 import { framePos } from "./sheet.js";
-import { ST as STUDIO, runExport, studioSet, studioState } from "./studio.js";
+import { ST as STUDIO, runExport, studioSave, studioSet, studioState } from "./studio.js";
 
 const VERSION = "0.1.0";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -443,7 +443,7 @@ const TOOLS = [
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
 	{ name: "dialog", description: "The app's open dialog (for example the crash-recovery question at startup). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
 	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
-	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · tab (render, light, mats, model, anim, export) · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, export: { type: "object" } } } },
+	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · tab (render, light, mats, model, anim, export) · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {copy: bool, name} saves the asset as a file (a built-in asset is saved as a copy). lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
 ];
 const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
 async function callTool(name, a = {}) {
@@ -490,7 +490,7 @@ async function callTool(name, a = {}) {
 				return json(dialogTool(a));
 			case "engine": {
 				if (a.open !== undefined && !!a.open !== !!S.studio) (S.studio = !!a.open), renderAll();
-				const { open, export: exp, ...rest } = a;
+				const { open, export: exp, save: sv, ...rest } = a;
 				if (Object.keys(rest).length) {
 					if (!S.studio) throw err("the engine studio is closed. Call engine with open: true first");
 					studioSet(rest);
@@ -499,6 +499,10 @@ async function callTool(name, a = {}) {
 				for (let i = 0; i < 100; i++) {
 					await new Promise((r) => setTimeout(r, 100));
 					if (!studioState().busy && i > 1) break;
+				}
+				if (sv) {
+					const path = await studioSave(sv);
+					if (!exp) return json({ saved: path, ...studioState() });
 				}
 				if (exp) {
 					Object.assign(STUDIO.exp, exp);

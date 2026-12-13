@@ -336,7 +336,7 @@ export async function runExport() {
 		paintStatus();
 	}
 }
-async function saveAsset(copy) {
+async function saveAsset(copy, as) {
 	const a = cur();
 	if (!a) return;
 	const dir = await userDir();
@@ -348,6 +348,7 @@ async function saveAsset(copy) {
 		while (taken.has(`${a.doc.name}_${i}`)) i++;
 		name = a.builtin && !copy && !ST.assets.some((x) => !x.builtin && x.doc.name === a.doc.name) ? a.doc.name : `${a.doc.name}_${i}`;
 	}
+	if (as) name = as;
 	const doc = { ...structuredClone(a.doc), name };
 	const path = a.path && !copy ? a.path : `${dir}/${name}.zpa.json`;
 	await io.writeText(path, JSON.stringify(doc));
@@ -356,6 +357,7 @@ async function saveAsset(copy) {
 	ST.cur = `file:${path}`;
 	ST.note = t("Saved: {path}", { path });
 	paintAll();
+	return path;
 }
 async function importAsset() {
 	const path = await io.pickAsset(await userDir()).catch(() => null);
@@ -517,7 +519,7 @@ export function closeStudio() {
 	import("./view.js").then((m) => m.renderAll());
 }
 // For the MCP server and tests: current studio state, and changes by the same paths the controls use
-export const studioState = () => ({ open: !!S.studio, asset: cur()?.doc.name ?? null, assets: ST.assets.map((a) => a.doc.name), clip: ST.clip, clips: Object.keys(cur()?.doc.clips ?? {}), view: ST.view, tab: ST.tab, style: ST.style, frame: ST.frame, frames: ST.out?.meta.frames ?? 0, render_ms: ST.out?.meta.render_ms ?? null, error: ST.error, busy: ST.busy });
+export const studioState = () => ({ open: !!S.studio, asset: cur()?.doc.name ?? null, path: cur()?.path ?? null, builtin: !!cur()?.builtin, unsaved: !!cur()?.dirty, assets: ST.assets.map((a) => a.doc.name), clip: ST.clip, clips: Object.keys(cur()?.doc.clips ?? {}), view: ST.view, tab: ST.tab, style: ST.style, frame: ST.frame, frames: ST.out?.meta.frames ?? 0, render_ms: ST.out?.meta.render_ms ?? null, error: ST.error, busy: ST.busy });
 export function studioSet(a = {}) {
 	if (a.asset) {
 		const x = ST.assets.find((s) => s.doc.name === a.asset);
@@ -525,12 +527,34 @@ export function studioSet(a = {}) {
 		if (x.id !== ST.cur) pick(x.id);
 	}
 	if (a.clip !== undefined) (ST.clip = a.clip), (ST.frame = 0), (clock = 0);
+	// edits of the current asset document: [{ path: "materials.jelly.color", value: "#ff5a1f" }, ...] (numbers index lists)
+	if (a.edit?.length) {
+		const doc = cur()?.doc;
+		if (!doc) throw new Error("no asset is selected");
+		for (const { path, value } of a.edit) {
+			const keys = String(path).split(".");
+			let o = doc;
+			for (const k of keys.slice(0, -1)) {
+				if (o[k] === undefined || o[k] === null) throw new Error(`${path}: ${k} does not exist`);
+				o = o[k];
+			}
+			const last = keys.at(-1);
+			if (value === null) Array.isArray(o) ? o.splice(+last, 1) : delete o[last];
+			else o[last] = value;
+		}
+		cur().dirty = true;
+	}
+	if (a.lights) ST.lights = a.lights;
+	if (a.env) Object.assign(ST.env, a.env);
+	if (a.sel) Object.assign(ST.sel, a.sel);
+	if (a.zoom !== undefined) ST.zoom = a.zoom;
 	if (a.style) Object.assign(ST.style, a.style);
 	if (a.view) ST.view = a.view;
 	if (a.tab) ST.tab = a.tab;
 	if (a.playing !== undefined) ST.playing = !!a.playing;
 	if (a.frame !== undefined) seek(a.frame);
 	if (a.speed) ST.speed = a.speed;
-	if (root) paintAll(), schedule(10);
+	if (root) paintAll(), sizeCanvas(), schedule(10);
 	return studioState();
 }
+export const studioSave = ({ copy = false, name } = {}) => saveAsset(copy, name);
