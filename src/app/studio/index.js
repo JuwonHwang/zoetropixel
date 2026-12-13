@@ -6,7 +6,7 @@ import { $, S, h, put } from "../state.js";
 import * as io from "../io.js";
 import { t } from "../../i18n/i18n.js";
 import "./studio.css";
-import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, isDirty, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, uniqueName, overrides, edit, styleNow, perf, perfReset, endEditRun } from "./core.js";
+import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, isDirty, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, uniqueName, overrides, edit, styleNow, perf, perfReset, endEditRun, expClips } from "./core.js";
 import { schedule, rerender, seek, setPlaying, resetClock, startLoop, invalidate, unwant, auxBusy, onRendered } from "./engine.js";
 import { ibtn, icon, popup, closePopup, splitter } from "./widgets.js";
 import { viewport, rebuildViewport, setActions as setViewActions, setZoom, zoomBy, toggleGrid, setLayout, cycleChannel, setSpace, paintBar } from "./viewport.js";
@@ -232,7 +232,8 @@ export async function runExport() {
 		if (!e.dir) e.dir = `${await io.homeDir()}/export`;
 		const asset = JSON.stringify(a.doc), name = a.doc.name, style = { ...ST.style }, base = e.dir, sizes = [...e.sizes], frames = e.frames, gifScale = e.gif;
 		const names = Object.keys(a.doc.clips ?? {});
-		const clips = e.clips === null ? null : e.clips.filter((c) => names.includes(c));
+		const picked = expClips();
+		const clips = picked === null ? null : picked.filter((c) => names.includes(c));
 		ST.exported = [];
 		for (const [i, res] of sizes.entries()) {
 			ST.exporting = { i: i + 1, n: sizes.length };
@@ -499,7 +500,7 @@ export function studioKeydown(e) {
 	if (!e.shiftKey && /^Digit[0-9]$/.test(e.code)) return cycleChannel((+e.code.slice(5) + 9) % 10), use();
 	if ((k === " " || k === "enter") && ctl) return false;
 	if (k.startsWith("arrow") && ranged) return false;
-	if (k === " ") return !e.repeat && (setSpace(true), (spaceUsed = false)), use();
+	if (k === " ") return !e.repeat && (setSpace(true), (spaceHeld = true), (spaceUsed = false)), use();
 	if (k === "arrowleft") return e.shiftKey ? gotoKey(-1) : seek(ST.frame - 1), use();
 	if (k === "arrowright") return e.shiftKey ? gotoKey(1) : seek(ST.frame + 1), use();
 	if (k === "home") return seek(0), use();
@@ -517,19 +518,20 @@ export function studioKeydown(e) {
 	if (k === "?") return showKeys(), use();
 	return false;
 }
-let spaceUsed = false;
+let spaceUsed = false, spaceHeld = false;
 addEventListener("keyup", (e) => {
 	if (!S.studio) return;
 	if (e.key === " ") {
-		const was = root?.classList.contains("space");
+		const was = spaceHeld;
+		spaceHeld = false;
 		setSpace(false);
 		// released without panning: play or pause
 		if (was && !document.querySelector(".zs-pane-body.panning") && !spaceUsed) setPlaying(!ST.playing), bus.paint("transport");
 	}
 	if (e.key.toLowerCase() === "b" && heldChannel) (cycleChannel(CHANNELS.indexOf(heldChannel)), (heldChannel = null));
 });
-addEventListener("pointerdown", (e) => root?.classList.contains("space") && e.target.closest?.(".zs-pane-body") && (spaceUsed = true), true);
-addEventListener("blur", () => setSpace(false));
+addEventListener("pointerdown", (e) => spaceHeld && e.target.closest?.(".zs-pane-body") && (spaceUsed = true), true);
+addEventListener("blur", () => ((spaceHeld = false), setSpace(false)));
 function exportShortcut() {
 	if (ST.ws === "export") runExport();
 	else setWorkspace("export");

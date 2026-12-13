@@ -443,6 +443,7 @@ const TOOLS = [
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
 	{ name: "dialog", description: "The app's open dialog (for example the crash-recovery question at startup). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
 	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
+	...(import.meta.env.DEV ? [{ name: "ui", description: "Development builds only. Drives the window with DOM events and counts them; runs no code from the request. steps: [{click: selector | {text, in, sel}}, {rclick}, {dbl}, {key, shift, meta, global}, {type: selector, value, enter}, {drag: selector, by: [dx, dy], from: [fx, fy]}, {wheel: selector, dy}, {hover}, {wait: ms}, {read: selector}, {attr: selector, name}, {count: selector}, {list: selector}]. reset: true zeroes the counters. Returns {clicks, keys, drags, out}.", inputSchema: { type: "object", properties: { steps: { type: "array" }, reset: { type: "boolean" } } } }] : []),
 	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · workspace (model, style, anim, light, export; the older tab names render, light, mats, model, anim, export still work as tab) · layout (single, split, sizes, maps, sheet) · zoom (0 = fit, else a whole scale) · undo / redo: true · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {copy: bool, name} saves the asset as a file (a built-in asset is saved as a copy). lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, workspace: { type: "string" }, layout: { type: "string" }, zoom: { type: "number" }, undo: { type: "boolean" }, redo: { type: "boolean" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
 ];
 const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
@@ -511,10 +512,88 @@ async function callTool(name, a = {}) {
 				return json(studioState());
 			}
 		}
+		if (name === "ui" && import.meta.env.DEV) return json(await uiTool(a));
 		throw err(`unknown tool: ${name}`);
 	} finally {
 		S.via = null;
 	}
+}
+
+// Development builds only: drives the window with DOM events, to walk through tasks the way a user does and to
+// count the clicks they take. steps: [{ click: sel | { text, in, sel } }, { rclick }, { dbl }, { key, shift, meta, alt, phase: "down" | "up" },
+// { type: sel, value, enter }, { drag: sel, by: [dx, dy], from: [fx, fy] }, { wheel: sel, dy }, { hover }, { wait: ms },
+// { read: sel }, { attr: sel, name }, { count: sel }, { list: sel }]. It runs no code from the request.
+const UI = { clicks: 0, keys: 0, drags: 0 };
+function uiFind(q) {
+	if (typeof q === "string") return [...document.querySelectorAll(q)].find((e) => e.getClientRects().length) ?? null;
+	const all = [...(q.in ? document.querySelector(q.in) : document).querySelectorAll(q.sel ?? "button, [role=tab], [role=option], [role=treeitem], .zs-li, .menu-item, label, summary")];
+	const vis = all.filter((e) => e.getClientRects().length);
+	const txt = (e) => e.textContent.trim(), tip = (e) => e.title || e.getAttribute("aria-label") || "";
+	return vis.find((e) => txt(e) === q.text) ?? vis.find((e) => tip(e) === q.text) ?? vis.find((e) => tip(e).startsWith(q.text)) ?? vis.find((e) => txt(e).startsWith(q.text)) ?? null;
+}
+const uiSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function uiTool({ steps = [], reset = false }) {
+	if (reset) Object.assign(UI, { clicks: 0, keys: 0, drags: 0 });
+	const out = [];
+	const at = (el, f = [0.5, 0.5]) => {
+		const r = el.getBoundingClientRect();
+		return { clientX: r.left + r.width * f[0], clientY: r.top + r.height * f[1], bubbles: true, cancelable: true, composed: true, view: window, pointerId: 1, isPrimary: true, pointerType: "mouse" };
+	};
+	for (const st of steps) {
+		const q = st.click ?? st.rclick ?? st.dbl ?? st.drag ?? st.type ?? st.read ?? st.attr ?? st.hover ?? st.wheel;
+		const el = q !== undefined ? uiFind(q) : null;
+		if (q !== undefined && !el) throw err(`ui: nothing matches ${JSON.stringify(q)} (after ${out.length} results, step ${steps.indexOf(st) + 1})`);
+		const mods = { shiftKey: !!st.shift, altKey: !!st.alt, metaKey: !!st.meta, ctrlKey: !!st.ctrl };
+		if (st.click !== undefined || st.dbl !== undefined) {
+			if (el.disabled) throw err(`ui: ${JSON.stringify(q)} is disabled`);
+			const o = { ...at(el, st.at), ...mods, button: 0, buttons: 1 };
+			el.dispatchEvent(new PointerEvent("pointerdown", o)), el.dispatchEvent(new MouseEvent("mousedown", o));
+			el.focus?.();
+			el.dispatchEvent(new PointerEvent("pointerup", { ...o, buttons: 0 })), el.dispatchEvent(new MouseEvent("mouseup", { ...o, buttons: 0 }));
+			el.dispatchEvent(new MouseEvent("click", { ...o, buttons: 0, detail: 1 }));
+			UI.clicks++;
+			if (st.dbl !== undefined) el.dispatchEvent(new MouseEvent("dblclick", { ...o, buttons: 0, detail: 2 })), UI.clicks++;
+		} else if (st.rclick !== undefined) {
+			el.dispatchEvent(new MouseEvent("contextmenu", { ...at(el, st.at), button: 2 }));
+			UI.clicks++;
+		} else if (st.hover !== undefined) el.dispatchEvent(new PointerEvent("pointermove", at(el, st.at)));
+		else if (st.wheel !== undefined) el.dispatchEvent(new WheelEvent("wheel", { ...at(el, st.at), ...mods, deltaY: st.dy ?? -100 }));
+		else if (st.drag !== undefined) {
+			const a0 = at(el, st.from), b = { ...mods, button: st.button ?? 0 };
+			el.dispatchEvent(new PointerEvent("pointerdown", { ...a0, ...b, buttons: 1 }));
+			const n = st.moves ?? 6;
+			for (let i = 1; i <= n; i++) {
+				(st.via ? uiFind(st.via) : el).dispatchEvent(new PointerEvent("pointermove", { ...a0, ...b, buttons: 1, clientX: a0.clientX + (st.by[0] * i) / n, clientY: a0.clientY + (st.by[1] * i) / n }));
+				await uiSleep(16);
+			}
+			// the element may have been replaced during the drag; the release goes to it if it is still there
+			const held = el.isConnected;
+			(st.via ? uiFind(st.via) : held ? el : document.body).dispatchEvent(new PointerEvent("pointerup", { ...a0, ...b, buttons: 0, clientX: a0.clientX + st.by[0], clientY: a0.clientY + st.by[1] }));
+			out.push({ held });
+			UI.drags++;
+		} else if (st.type !== undefined) {
+			el.focus();
+			const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")?.set;
+			set ? set.call(el, st.value) : (el.value = st.value);
+			el.dispatchEvent(new Event("input", { bubbles: true }));
+			el.dispatchEvent(new Event("change", { bubbles: true }));
+			if (st.enter) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+			UI.keys++;
+		} else if (st.key !== undefined) {
+			const code = st.code ?? (/^[0-9]$/.test(st.key) ? `Digit${st.key}` : st.key.length === 1 && /[a-z]/i.test(st.key) ? `Key${st.key.toUpperCase()}` : st.key === " " ? "Space" : st.key);
+			const o = { key: st.key, code, ...mods, bubbles: true, cancelable: true };
+			const target = st.on ? uiFind(st.on) : document.activeElement && document.activeElement !== document.body && !st.global ? document.activeElement : document.body;
+			if (st.global) document.activeElement?.blur?.();
+			if (st.phase !== "up") target.dispatchEvent(new KeyboardEvent("keydown", o));
+			if (st.phase !== "down") target.dispatchEvent(new KeyboardEvent("keyup", o));
+			UI.keys++;
+		} else if (st.read !== undefined) out.push(/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? (el.type === "checkbox" ? el.checked : el.value) : el.textContent.trim().slice(0, 300));
+		else if (st.attr !== undefined) out.push(st.name === "class" ? el.className : st.name === "rect" ? (({ x, y, width, height }) => [x, y, width, height].map(Math.round))(el.getBoundingClientRect()) : (el.style[st.name] || el.getAttribute(st.name) || getComputedStyle(el)[st.name]));
+		else if (st.count !== undefined) out.push(document.querySelectorAll(st.count).length);
+		else if (st.list !== undefined) out.push([...document.querySelectorAll(st.list)].filter((e) => e.getClientRects().length).slice(0, st.max ?? 40).map((e) => (e.textContent.trim() || e.title || e.getAttribute("aria-label") || e.className).slice(0, 40)));
+		await uiSleep(st.wait ?? 80);
+	}
+	return { ...UI, out };
 }
 
 async function handle(msg) {

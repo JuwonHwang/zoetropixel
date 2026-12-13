@@ -94,6 +94,14 @@ export function savePrefs() {
 export const resetLights = () => ((ST.lights = DEFAULT_LIGHTS()), (ST.env = DEFAULT_ENV()));
 
 export const cur = () => ST.assets.find((a) => a.id === ST.cur) ?? null;
+// the export selection of clips belongs to the asset it was made for; another asset exports all of its clips
+// A selection whose clips are all gone (renamed back by undo, deleted) also counts as all; an empty selection is the base pose only.
+export const expClips = () => {
+	const picked = ST.exp.clipsOf === ST.cur ? ST.exp.clips : null;
+	if (!picked?.length) return picked;
+	const names = Object.keys(cur()?.doc.clips ?? {}), live = picked.filter((c) => names.includes(c));
+	return live.length ? live : null;
+};
 export const curClip = () => cur()?.doc.clips?.[ST.clip] ?? null;
 export const isDirty = (a) => !!a && JSON.stringify(a.doc) !== a.saved;
 export const DEFAULT_LAYOUT = { model: "split", style: "single", anim: "single", light: "split", export: "sheet" };
