@@ -257,6 +257,8 @@ impl Ctx {
             let k = s.blend.unwrap_or(asset.groups.get(&s.group).map(|g| g.blend).unwrap_or(0.0));
             let is_mark = s.landmark.is_some() && res <= s.landmark_max.unwrap_or(48.0);
             let thin = kind.thin() * s.scale;
+            // thickness used by smear ghosts; a lathe has no single thickness, so a quarter of its bound stands in
+            let gthin = if thin > 1e3 { kind.bound().1 * s.scale * 0.25 } else { thin };
             let mut inflate = s.inflate;
             if s.min_px > 0.0 {
                 inflate += (s.min_px * px * 0.5 - thin).max(0.0);
@@ -331,7 +333,7 @@ impl Ctx {
                         }
                         let sc = fwd.r.min_scale();
                         let grow = if s.bend != 0.0 || s.twist != 0.0 { 1.6 } else { 1.0 };
-                        let infl = inflate - age * 0.45 * thin.min(1e3);
+                        let infl = inflate - age * 0.45 * gthin;
                         prims.push(CPrim {
                             inv: fwd.inverse(),
                             rest_inv: base.inverse(),
@@ -341,7 +343,7 @@ impl Ctx {
                             br: lr * grow * (fwd.r.0.iter().map(|x| x.abs()).fold(0.0, f32::max) * 1.74).min(sc * 4.0).max(sc) + infl.max(0.0) + pattern.as_ref().map(|p| p.amp).unwrap_or(0.0),
                             group,
                             op: s.op,
-                            k: if *age > 0.0 { k.max(thin.min(1e3) * 1.5) } else { k },
+                            k: if *age > 0.0 { k.max(gthin * 1.5) } else { k },
                             mat,
                             part,
                             priority: s.priority,
@@ -413,23 +415,21 @@ struct Px {
     spec: f32,
     bounce: f32,
     level: i8,
+    /// band before reflected light and cleanup; what the next frame's hysteresis compares against
+    base: i8,
     line: u8,
     fixed: bool,
 }
-const EMPTY: Px = Px { prim: NONE, mat: 0, part: 0, prio: 0, p: V3::ZERO, n: V3::ZERO, ng: V3::ZERO, ao: 1.0, tone: 0.0, spec: 0.0, bounce: 0.0, level: 0, line: 0, fixed: false };
+const EMPTY: Px = Px { prim: NONE, mat: 0, part: 0, prio: 0, p: V3::ZERO, n: V3::ZERO, ng: V3::ZERO, ao: 1.0, tone: 0.0, spec: 0.0, bounce: 0.0, level: 0, base: 0, line: 0, fixed: false };
 
-/// Band choice of the previous frame per surface cell, for temporal stability.
+/// Band choice of the previous frame per screen pixel, for temporal stability.
 #[derive(Default, Clone)]
 pub struct Stable {
-    map: HashMap<u64, i8>,
+    /// (shape + 1, material, level) of each pixel of the previous frame; shape 0 = empty or fixed
+    prev: Vec<(u32, u16, i8)>,
     /// Rest → camera matrix of each primitive instance in the previous frame (motion vectors).
     prev_fwd: HashMap<u32, Aff>,
 }
-fn cell_key(shape: u32, mat: u16, q: V3, cell: f32) -> u64 {
-    let f = |x: f32| ((x / cell).floor() as i64 & 0xFFF) as u64;
-    ((shape as u64 & 0xFFFF) << 48) | ((mat as u64 & 0xFF) << 40) | (f(q.x) << 24) | (f(q.y) << 12) | f(q.z)
-}
-
 const TS: usize = 8;
 struct Tiles {
     tx: usize,
@@ -866,6 +866,10 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
         let col = &col[..nc];
         let g = view.grad_in(col, q.p, px * 0.12);
         q.ng = nfix.apply(g).norm();
+        // a visible point cannot face away from the viewer; finite differences across a silhouette can say so
+        if q.ng.z < 0.02 {
+            q.ng = v3(q.ng.x, q.ng.y, 0.02).norm();
+        }
         // shading normal: gradient over about a pixel, so sub-pixel relief does not reach the bands,
         // then pulled toward the primitive's center-out direction to shade it as one form
         let mut n = nfix.apply(view.grad_in(col, q.p, px * st.normal_px.max(0.1) * 0.5)).norm();
@@ -922,10 +926,9 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
     lap("surface");
     // pass 4: ramp level per pixel, with hysteresis against the previous frame's choice on the same surface cell
     let (lo, hi) = level_range(st);
-    let cell = px * 1.5;
     let margin = 0.045;
-    let prev = stable.as_ref().map(|s| &s.map);
-    let use_stable = st.stable && prev.is_some();
+    let use_stable = st.stable && stable.as_ref().map(|s| s.prev.len() == res * res).unwrap_or(false) && std::env::var("ZPX_NOHYST").is_err();
+    let sref = stable.as_deref();
     buf.par_iter_mut().enumerate().for_each(|(i, q)| {
         if q.prim == NONE {
             return;
@@ -945,13 +948,23 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
         let f = |t: f32| level_of(m.kind, &kp, t, q.spec, q.n.z, ry, res >= 96, m.gloss);
         let mut l = f(tone);
         if use_stable && m.kind < 8 {
+            // reprojection: where this surface point was on screen in the previous frame, and the band it had there.
+            // A point whose tone sits within the margin of a threshold keeps that band, so a band edge stays on
+            // its pixels through sub-pixel motion and light changes too small to matter.
             let c = &scene.prims[q.prim as usize];
-            if let Some(&pl) = prev.unwrap().get(&cell_key(c.shape, q.mat, c.rest_inv.apply(q.p), cell)) {
-                if pl != l && (f(tone - margin) == pl || f(tone + margin) == pl) {
-                    l = pl;
+            let s = sref.unwrap();
+            if let Some(pf) = s.prev_fwd.get(&c.uid) {
+                let b = pf.apply(c.rest_inv.apply(q.p));
+                let (bx, by) = ((b.x / px + ox).floor(), (oy - b.y / px).floor());
+                if bx >= 0.0 && by >= 0.0 && (bx as usize) < res && (by as usize) < res {
+                    let (ps, pm, pl) = s.prev[by as usize * res + bx as usize];
+                    if ps == c.shape + 1 && pm == q.mat && pl != l && (f(tone - margin) == pl || f(tone + margin) == pl) {
+                        l = pl;
+                    }
                 }
             }
         }
+        q.base = l;
         // reflected light on the far side of round forms
         if st.rim > 0.0 && res >= 40 && m.kind < 8 && q.bounce > 0.72 && q.n.z < 0.8 {
             if l == -2 || (l == -1 && kp.rim * st.rim >= 1.0) {
@@ -1058,13 +1071,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
                 s.prev_fwd.insert(c.uid, c.rest_inv.inverse());
             }
         }
-        s.map.clear();
-        for q in buf.iter() {
-            if q.prim != NONE && !q.fixed {
-                let c = &scene.prims[q.prim as usize];
-                s.map.insert(cell_key(c.shape, q.mat, c.rest_inv.apply(q.p), cell), q.level);
-            }
-        }
+        s.prev = buf.iter().map(|q| if q.prim != NONE && !q.fixed { (scene.prims[q.prim as usize].shape + 1, q.mat, q.base) } else { (0, 0, 0) }).collect();
     }
 
     lap("levels+clean");

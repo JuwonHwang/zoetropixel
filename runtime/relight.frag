@@ -41,11 +41,11 @@ Kind kindOf(int k) {
 	if (k == 7) return Kind(0.60, 0.07, 0.28, 0.60, 40.0, 0.50, 0.5); // liquid
 	return Kind(0.08, 0.10, 0.34, 0.70, 0.0, 0.0, 1.0);               // matte
 }
-int levelOf(int kind, Kind k, float tone, float spec, float nz, float ry, bool hiRes) {
+int levelOf(int kind, Kind k, float tone, float spec, float nz, float ry, bool hiRes, float gloss) {
 	if (kind == 9) return 0;
 	if (kind == 8) return nz > 0.80 ? 2 : nz > 0.50 ? 1 : nz > 0.22 ? 0 : -1;
 	int l = tone < k.deep ? -2 : tone < k.shadow ? -1 : tone < k.light ? 0 : 1;
-	if (k.specP > 0.0) {
+	if (k.specP > 0.0 && gloss > 0.0) {
 		if (spec > k.specThr) l = 2;
 		else if (kind == 3 && spec > k.specThr * 0.45 && l < 1) l += 1;
 		if (kind == 3 && l >= 0 && l < 2 && ry > -0.30 && ry < -0.02) l -= 1;
@@ -119,7 +119,7 @@ void main() {
 	// bounded response: the strongest light sets the form, the others add a restrained fill
 	float lit = min(best + uFill * (sum - best), 1.0);
 	float tone = 0.85 * lit + 0.15 * pow(packed.r, k.aow) * uAmbientLevel;
-	int level = levelOf(kind, k, tone, spec, n.z, 2.0 * n.z * n.y, uFrame.z >= 96.0);
+	int level = levelOf(kind, k, tone, spec, n.z, 2.0 * n.z * n.y, uFrame.z >= 96.0, gloss);
 	int idx = clamp(base + level, 0, len - 1);
 	vec3 c = texelFetch(uRamps, ivec2(idx, mat), 0).rgb;
 	bool unlit = (flags & 4) != 0;

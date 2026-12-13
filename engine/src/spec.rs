@@ -270,6 +270,9 @@ pub struct IkChain {
     /// Bend direction hint in model space (knee forward = [0, 0, 1]).
     #[serde(default)]
     pub pole: Option<[f32; 3]>,
+    /// Bone at the end of the chain (foot, hand) that keeps the orientation its keys give it while IK moves the chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -401,6 +404,9 @@ pub struct Burst {
     pub span: f32,
     #[serde(default)]
     pub drag: f32,
+    /// Height (model y) at which particles land and stay until their life ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<f32>,
 }
 fn burst_life() -> f32 {
     0.4

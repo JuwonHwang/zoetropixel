@@ -76,14 +76,16 @@ pub fn run(args: Vec<String>) {
         "sizes" => {
             // each size shown at the scale that makes it 256 px tall, plus angle variants on a second row
             let sizes = [16usize, 32, 64, 128, 256];
-            let angles: Vec<f32> = arg(&args, "--angles").map(|a| a.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![0.0]);
+            let angles: Vec<f32> = arg(&args, "--angles").map(|a| a.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![f32::NAN]);
             let (w, h) = (sizes.len() * 264 + 8, angles.len() * 264 + 8);
             let mut img: Vec<u8> = (0..w * h).flat_map(|_| [bg[0], bg[1], bg[2], 255]).collect();
             for (ai, a) in angles.iter().enumerate() {
                 for (i, r) in sizes.iter().enumerate() {
                     let mut st = style_of(&asset, &args);
                     st.res = *r as u32;
-                    st.angle = *a;
+                    if !a.is_nan() {
+                        st.angle = *a;
+                    }
                     let l = render_still(&asset, &st).unwrap_or_else(|e| fail(e));
                     let up = upscale(&l.baked, l.w, l.h, 256 / r, bg);
                     blit(&mut img, w, &up, 256, 256, 8 + i * 264, 8 + ai * 264);
@@ -161,6 +163,51 @@ pub fn run(args: Vec<String>) {
                 blit(&mut img, n * cell, &upscale(&lit, res, res, s, bg), res * s, res * s, (k + 1) * cell + 4, 4);
             }
             export::write_png(&out, n * cell, cell, &img, png::ColorType::Rgba, png::BitDepth::Eight, true).unwrap_or_else(|e| fail(e));
+        }
+        // Temporal figures of every clip under the given style variants. A flip is a pixel whose color goes
+        // A, B, A over three consecutive frames; a change is any pixel that differs from the frame before.
+        "flicker" => {
+            let variants = [("stable + snap", serde_json::json!({})), ("stable off", serde_json::json!({ "stable": false })), ("snap off", serde_json::json!({ "snap": false })), ("both off", serde_json::json!({ "stable": false, "snap": false }))];
+            let mut rows = Vec::new();
+            for name in asset.clips.keys() {
+                for (label, v) in &variants {
+                    let mut st = style_of(&asset, &args);
+                    st = spec::Style::layered(&asset, &{
+                        let mut o = serde_json::to_value(&st).unwrap();
+                        for (k, x) in v.as_object().unwrap() {
+                            o[k] = x.clone();
+                        }
+                        o
+                    });
+                    let c = render_clip(&asset, name, &st).unwrap_or_else(|e| fail(e));
+                    let f = &c.frames;
+                    let n = st.res as usize * st.res as usize;
+                    let px = |l: &render::Layers, i: usize| [l.baked[i * 4], l.baked[i * 4 + 1], l.baked[i * 4 + 2], l.baked[i * 4 + 3]];
+                    let (mut flips, mut changes, mut solid) = (0usize, 0usize, 0usize);
+                    let mut per_frame = Vec::new();
+                    for k in 1..f.len() {
+                        let before = flips;
+                        for i in 0..n {
+                            let (a, b) = (px(&f[k - 1], i), px(&f[k], i));
+                            solid += (b[3] != 0) as usize;
+                            changes += (a != b) as usize;
+                            if k + 1 < f.len() && a != b && px(&f[k + 1], i) == a {
+                                flips += 1;
+                            }
+                        }
+                        per_frame.push(flips - before);
+                    }
+                    if args.iter().any(|a| a == "--frames") {
+                        println!("  flips by frame: {}", per_frame.iter().enumerate().filter(|(_, v)| **v > 0).map(|(k, v)| format!("{}:{}", k + 1, v)).collect::<Vec<_>>().join(" "));
+                    }
+                    let per = |x: usize| x as f64 / (f.len().max(2) - 1) as f64;
+                    println!("{:<10} {:<14} frames {:>3}  flips/frame {:>7.2}  changes/frame {:>8.2}  solid px/frame {:>7.1}", name, label, f.len(), per(flips), per(changes), per(solid));
+                    rows.push(serde_json::json!({ "clip": name, "variant": label, "frames": f.len(), "flips_per_frame": per(flips), "changes_per_frame": per(changes), "solid_px": per(solid) }));
+                }
+            }
+            if let Some(p) = arg(&args, "--json") {
+                std::fs::write(p, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+            }
         }
         _ => {
             let _ = Path::new("");

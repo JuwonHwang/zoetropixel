@@ -265,7 +265,7 @@ pub struct Player<'a> {
     pub clip: &'a Clip,
     pub rig: Rig,
     tracks: Vec<BoneTracks>,
-    ik: Vec<(usize, usize, Option<V3>, Track, Track)>,
+    ik: Vec<(usize, usize, Option<V3>, Track, Track, Option<usize>)>,
 }
 
 impl<'a> Player<'a> {
@@ -304,7 +304,11 @@ impl<'a> Player<'a> {
                     tw.0.push(TKey { t: k.t, v: [q.w, 0.0, 0.0], ease: e });
                 }
             }
-            ik.push((u, l, c.pole.map(V3::from), tp, tw));
+            let end = match &c.end {
+                Some(e) => Some(*rig.index.get(e).ok_or(format!("ik {}: bone {} does not exist", c.name, e))?),
+                None => None,
+            };
+            ik.push((u, l, c.pole.map(V3::from), tp, tw, end));
         }
         Ok(Player { asset, clip, rig, tracks, ik })
     }
@@ -344,11 +348,12 @@ impl<'a> Player<'a> {
             }
         }
         let mut mats = self.rig.fk(&loc);
-        for (u, l, pole, tp, tw) in &self.ik {
+        for (u, l, pole, tp, tw, end) in &self.ik {
             let (Some(target), Some(w)) = (tp.at(t, dur, c.looped), tw.at(t, dur, c.looped)) else { continue };
             if w[0] <= 0.001 {
                 continue;
             }
+            let keep = end.map(|e| mats[e].r);
             let a = mats[*u].apply(self.rig.joint[*u]);
             let b = mats[*l].apply(self.rig.joint[*l]);
             let e = mats[*l].apply(self.rig.tip[*l]);
@@ -368,6 +373,12 @@ impl<'a> Player<'a> {
             self.rig.turn(&mut mats, *u, a, M3::from_to(b - a, b2 - a));
             let e1 = mats[*l].apply(self.rig.tip[*l]);
             self.rig.turn(&mut mats, *l, b2, M3::from_to(e1 - b2, a + dir * d - b2));
+            // the end bone goes back to the orientation it had before the chain was solved (a foot stays flat)
+            if let (Some(e), Some(r0)) = (*end, keep) {
+                let j = mats[e].apply(self.rig.joint[e]);
+                let back = r0.mul(mats[e].r.inverse());
+                self.rig.turn(&mut mats, e, j, back);
+            }
         }
         mats
     }
@@ -425,14 +436,24 @@ impl<'a> Player<'a> {
                             p = p + v * h;
                         }
                     }
-                    let (da, mut ds) = ((target - j).norm(), (p - j).norm());
+                    let da = (target - j).norm();
+                    // the mass can pass through the joint when the parent moves along the bone; then its direction is undefined
+                    let mut ds = if (p - j).len() > 1e-5 { (p - j).norm() } else { da };
                     let ang = da.dot(ds).clamp(-1.0, 1.0).acos();
                     let lim = s.limit * RAD;
                     if ang > lim {
-                        let ax = da.cross(ds);
-                        if ax.len() > 1e-6 {
-                            ds = M3::axis_angle(ax.norm(), lim).apply(da);
-                            p = j + ds * (target - j).len();
+                        let mut ax = da.cross(ds);
+                        if ax.len() <= 1e-6 {
+                            // exactly opposite: any axis perpendicular to the bone
+                            ax = da.cross(if da.z.abs() < 0.9 { v3(0.0, 0.0, 1.0) } else { v3(1.0, 0.0, 0.0) });
+                        }
+                        ds = M3::axis_angle(ax.norm(), lim).apply(da);
+                        p = j + ds * (target - j).len();
+                        // the part of the velocity that drives the mass further past the limit is removed
+                        let out = (p - target).norm();
+                        let vo = v.dot(out);
+                        if vo > 0.0 {
+                            v = v - out * vo;
                         }
                     }
                     state[si] = Some((p, v));
@@ -517,9 +538,16 @@ impl<'a> Player<'a> {
                         let dir = if d.len() < 1e-5 { rnd } else { (d.norm() * (1.0 - bu.spread) + rnd * bu.spread).norm() };
                         let vel = dir * (bu.speed * (0.55 + 0.9 * hash1(seed + 4)));
                         let ta = if bu.drag > 0.0 { (1.0 - (-bu.drag * age).exp()) / bu.drag } else { age };
-                        let p = origin + vel * ta + v3(0.0, -0.5 * bu.gravity * age * age, 0.0);
+                        let mut p = origin + vel * ta + v3(0.0, -0.5 * bu.gravity * age * age, 0.0);
                         let r = bu.size * 0.5 * (1.0 - age / bu.life).powf(0.6) * (0.7 + 0.6 * hash1(seed + 5));
-                        fr.extras.push(Extra { c: None, a: p, b: p - vel * (0.012 * (1.0 - age / bu.life)), ra: r, rb: r * 0.7, material: bu.material.clone(), blend: 0.0, group: 2000 + bi as u32, level: if age < bu.life * 0.35 { 2 } else if age < bu.life * 0.7 { 1 } else { 0 } });
+                        let mut tail = 0.012;
+                        if let Some(fl) = bu.floor {
+                            if p.y < fl + r {
+                                p.y = fl + r;
+                                tail = 0.0;
+                            }
+                        }
+                        fr.extras.push(Extra { c: None, a: p, b: p - vel * (tail * (1.0 - age / bu.life)), ra: r, rb: r * 0.7, material: bu.material.clone(), blend: 0.0, group: 2000 + bi as u32, level: if age < bu.life * 0.35 { 2 } else if age < bu.life * 0.7 { 1 } else { 0 } });
                     }
                 }
                 out.push(fr);

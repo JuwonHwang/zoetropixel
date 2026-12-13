@@ -38,8 +38,8 @@ export function createKit(name, opt = {}) {
 			A.springs.push({ bone, ...o });
 			return k;
 		},
-		ik(name, upper, lower, pole) {
-			A.ik.push({ name, upper, lower, ...(pole ? { pole } : {}) });
+		ik(name, upper, lower, pole, end) {
+			A.ik.push({ name, upper, lower, ...(pole ? { pole } : {}), ...(end ? { end } : {}) });
 			return k;
 		},
 		// clip(name, { duration, loop, on, desc, osc, hitstops, smears, trails, bursts }, [key(t, pose, { ease, ik }), ...])
