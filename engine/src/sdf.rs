@@ -209,7 +209,8 @@ impl Kind {
                     let v = e * (e.dot(q) / e.dot(e).max(1e-12)).clamp(0.0, 1.0) - q;
                     v.dot(v)
                 };
-                let outside = ba.cross(nor).dot(pa).signum() + cb.cross(nor).dot(pb).signum() + ac.cross(nor).dot(pc).signum() < 2.0;
+                // a triangle with no area is its longest edge: the inside test has no meaning there
+                let outside = nor.dot(nor) < 1e-12 || ba.cross(nor).dot(pa).signum() + cb.cross(nor).dot(pb).signum() + ac.cross(nor).dot(pc).signum() < 2.0;
                 let d2 = if outside { edge(ba, pa).min(edge(cb, pb)).min(edge(ac, pc)) } else { nor.dot(pa).powi(2) / nor.dot(nor).max(1e-12) };
                 d2.sqrt() - r
             }

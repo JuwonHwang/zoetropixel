@@ -46,6 +46,9 @@ pub fn run(args: Vec<String>) {
     if args[0] == "bench" {
         return bench(&args);
     }
+    if args[0] == "soak" {
+        return soak(&args);
+    }
     let asset = load_asset(&std::fs::read_to_string(&args[1]).expect("cannot read the asset file")).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1)
@@ -229,6 +232,53 @@ fn peak_rss_mb() -> f64 {
     // `ps` reports the resident set of this process in KiB
     let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output();
     out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok()).map(|k| k / 1024.0).unwrap_or(0.0)
+}
+
+/// Long run: renders every clip of the given assets over and over for `--seconds` (default 60) at `--res`
+/// (default 64) and reports frame time and resident memory per 10 s window.
+fn soak(args: &[String]) {
+    use std::time::Instant;
+    let files: Vec<&String> = args[1..].iter().take_while(|a| !a.starts_with("--")).collect();
+    let res: u32 = arg(args, "--res").map(|s| s.parse().unwrap()).unwrap_or(64);
+    let secs: f64 = arg(args, "--seconds").map(|s| s.parse().unwrap()).unwrap_or(60.0);
+    let assets: Vec<spec::Asset> = files.iter().map(|f| load_asset(&std::fs::read_to_string(f).expect("cannot read the asset file")).expect("asset")).collect();
+    let mut jobs = Vec::new();
+    for a in &assets {
+        let st = spec::Style::layered(a, &serde_json::json!({ "res": res }));
+        for c in a.clips.values() {
+            jobs.push((render::Ctx::new(a, &st).unwrap(), a, anim::Player::new(a, c, res as f32).unwrap().bake()));
+        }
+    }
+    let t0 = Instant::now();
+    let (mut window, mut wstart, mut total, mut rows) = (Vec::new(), 0.0f64, 0usize, Vec::new());
+    'outer: loop {
+        for (ctx, a, frames) in &jobs {
+            let mut stb = render::Stable::default();
+            for f in frames {
+                let t = Instant::now();
+                std::hint::black_box(render::render(ctx, a, f, Some(&mut stb)));
+                window.push(t.elapsed().as_secs_f64() * 1000.0);
+                total += 1;
+                let now = t0.elapsed().as_secs_f64();
+                if now - wstart >= 10.0 || now >= secs {
+                    let n = window.len();
+                    let s = stats(&mut window);
+                    let rss = peak_rss_mb();
+                    println!("{:>5.0}-{:>4.0} s  frames {:>6}  mean {:>6.2}  p95 {:>6.2}  p99 {:>6.2}  max {:>7.2} ms  resident {:>6.1} MiB", wstart, now, n, s["mean"].as_f64().unwrap(), s["p95"].as_f64().unwrap(), s["p99"].as_f64().unwrap(), s["max"].as_f64().unwrap(), rss);
+                    rows.push(serde_json::json!({ "from_s": wstart, "to_s": now, "frames": n, "render_ms": s, "resident_mb": rss }));
+                    window.clear();
+                    wstart = now;
+                    if now >= secs {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+    println!("{total} frames in {:.1} s at {res}px", t0.elapsed().as_secs_f64());
+    if let Some(p) = arg(args, "--json") {
+        std::fs::write(p, serde_json::to_string_pretty(&rows).unwrap()).ok();
+    }
 }
 
 /// Timing of the authoring renderer and of the CPU reference of the runtime lighting, per sprite height.

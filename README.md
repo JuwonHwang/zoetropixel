@@ -30,6 +30,25 @@ The 3D model node chooses how the model is made. The method cannot change once t
 
 Both methods share the parts, pivots, poses, 3D view, renderer, shading settings and fixed frame size. The renderer draws a mesh model by rasterizing its triangles at the same sample points it casts voxel rays through, with normals interpolated across each triangle. The "darken crevices" option reads voxel cells and has no effect on a mesh model.
 
+## Engine studio (pixel-art asset engine)
+
+View → Engine studio opens a second workspace built on `engine/`, a modeling, animation and rendering engine
+written in Rust for this app (crate `zpx_engine`, no general-purpose 3D engine underneath). An asset is a
+document (`*.zpa.json`) of bones, implicit-surface shapes, materials and animation clips. The engine renders it
+directly at the sprite's pixel size (16 to 256 px) and writes every channel from the same 3D source: baked,
+albedo, normal, geometric normal, depth, AO, emission, material, motion, packed data and the ramp lookup.
+
+- **Studio**: asset library, model / material / animation parameters, 60 fps timeline, camera direction,
+  elevation and projection, size, outline, palette, tones, light, a view per channel, and a live-light view that
+  relights the sprite in WebGL from the 2D textures only. Save, open, export.
+- **Command line**: `engine/target/release/zpx still|sizes|clip|export|relight|flicker|bench <asset.zpa.json>`
+  (`cargo build --release` in `engine/`). The app binary runs the same commands with `--zpx` as its first argument.
+- **Authoring**: assets are written with `src/engine/kit.mjs` (`assets/src/*.mjs` → `node assets/build.mjs`).
+  Guide: [docs/engine/authoring.md](docs/engine/authoring.md).
+- **In a game**: [docs/engine/runtime.md](docs/engine/runtime.md) describes the exported files, the reference
+  shader (`runtime/relight.frag`) and the test scene (`runtime/index.html`).
+- **Measurements and limits**: [docs/engine/report.md](docs/engine/report.md).
+
 ## Features
 
 - **View angle and directions.** The view presets set only the angle: side view (0°), quarter view (30°), top-down (90°), or a custom angle from -90° to 90°. Directions are a separate setting in the 2D animation stage, so any view can export 1, 2, 4, 8, 16 or any other number of directions. New files start with 8. With the side view, the "left/right pair" buttons set the two side directions, turned 0°, 15° or 30° toward the viewer.

@@ -235,7 +235,7 @@ function panelLight() {
 			h("div", { className: "stu-card" },
 				h("div", { className: "stu-row" }, check(l.on, (v) => (l.on = v)), select(l.kind, [["dir", t("Directional")], ["point", t("Point")], ["spot", t("Spot")]], (v) => ((l.kind = v), v === "dir" ? (l.dir ??= [-0.5, 0.6, 0.6]) : ((l.pos ??= [0.5, 0.3, 0.35]), (l.radius ??= 1.3), (l.dir ??= [0, -1, 0])), paintPanel())), color(l.color, (v) => (l.color = v)), h("button", { type: "button", className: "stu-x", "aria-label": t("Remove"), onclick: () => (ST.lights.splice(i, 1), paintPanel()) }, "×")),
 				field(t("Intensity"), range(l.intensity, 0, 2.5, 0.05, (v) => (l.intensity = v))),
-				l.kind === "dir" ? lightPad(l.dir, () => {}) : [field(t("Radius"), range(l.radius, 0.2, 3, 0.05, (v) => (l.radius = v))), field(t("Height"), range(l.pos[2], 0, 1.5, 0.05, (v) => (l.pos[2] = v))), field(t("Motion"), seg(l.follow ? "follow" : l.orbit ? "orbit" : "fixed", [["follow", t("Pointer")], ["orbit", t("Orbit")], ["fixed", t("Fixed")]], (v) => ((l.follow = v === "follow"), (l.orbit = v === "orbit"), paintPanel())))],
+				l.kind === "dir" ? lightPad(l.dir, () => {}) : [field(t("Radius"), range(l.radius, 0.2, 3, 0.05, (v) => (l.radius = v))), field(t("Light height"), range(l.pos[2], 0, 1.5, 0.05, (v) => (l.pos[2] = v))), field(t("Movement"), seg(l.follow ? "follow" : l.orbit ? "orbit" : "fixed", [["follow", t("Pointer")], ["orbit", t("Orbit")], ["fixed", t("Fixed")]], (v) => ((l.follow = v === "follow"), (l.orbit = v === "orbit"), paintPanel())))],
 			),
 		);
 	});

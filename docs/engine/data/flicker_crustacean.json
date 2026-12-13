@@ -1,0 +1,98 @@
+[
+  {
+    "changes_per_frame": 243.19883040935673,
+    "clip": "attack",
+    "flips_per_frame": 43.67836257309941,
+    "frames": 172,
+    "solid_px": 829.578947368421,
+    "variant": "stable + snap"
+  },
+  {
+    "changes_per_frame": 256.093567251462,
+    "clip": "attack",
+    "flips_per_frame": 48.37426900584796,
+    "frames": 172,
+    "solid_px": 829.578947368421,
+    "variant": "stable off"
+  },
+  {
+    "changes_per_frame": 243.19883040935673,
+    "clip": "attack",
+    "flips_per_frame": 43.67836257309941,
+    "frames": 172,
+    "solid_px": 829.578947368421,
+    "variant": "snap off"
+  },
+  {
+    "changes_per_frame": 256.093567251462,
+    "clip": "attack",
+    "flips_per_frame": 48.37426900584796,
+    "frames": 172,
+    "solid_px": 829.578947368421,
+    "variant": "both off"
+  },
+  {
+    "changes_per_frame": 212.99115044247787,
+    "clip": "guard",
+    "flips_per_frame": 35.54867256637168,
+    "frames": 114,
+    "solid_px": 772.1946902654868,
+    "variant": "stable + snap"
+  },
+  {
+    "changes_per_frame": 228.73451327433628,
+    "clip": "guard",
+    "flips_per_frame": 43.51327433628319,
+    "frames": 114,
+    "solid_px": 772.1946902654868,
+    "variant": "stable off"
+  },
+  {
+    "changes_per_frame": 212.99115044247787,
+    "clip": "guard",
+    "flips_per_frame": 35.54867256637168,
+    "frames": 114,
+    "solid_px": 772.1946902654868,
+    "variant": "snap off"
+  },
+  {
+    "changes_per_frame": 228.73451327433628,
+    "clip": "guard",
+    "flips_per_frame": 43.51327433628319,
+    "frames": 114,
+    "solid_px": 772.1946902654868,
+    "variant": "both off"
+  },
+  {
+    "changes_per_frame": 273.94871794871796,
+    "clip": "walk",
+    "flips_per_frame": 29.846153846153847,
+    "frames": 40,
+    "solid_px": 837.7692307692307,
+    "variant": "stable + snap"
+  },
+  {
+    "changes_per_frame": 292.3333333333333,
+    "clip": "walk",
+    "flips_per_frame": 34.53846153846154,
+    "frames": 40,
+    "solid_px": 837.7692307692307,
+    "variant": "stable off"
+  },
+  {
+    "changes_per_frame": 273.94871794871796,
+    "clip": "walk",
+    "flips_per_frame": 29.846153846153847,
+    "frames": 40,
+    "solid_px": 837.7692307692307,
+    "variant": "snap off"
+  },
+  {
+    "changes_per_frame": 292.3333333333333,
+    "clip": "walk",
+    "flips_per_frame": 34.53846153846154,
+    "frames": 40,
+    "solid_px": 837.7692307692307,
+    "variant": "both off"
+  }
+]

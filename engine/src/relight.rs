@@ -71,6 +71,8 @@ pub fn relight(l: &Layers, mats: &[MatInfo], lights: &[Light], env: &Env) -> Vec
             let (mut sum, mut best, mut spec) = (0.0f32, 0.0f32, 0.0f32);
             let mut tint = [0.0f32; 3];
             for lt in lights {
+                // screen distance to a point light: the shadow walk stops there
+                let reach = if lt.kind == 0 { f32::MAX } else { ((lt.pos[0] - (x as f32 + 0.5)).powi(2) + (lt.pos[1] - (y as f32 + 0.5)).powi(2)).sqrt() };
                 let (ldir, att) = if lt.kind == 0 {
                     (norm(lt.dir), 1.0)
                 } else {
@@ -105,7 +107,11 @@ pub fn relight(l: &Layers, mats: &[MatInfo], lights: &[Light], env: &Env) -> Vec
                                 break;
                             }
                             let j = py as usize * w + px as usize;
-                            if l.material[j * 4 + 3] == 0 {
+                            if k as f32 > reach {
+                                break;
+                            }
+                            // empty pixels and outline pixels (which sit on the silhouette, not on a surface) do not block
+                            if l.material[j * 4 + 3] == 0 || l.material[j * 4 + 2] & 1 != 0 {
                                 continue;
                             }
                             let ray = d0 + 1.5 + sz * k as f32;
@@ -124,7 +130,7 @@ pub fn relight(l: &Layers, mats: &[MatInfo], lights: &[Light], env: &Env) -> Vec
                 }
                 if kp.spec_p > 0.0 && c > 0.0 {
                     let hv = norm([ldir[0], ldir[1], ldir[2] + 1.0]);
-                    spec = spec.max(dot(n, hv).max(0.0).powf(kp.spec_p) * att.min(1.0) * (m.gloss).min(1.0));
+                    spec = spec.max(dot(n, hv).max(0.0).powf(kp.spec_p) * (att * lt.intensity).min(1.0) * (m.gloss).min(1.0));
                 }
             }
             // bounded response: the strongest light sets the form, the others add a restrained fill

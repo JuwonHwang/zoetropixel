@@ -2,8 +2,8 @@
 // ZoetroPixel reference shader: palette-ramp relighting of an exported sprite (GLSL ES 3.00 / WebGL2).
 // Inputs are the exported textures of one sprite set, all sampled with NEAREST and no mipmaps:
 //   uNormal   <name>_normal.png    view-space normal, rgb = n * 0.5 + 0.5, y up, z toward the viewer (linear data)
-//   uPacked   <name>_packed.png    r = AO, g = depth (0.5 = pivot plane, range = frame size in px), b = material id,
-//                                  a = 128 + flags * 16 (flags: 1 outline, 2 inner line, 4 unlit), 0 = empty
+//   uPacked   <name>_packed.png    r = AO, g = depth (0.5 = pivot plane, range = frame size in px), b = material id + flags * 32
+//                                  (flags: 1 outline, 2 inner line, 4 unlit), a = 255 where solid, 0 = empty
 //   uAlbedo   <name>_albedo.png    unlit base color (sRGB)
 //   uEmission <name>_emission.png  self-lit color (sRGB)
 //   uRamps    <name>_ramps.png     one row per material: x 0..7 ramp dark to light, x 8 = (length, base index, kind)
@@ -60,8 +60,9 @@ void main() {
 	ivec2 t = texel(vPix);
 	vec4 packed = texelFetch(uPacked, t, 0);
 	if (packed.a < 0.25) discard;
-	int flags = int(floor((packed.a * 255.0 - 128.0) / 16.0 + 0.5));
-	int mat = int(packed.b * 255.0 + 0.5);
+	int packedB = int(packed.b * 255.0 + 0.5);
+	int flags = packedB >> 5;
+	int mat = packedB & 31;
 	vec3 alb = texelFetch(uAlbedo, t, 0).rgb;
 	vec3 emi = texelFetch(uEmission, t, 0).rgb;
 	vec3 n = normalize(texelFetch(uNormal, t, 0).rgb * 2.0 - 1.0);
@@ -82,10 +83,11 @@ void main() {
 	vec3 tint = vec3(0.0);
 	for (int i = 0; i < 8; i++) {
 		if (i >= uLightCount) break;
-		vec3 ldir; float att = 1.0;
+		vec3 ldir; float att = 1.0; float reach = 1e9;
 		if (uLightPos[i].w < 0.5) ldir = normalize(uLightDir[i].xyz);
 		else {
 			vec3 v = vec3(uLightPos[i].x - vPix.x, vPix.y - uLightPos[i].y, uLightPos[i].z - d0);
+			reach = length(v.xy); // the shadow walk stops at the light
 			float a = clamp(1.0 - length(v) / max(uLightRadius[i], 1.0), 0.0, 1.0);
 			att = a * a;
 			ldir = normalize(v);
@@ -100,11 +102,12 @@ void main() {
 			if (lxy > 0.05) {
 				vec3 s = vec3(ldir.x / lxy, -ldir.y / lxy, ldir.z / lxy);
 				for (int j = 1; j <= 12; j++) {
-					if (j > uShadowSteps) break;
+					if (j > uShadowSteps || float(j) > reach) break;
 					vec2 p = vPix + s.xy * float(j);
 					if (p.x < 0.0 || p.y < 0.0 || p.x >= uFrame.z || p.y >= uFrame.w) break;
 					vec4 q = texelFetch(uPacked, texel(p), 0);
-					if (q.a < 0.25) continue;
+					// empty texels and outline texels (on the silhouette, not on a surface) do not block
+					if (q.a < 0.25 || ((int(q.b * 255.0 + 0.5) >> 5) & 1) != 0) continue;
 					float ray = d0 + 1.5 + s.z * float(j);
 					float dj = depthPx(q);
 					if (dj > ray && dj < ray + 14.0) { c = 0.0; break; }
@@ -114,7 +117,7 @@ void main() {
 		sum += c;
 		best = max(best, c);
 		tint += uLightColor[i].rgb * c;
-		if (k.specP > 0.0 && c > 0.0) spec = max(spec, pow(max(dot(n, normalize(ldir + vec3(0.0, 0.0, 1.0))), 0.0), k.specP) * min(att, 1.0) * min(gloss, 1.0));
+		if (k.specP > 0.0 && c > 0.0) spec = max(spec, pow(max(dot(n, normalize(ldir + vec3(0.0, 0.0, 1.0))), 0.0), k.specP) * min(att * uLightColor[i].a, 1.0) * min(gloss, 1.0));
 	}
 	// bounded response: the strongest light sets the form, the others add a restrained fill
 	float lit = min(best + uFill * (sum - best), 1.0);

@@ -1,0 +1,98 @@
+[
+  {
+    "changes_per_frame": 307.2546583850932,
+    "clip": "burst",
+    "flips_per_frame": 41.2360248447205,
+    "frames": 162,
+    "solid_px": 786.5031055900621,
+    "variant": "stable + snap"
+  },
+  {
+    "changes_per_frame": 313.3167701863354,
+    "clip": "burst",
+    "flips_per_frame": 42.50931677018634,
+    "frames": 162,
+    "solid_px": 786.5031055900621,
+    "variant": "stable off"
+  },
+  {
+    "changes_per_frame": 299.9378881987578,
+    "clip": "burst",
+    "flips_per_frame": 34.22360248447205,
+    "frames": 162,
+    "solid_px": 786.3726708074535,
+    "variant": "snap off"
+  },
+  {
+    "changes_per_frame": 306.19875776397515,
+    "clip": "burst",
+    "flips_per_frame": 36.2111801242236,
+    "frames": 162,
+    "solid_px": 786.3726708074535,
+    "variant": "both off"
+  },
+  {
+    "changes_per_frame": 411.3063063063063,
+    "clip": "cast",
+    "flips_per_frame": 59.252252252252255,
+    "frames": 112,
+    "solid_px": 1049.8468468468468,
+    "variant": "stable + snap"
+  },
+  {
+    "changes_per_frame": 418.9099099099099,
+    "clip": "cast",
+    "flips_per_frame": 60.072072072072075,
+    "frames": 112,
+    "solid_px": 1049.8468468468468,
+    "variant": "stable off"
+  },
+  {
+    "changes_per_frame": 383.3693693693694,
+    "clip": "cast",
+    "flips_per_frame": 50.68468468468468,
+    "frames": 112,
+    "solid_px": 1049.2252252252251,
+    "variant": "snap off"
+  },
+  {
+    "changes_per_frame": 391.63963963963965,
+    "clip": "cast",
+    "flips_per_frame": 52.9009009009009,
+    "frames": 112,
+    "solid_px": 1049.2252252252251,
+    "variant": "both off"
+  },
+  {
+    "changes_per_frame": 109.37062937062937,
+    "clip": "float",
+    "flips_per_frame": 7.286713286713287,
+    "frames": 144,
+    "solid_px": 1036.86013986014,
+    "variant": "stable + snap"
+  },
+  {
+    "changes_per_frame": 115.58741258741259,
+    "clip": "float",
+    "flips_per_frame": 8.503496503496503,
+    "frames": 144,
+    "solid_px": 1036.86013986014,
+    "variant": "stable off"
+  },
+  {
+    "changes_per_frame": 113.98601398601399,
+    "clip": "float",
+    "flips_per_frame": 8.391608391608392,
+    "frames": 144,
+    "solid_px": 1035.7202797202797,
+    "variant": "snap off"
+  },
+  {
+    "changes_per_frame": 121.88111888111888,
+    "clip": "float",
+    "flips_per_frame": 9.846153846153847,
+    "frames": 144,
+    "solid_px": 1035.7202797202797,
+    "variant": "both off"
+  }
+]
