@@ -1,0 +1,25 @@
+[package]
+name = "zpx_engine"
+version = "0.1.0"
+edition = "2021"
+description = "ZoetroPixel engine: implicit-surface modeling, animation and pixel-art rendering"
+
+[lib]
+name = "zpx_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zpx"
+path = "src/bin/zpx.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1"
+png = "0.17"
+gif = "0.13"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "thin"
