@@ -59,6 +59,9 @@ Options:
   axis), `fur`, `noise`, `ridges`. Relief under a third of a pixel is dropped automatically.
 - `region: { material, type, size, offset, axis, threshold }`: a second material where the mask holds.
   `stripes`, `spots`, `above` / `below` (along the axis, at `offset` in shape-local units), `front`, `noise`.
+  `axis` is a vector `[x, y, z]` (not a letter; only `repeat.axis` takes "x" / "y" / "z"). `offset` and `axis`
+  are in the shape's local frame, which equals the bone's frame when the shape has no `pos` and `rot`.
+  `scale` of a shape is one number.
 - `bend`, `twist` (degrees per unit along local y), `inflate` (surface offset).
 
 ## Materials
@@ -99,7 +102,9 @@ Every clip is rendered at 60 fps. `k.clip(name, { duration, loop, desc, on, osc,
   first), `elastic`, `bounce`, `smooth` (spline through the neighboring keys: arcs).
 - `stretch: s` scales the bone's subtree along y by s and across by 1/√s (squash and stretch, volume kept).
 - IK: `k.ik("legL", "thighL", "shinL", [0, 0, 1])` (pole = bend direction), then `ik: { legL: { pos: [x, y, z], w: 1 } }`
-  in keys puts the lower bone's `tip` on that point (planted feet, hands on a weapon).
+  in keys puts the lower bone's `tip` on that point (planted feet, hands on a weapon). A fifth argument names the
+  end bone (`k.ik("legL", "thighL", "shinL", [0, 0, 1], "footL")`): it keeps the orientation its keys give it,
+  so a planted foot stays flat while the leg bends.
 - Springs: `k.spring(bone, { stiffness, damping, gravity, limit })` makes the bone lag and overshoot its
   animated direction (tails, ears, cloth, antennae, hair): follow-through and overlapping action for free.
   Give spring bones a `tip`.
@@ -115,6 +120,7 @@ Every clip is rendered at 60 fps. `k.clip(name, { duration, loop, desc, on, osc,
   current one (stretched limb or body on fast frames).
 - `bursts: [{ t, bone, pos, n, dir, speed, spread, gravity, life, size, material, seed, span, drag }]`:
   particles (sparks, dust, droplets, embers). `span` > 0 keeps emitting; in a loop particles wrap around.
+  `floor: y` makes particles land at that height and stay there until their life ends.
 
 Animation principles to apply, not just list: anticipation before every fast action (a slower key in the
 opposite direction), a few frames of very fast motion for the action itself (`in3` / `in5` into the contact
