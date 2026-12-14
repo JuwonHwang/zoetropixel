@@ -1,8 +1,8 @@
 // App-side parts of the anim pipeline: renderer stage · shading stage (light grid · real-time lighting preview) · preview sheet
 // When settings differ from the current version, a worker draws a preview sheet; a button makes the new version
-import { $, S, h, img, sheetOf } from "./state.js";
+import { $, S, h, img, isEngine, sheetOf } from "./state.js";
 import { DEFAULT_LIGHT, RENDERERS, RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
-import { buildModelSrc, lightOf, outlineColor, redoList, renderKey, renderVersion, shadingOf, specOf, styleOf } from "./flow.js";
+import { buildModelSrc, engineRender, lightOf, outlineColor, redoList, renderKey, renderVersion, shadingOf, specOf, styleOf } from "./flow.js";
 import { touch } from "./files.js";
 import { drawers, renderAll } from "./view.js";
 import { toast } from "./main.js";
@@ -66,6 +66,8 @@ export function revertRender(d) {
 export function rerender(d, note = null) {
 	if (!d?.model || d.job) return false;
 	if (!d.anims.every((a) => d.model.anims?.[a])) return false;
+	// An engine project: Rust draws the sheet
+	if (isEngine(d)) return engineRender(d, note);
 	// Drawing is synchronous and blocks the window, so show the busy state first and draw next frame (short, not cancellable)
 	const job = { kind: "render", stage: "anim", quick: true, started: Date.now(), steps: [{ t: 0, label: t("Drawing sheet · {n} directions", { n: d.angles.length }) }] };
 	d.job = job;

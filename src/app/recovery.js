@@ -3,7 +3,7 @@
 import * as io from "./io.js";
 import { S } from "./state.js";
 import { fileName, openRecovered, parseSprite } from "./files.js";
-import { dialog, snapshot } from "./main.js";
+import { dialog, snapshot, writeProject } from "./main.js";
 import { t } from "../i18n/i18n.js";
 
 const EVERY_MS = 30_000;
@@ -32,7 +32,7 @@ async function pass() {
 		if (d._rec?.rev === d.rev) continue;
 		const rev = d.rev;
 		try {
-			await io.writeText(`${await recDir()}/${nameOf(d)}`, snapshot(d, { recovery: { path: d.path ?? null, name: fileName(d), at: Date.now() } }));
+			await writeProject(d, `${await recDir()}/${nameOf(d)}`, snapshot(d, { recovery: { path: d.path ?? null, name: fileName(d), at: Date.now() } }));
 			d._rec = { name: nameOf(d), rev };
 		} catch (err) {
 			console.warn("Could not write a recovery copy", fileName(d), err);

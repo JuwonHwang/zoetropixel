@@ -133,10 +133,15 @@ export const bus = {
 	},
 	// set by the engine layer: ask for a new render of the current asset
 	render: () => {},
+	edited: () => {},
 };
 
 // ---------- Editing the asset document, with undo ----------
 const UNDO_MAX = 120;
+export function pushUndo(a, snapshot) {
+	(a.undo ??= []).push(snapshot);
+	if (a.undo.length > UNDO_MAX) a.undo.shift();
+}
 // key: edits with the same key within a second form one undo step (a slider drag, typing in one field)
 export function edit(fn, { key = null, structural = false, quiet = false } = {}) {
 	const a = cur();
@@ -150,15 +155,13 @@ export function edit(fn, { key = null, structural = false, quiet = false } = {})
 		a.doc = JSON.parse(before);
 		throw e;
 	}
-	if (!(key && a.lastKey === key && now - (a.lastAt ?? 0) < 1000)) {
-		(a.undo ??= []).push(before);
-		if (a.undo.length > UNDO_MAX) a.undo.shift();
-	}
+	if (!(key && a.lastKey === key && now - (a.lastAt ?? 0) < 1000)) pushUndo(a, before);
 	a.redo = [];
 	a.lastKey = key;
 	a.lastAt = now;
 	a.dirty = isDirty(a);
 	a.rev = (a.rev ?? 0) + 1;
+	bus.edited(a);
 	bus.render(structural ? 30 : 90);
 	if (!quiet) bus.paint("header", "left", "timeline", "status", structural && "inspector");
 }
@@ -172,6 +175,7 @@ function swap(from, to) {
 	a.lastKey = null;
 	a.dirty = isDirty(a);
 	a.rev = (a.rev ?? 0) + 1;
+	bus.edited(a);
 	clampSel();
 	bus.render(30);
 	bus.paint("all");

@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type FC, type ReactNode } from "react";
+import type { Method } from "./host";
 import { t } from "./i18n";
 
 // Height and direction fields for creation settings. The right control is undecided, so several variants are selectable (choice is remembered by the app)
@@ -106,10 +107,13 @@ export const FrameSizeField: FC<{ value: Cell | null; height: number; current: C
 	);
 };
 
-// ---------- 3D method: a model made of cells (voxels) or of shapes (mesh). The app draws both ----------
-export type Method = "voxel" | "mesh";
+// ---------- 3D method: the engine's asset (shapes on bones), or a model made of cells (voxels) or of shapes (mesh) drawn by the app ----------
+export type { Method };
 export const MethodField: FC<{ value: Method; disabled?: boolean; onChange: (v: Method) => void }> = ({ value, disabled, onChange }) => (
 	<div role="radiogroup" aria-label={t("3D method")} className="flex items-center gap-1">
+		<Pill on={value === "engine"} disabled={disabled} onClick={() => onChange("engine")}>
+			{t("Engine")}
+		</Pill>
 		<Pill on={value === "voxel"} disabled={disabled} onClick={() => onChange("voxel")} title={t("The agent builds the model from cells (voxels). You can edit cells by hand.")}>
 			{t("Voxel")}
 		</Pill>

@@ -39,12 +39,6 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
-/// A project file's text, migrated to the current format (see zpx_engine::zpx).
-#[tauri::command]
-pub async fn project_parse(text: String, path: String) -> Result<String, String> {
-    blocking(move || zpx::parse(&text, &path).map(|x| x.to_string())).await
-}
-
 /// Registers an open project. `engine` is the file's engine section (None starts an empty one).
 /// A project that is already registered keeps its state: the same file shown again is the same project.
 #[tauri::command]
@@ -115,11 +109,18 @@ pub fn project_begin(app: AppHandle, projects: State<Projects>, id: String, job:
         let head = e.engine.begin(job, &stage)?;
         let st = e.engine.job.as_ref().and_then(|j| j.stages.iter().find(|s| s.id == stage)).cloned().ok_or("no such stage")?;
         let asset = Path::new(&dir).join("asset.zpa.json");
+        // the same document again as base.zpa.json: the agent's check compares its work against it
+        let base = Path::new(&dir).join("tools").join("base.zpa.json");
         match head {
-            Some(a) => std::fs::write(&asset, serde_json::to_string_pretty(&a).unwrap()).map_err(|e| format!("{}: {e}", asset.display()))?,
+            Some(a) => {
+                let text = serde_json::to_string_pretty(&a).unwrap();
+                std::fs::write(&asset, &text).map_err(|e| format!("{}: {e}", asset.display()))?;
+                std::fs::write(&base, &text).map_err(|e| format!("{}: {e}", base.display()))?;
+            }
             // nothing to start from: a file left by an earlier, unfinished run must not be read as this stage's result
             None => {
                 let _ = std::fs::remove_file(&asset);
+                let _ = std::fs::remove_file(&base);
             }
         }
         let c = project::contract(&e.engine, &st, &files, feedback.as_deref(), &marks.unwrap_or_default());
@@ -189,6 +190,20 @@ pub async fn project_edit(app: AppHandle, projects: State<'_, Projects>, id: Str
     .await?;
     announce(&app, &id, out["rev"].as_u64().unwrap_or(0), source.as_deref().unwrap_or("edit"));
     Ok(out)
+}
+
+/// The rest pose in one direction as a PNG, drawn with the given camera and output values (the board shows the
+/// model with its current settings, which may be newer than the project's).
+#[tauri::command]
+pub async fn project_still(projects: State<'_, Projects>, id: String, angle: f32, height: u32, elev: f32, palette: Vec<String>) -> Result<tauri::ipc::Response, String> {
+    let doc = projects.with(&id, |e| e.engine.asset.clone().ok_or("there is no model yet".to_string()))?;
+    blocking(move || {
+        let asset = project::structure(&doc).map_err(|e| e.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; "))?;
+        let s = RenderSettings { height: height.clamp(project::HEIGHT_RANGE.0, project::HEIGHT_RANGE.1), elev: elev.clamp(-90.0, 90.0), palette: palette.into_iter().filter(|c| project::is_hex(c)).collect(), ..Default::default() };
+        let l = zpx_engine::render_still(&asset, &zpx_engine::spec::Style::layered(&asset, &s.style_for(angle)))?;
+        Ok(tauri::ipc::Response::new(zpx_engine::export::png_bytes(l.w, l.h, &l.baked)))
+    })
+    .await
 }
 
 /// Blob layout (as engine_render): u32 little-endian length of the JSON, the JSON, then the PNG files.
@@ -271,17 +286,6 @@ pub fn project_drop_version(app: AppHandle, projects: State<Projects>, id: Strin
     })?;
     announce(&app, &id, rev, "version");
     Ok(())
-}
-
-/// Game files of a version: PNG sheet(s) and JSON metadata (see zpx_engine::sheet::export).
-#[tauri::command]
-pub async fn project_export(projects: State<'_, Projects>, id: String, n: u32, dir: String, name: String, clips: Option<Vec<String>>, albedo: bool, normal: bool) -> Result<Value, String> {
-    let p = projects.inner().clone();
-    blocking(move || {
-        let (asset, settings, v) = p.with(&id, |e| e.engine.version_input(n))?;
-        sheet::export(&asset, &settings, Path::new(&dir), &name, clips.as_deref(), albedo, normal, v.n)
-    })
-    .await
 }
 
 /// Path of this program: `<path> --zpx <command>` runs the engine's command line (the agent's checks and previews).

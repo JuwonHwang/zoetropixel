@@ -414,8 +414,12 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 /* Canvas bottom bar at bottom left, background and zoom bar at bottom right. On narrow boards the bar sits above the zoom bar */
 .v3-hud .v3-play { left: 14px; bottom: 14px; transform: none; max-width: calc(100% - 290px); flex-wrap: wrap; }
 .v3-hud .v3-play .v3-btn { white-space: nowrap; }
+/* Engine model view: turn buttons and the studio button */
+.eng-bar { z-index: 3; left: 14px; bottom: 14px; transform: none; max-width: calc(100% - 290px); }
+.eng-bar .v3-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.eng-bar .dial-name { text-align: center; }
 @container (max-width: 760px) {
-	.anim-bar, .v3-hud .v3-play { bottom: 62px; max-width: calc(100% - 28px); }
+	.anim-bar, .v3-hud .v3-play, .eng-bar { bottom: 62px; max-width: calc(100% - 28px); }
 }
 .frame-strip { position: relative; display: flex; gap: 3px; overflow-x: auto; padding-bottom: 4px; border-bottom: 1px solid rgb(255 255 255 / 0.08); scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.18) transparent; }
 .frame-cell { position: relative; flex-shrink: 0; display: grid; place-items: center; height: 52px; min-width: 40px; padding: 3px 3px 12px; border: 1px solid transparent; border-radius: 6px; background: rgb(255 255 255 / 0.04); cursor: pointer; }

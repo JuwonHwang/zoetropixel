@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 
 /// Neither side of a stored sheet passes this many pixels (canvas and game-engine texture limits).
 pub const SHEET_MAX: usize = 8192;
+/// Output frames of one clip in one direction. The board's frame count setting has the same limit (timing.js);
+/// a longer clip keeps its length and each frame stays on screen longer.
+pub const CLIP_FRAMES_MAX: usize = 64;
 pub const DIRS: [&str; 8] = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
 
 /// A clip as it is in a sheet: the same in every direction.
@@ -17,7 +20,9 @@ pub struct ClipOut {
     pub name: String,
     /// Output frames per direction.
     pub frames: usize,
-    pub fps: u32,
+    /// Frames per second as played: frames / length. Equal to the requested fps unless the frame limit applied
+    /// or the length is not a whole number of frames.
+    pub fps: f32,
     /// Playback length of one pass (the clip's own length; each frame is shown duration_ms / frames).
     pub duration_ms: f32,
     #[serde(rename = "loop")]
@@ -44,9 +49,10 @@ pub fn pack_cols(w: usize, n: usize) -> usize {
 /// The clip keeps its length: N = round(seconds * fps) output frames, frame i shows the engine frame at
 /// i / N of the clip, and each is on screen for seconds / N (see `frame_ms`). A loop therefore closes with the
 /// same step as between any two frames. A clip that plays once ends on its last engine frame.
+/// N is at most CLIP_FRAMES_MAX.
 pub fn sample(total: usize, fps: u32, looped: bool) -> Vec<usize> {
     let total = total.max(1);
-    let n = ((total as f64 / anim::FPS as f64 * fps.clamp(1, 60) as f64).round() as usize).clamp(1, total);
+    let n = ((total as f64 / anim::FPS as f64 * fps.clamp(1, 60) as f64).round() as usize).clamp(1, total.min(CLIP_FRAMES_MAX));
     let mut out: Vec<usize> = (0..n).map(|i| ((i as f64 * total as f64 / n as f64).round() as usize).min(total - 1)).collect();
     if !looped && n > 1 {
         out[n - 1] = total - 1;
@@ -160,7 +166,8 @@ pub fn render(asset: &Asset, s: &RenderSettings, cancelled: &(dyn Fn() -> bool +
         match u.clip {
             Some(ci) => {
                 let c = &s.clips[ci];
-                let (fps, looped) = (c.out_fps(), asset.clips[&c.id].looped);
+                let looped = asset.clips[&c.id].looped;
+                let fps = ((n * anim::FPS as usize) as f32 / total.max(1) as f32 * 1000.0).round() / 1000.0;
                 tags.push(json!({ "name": format!("{}_{key}", c.id), "from": from, "to": from + n - 1, "angle": u.angle, "clip": c.id, "dir": key, "loop": looped, "fps": fps }));
                 let each = (frame_ms(total, n) * 1000.0).round() / 1000.0;
                 ms.extend(std::iter::repeat(each).take(n));
@@ -187,56 +194,4 @@ pub fn render(asset: &Asset, s: &RenderSettings, cancelled: &(dyn Fn() -> bool +
         "engine": { "fps": anim::FPS, "elev": s.elev, "pivot": pivot, "clips": clips, "angles": s.angles },
     });
     Ok(Sheet { w: res, h: res, frames: all.len(), cols, baked: png(|l| &l.baked), albedo: png(|l| &l.albedo), normal: png(|l| &l.normal), meta, clips })
-}
-
-/// Game files of a sheet: `<name>.png` (+ `_albedo.png`, `_n.png`) and `<name>.json`.
-/// `only`: clips to keep (None = all). The JSON names every animation with its direction, frame range, frame
-/// rate, playback length and loop setting.
-pub fn export(asset: &Asset, s: &RenderSettings, dir: &std::path::Path, name: &str, only: Option<&[String]>, albedo: bool, normal: bool, version: u32) -> Result<Value, String> {
-    let mut s = s.clone();
-    if let Some(o) = only {
-        s.clips.retain(|c| o.contains(&c.id));
-    }
-    let sh = render(asset, &s, &|| false)?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let write = |file: String, bytes: &[u8]| std::fs::write(dir.join(&file), bytes).map(|_| file.clone()).map_err(|e| format!("{}: {e}", dir.join(&file).display()));
-    let image = write(format!("{name}.png"), &sh.baked)?;
-    let alb = if albedo { Some(write(format!("{name}_albedo.png"), &sh.albedo)?) } else { None };
-    let nm = if normal { Some(write(format!("{name}_n.png"), &sh.normal)?) } else { None };
-    let tags = sh.meta["tags"].as_array().cloned().unwrap_or_default();
-    let mut dirs: Vec<Value> = Vec::new();
-    for t in &tags {
-        if !dirs.iter().any(|d| d["key"] == t["dir"]) {
-            dirs.push(json!({ "key": t["dir"], "angle": t["angle"] }));
-        }
-    }
-    let anims: Vec<Value> = tags
-        .iter()
-        .map(|t| {
-            let (from, to) = (t["from"].as_u64().unwrap_or(0), t["to"].as_u64().unwrap_or(0));
-            let n = to - from + 1;
-            let fps = t["fps"].as_u64().unwrap_or(0);
-            json!({ "name": t["name"], "clip": t.get("clip").cloned().unwrap_or(Value::Null), "direction": t["dir"], "angle": t["angle"], "from": from, "to": to, "frames": n,
-                "fps": fps, "durationMs": (from..=to).map(|i| sh.meta["ms"][i as usize].as_f64().unwrap_or(0.0)).sum::<f64>().round(), "loop": t["loop"] })
-        })
-        .collect();
-    let (w, h) = sh.size();
-    let mut meta = json!({
-        "format": "zoetropixel-sheet", "version": 1,
-        "image": image, "frameWidth": sh.w, "frameHeight": sh.h, "columns": sh.cols, "rows": sh.frames.div_ceil(sh.cols), "sheetWidth": w, "sheetHeight": h,
-        "frames": (0..sh.frames).map(|i| json!({ "x": (i % sh.cols) * sh.w, "y": (i / sh.cols) * sh.h, "ms": sh.meta["ms"][i] })).collect::<Vec<_>>(),
-        "tags": tags.iter().map(|t| json!({ "name": t["name"], "from": t["from"], "to": t["to"] })).collect::<Vec<_>>(),
-        "directions": dirs, "animations": anims,
-        "camera": { "elev": s.elev, "angleNote": "0 = facing the camera, 90 = facing screen left" },
-        "pivot": sh.meta["engine"]["pivot"], "asset": asset.name, "projectVersion": version,
-    });
-    if let Some(a) = alb {
-        meta["albedo"] = json!(a);
-    }
-    if let Some(n) = nm {
-        meta["normal"] = json!(n);
-        meta["normalSpace"] = json!("x right · y up · z out of screen (OpenGL · Godot convention)");
-    }
-    std::fs::write(dir.join(format!("{name}.json")), format!("{}\n", serde_json::to_string_pretty(&meta).unwrap())).map_err(|e| e.to_string())?;
-    Ok(meta)
 }

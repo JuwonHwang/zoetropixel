@@ -29,4 +29,7 @@ export default {
 	"Skeleton archer": "해골 궁수",
 	"Treasure chest": "보물 상자",
 	"Settings": "설정",
+	"Open in studio": "스튜디오에서 열기",
+	"Loop": "반복",
+	"Once": "1회 재생",
 };

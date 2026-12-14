@@ -1,6 +1,5 @@
 // Engine studio shell: header (workspaces, asset, undo, save), the three panels around the viewport, the
 // timeline, status line, keyboard shortcuts, and the file operations (new, open, save, revert, export).
-// The engine is reached only through the existing commands engine_render, engine_check, engine_export, engine_list.
 import { invoke } from "@tauri-apps/api/core";
 import { $, S, h, put } from "../state.js";
 import * as io from "../io.js";
@@ -14,9 +13,10 @@ import { timeline, setTimelineActions, gotoKey, addKeyAtPlayhead, deleteKey, pai
 import { leftPanel, setLeftActions, revealSelection, expandTo } from "./left.js";
 import { inspector, setInspectorActions } from "./inspector.js";
 import * as ops from "./ops.js";
+import { loadProjectAsset, removeProjectAsset, flushProjectEdits } from "./project.js";
 import { syncNativeMenu } from "../native-menu.js";
 
-export { ST };
+export { ST, flushProjectEdits };
 const MOD = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const IS_MAC = /Mac/.test(navigator.platform);
 let root = null, headEl = null, statusEl = null;
@@ -26,6 +26,9 @@ const note = (text, action) => main().then((m) => m.toast(text, action));
 function fail(e, what) {
 	ST.error = "";
 	main().then((m) => m.dialog({ title: what, sub: String(e), buttons: [{ label: t("Close"), value: null, primary: true }] }));
+}
+function blurField() {
+	if (root?.contains(document.activeElement)) document.activeElement.blur?.();
 }
 
 // ---------- Assets: list, pick, save, open, new, revert, delete ----------
@@ -53,8 +56,7 @@ async function loadUserAssets() {
 				found.push(have && (have.dirty || have.saved === saved) ? have : { id, path, doc, saved });
 			} catch {}
 		}
-		// kept although the scan did not return them: assets with unsaved changes, and files opened from other folders
-		const rest = ST.assets.filter((a) => !a.builtin && !found.some((f) => f.id === a.id) && (a.dirty || a.opened));
+		const rest = ST.assets.filter((a) => !a.builtin && !found.some((f) => f.id === a.id) && (a.project || a.dirty || a.opened));
 		ST.assets = [...ST.assets.filter((a) => a.builtin), ...found, ...rest];
 		if (ST.wantCur && ST.assets.some((a) => a.id === ST.wantCur) && ST.cur !== ST.wantCur) pick(ST.wantCur);
 		ST.wantCur = null;
@@ -63,6 +65,7 @@ async function loadUserAssets() {
 export function pick(id) {
 	const a = ST.assets.find((x) => x.id === id);
 	if (!a) return;
+	if (a.project || cur()?.project) ST.error = a.projectError ?? "";
 	ST.cur = id;
 	const clips = Object.keys(a.doc.clips ?? {});
 	ST.clip = clips.includes("idle") ? "idle" : (clips[0] ?? null);
@@ -98,10 +101,14 @@ function saveAsset(copy = false, as = null) {
 }
 async function saveNow(copy, as) {
 	// a value still being typed is committed first, so the file holds what the field shows
-	if (root?.contains(document.activeElement)) document.activeElement.blur?.();
+	blurField();
 	const a = cur();
 	if (!a) return null;
 	try {
+		if (a.project && !copy) {
+			await flushProjectEdits();
+			return await a.hooks.save();
+		}
 		const dir = await userDir();
 		await io.ensureDir(dir);
 		const inPlace = !!a.path && !copy && !as;
@@ -187,7 +194,7 @@ async function newAsset(from = null) {
 	});
 }
 async function revert(a = cur()) {
-	if (!a?.dirty) return;
+	if (!a?.dirty || a.project) return;
 	const m = await main();
 	if (!(await m.confirmBox(t("Discard changes to {name}?", { name: a.doc.name }), t("The asset goes back to its last saved state. This cannot be undone."), t("Discard changes"), true))) return;
 	a.doc = JSON.parse(a.saved);
@@ -198,7 +205,7 @@ async function revert(a = cur()) {
 	rerender();
 }
 async function removeAsset(a) {
-	if (a.builtin || !a.path) return;
+	if (a.project || a.builtin || !a.path) return;
 	const m = await main();
 	if (!(await m.confirmBox(t("Move {name} to the Trash?", { name: a.doc.name }), a.dirty ? t("{path}\nThe unsaved changes of this asset are lost; the Trash receives the file as it was last saved.", { path: a.path }) : a.path, t("Move to Trash"), true))) return;
 	try {
@@ -211,13 +218,13 @@ async function removeAsset(a) {
 		fail(e, t("The file could not be moved to the Trash"));
 	}
 }
-const assetMenu = (a) => [
+const assetMenu = (a, inList = false) => [
 	[t("Duplicate as new asset…"), () => newAsset(a)],
 	[a.builtin ? t("Save edited copy") : t("Save"), () => (ST.cur === a.id ? saveAsset(false) : (pick(a.id), saveAsset(false))), { disabled: !a.dirty && !a.builtin, key: `${MOD}S` }],
-	[t("Discard changes"), () => revert(a), { disabled: !a.dirty }],
+	[t("Discard changes"), () => revert(a), { disabled: !!a.project || !a.dirty }],
 	"-",
-	[t("Copy file path"), () => navigator.clipboard?.writeText(a.path), { disabled: !a.path }],
-	[t("Move to Trash"), () => removeAsset(a), { disabled: a.builtin || !a.path, danger: true }],
+	[t("Copy file path"), () => navigator.clipboard?.writeText(a.path), { disabled: !!a.project || !a.path }],
+	...(a.project && inList ? [] : [[t("Move to Trash"), () => removeAsset(a), { disabled: !!a.project || a.builtin || !a.path, danger: true }]]),
 ];
 const newMenu = () => [[t("Blank asset"), () => newAsset(null), { key: `${MOD}N` }], [t("Duplicate {name}", { name: cur()?.doc.name ?? "" }), () => newAsset(cur()), { disabled: !cur() }]];
 
@@ -356,18 +363,34 @@ function toggleFocus() {
 }
 
 // ---------- Header (drawn in the window's title bar) ----------
+async function renderProject(a) {
+	if (a.rendering) return;
+	a.rendering = true;
+	try {
+		blurField();
+		bus.paint("header");
+		await flushProjectEdits();
+		await a.hooks.render();
+	} catch (e) {
+		fail(e, t("The sheet could not be rendered"));
+	} finally {
+		a.rendering = false;
+		bus.paint("header");
+	}
+}
 function paintHeader() {
 	if (!headEl) return;
 	const a = cur();
 	const dirtyCount = ST.assets.filter((x) => x.dirty).length;
 	put(headEl,
 		h("div", { className: "zs-mode", role: "group", "aria-label": t("Mode") }, h("button", { type: "button", title: t("Pipeline board"), onclick: closeStudio }, icon("board", 14), h("span", {}, t("Board"))), h("button", { type: "button", className: "on", "aria-pressed": "true" }, icon("box", 14), h("span", {}, t("Studio")))),
-		h("button", { type: "button", className: "zs-doc", title: a?.path ?? (a?.builtin ? t("Built-in asset: saving makes your own copy") : ""), onclick: (e) => a && popup(e.currentTarget, assetMenu(a)) }, h("b", {}, a?.doc.name ?? "—"), a?.dirty ? h("i", { className: "dot", title: t("Unsaved changes") }) : null, a?.builtin ? h("em", {}, t("Built-in")) : null, icon("chevDown", 11)),
+		h("button", { type: "button", className: "zs-doc", title: a?.path ?? (a?.builtin ? t("Built-in asset: saving makes your own copy") : ""), onclick: (e) => a && popup(e.currentTarget, assetMenu(a)) }, h("b", {}, (a?.title || a?.doc.name) ?? "—"), a?.dirty ? h("i", { className: "dot", title: t("Unsaved changes") }) : null, a?.project ? h("em", { className: "project" }, t("Project")) : a?.builtin ? h("em", {}, t("Built-in")) : null, icon("chevDown", 11)),
 		h("nav", { className: "zs-ws", role: "tablist", "aria-label": t("Workspace") }, WORKSPACES.map(([k, name], i) => h("button", { type: "button", role: "tab", "aria-selected": String(ST.ws === k), className: ST.ws === k ? "on" : "", title: `${t(name)} (⇧${i + 1})`, onclick: () => setWorkspace(k) }, t(name)))),
 		h("span", { className: "grow", "data-tauri-drag-region": "" }),
 		ibtn("undo", `${t("Undo")} (${MOD}Z)`, undo, { disabled: !canUndo() }),
 		ibtn("redo", `${t("Redo")} (⇧${MOD}Z)`, redo, { disabled: !canRedo() }),
-		h("button", { type: "button", className: `zs-save${a?.dirty ? " dirty" : ""}`, disabled: !a || (!a.dirty && !a.builtin), title: `${a?.builtin ? t("Save edited copy") : t("Save")} (${MOD}S)${dirtyCount > 1 ? ` · ${t("{n} assets have unsaved changes", { n: dirtyCount })}` : ""}`, onclick: () => saveAsset(false) }, icon("save", 14), h("span", {}, a?.dirty ? t("Save") : a?.builtin ? t("Save copy") : t("Saved"))),
+		h("button", { type: "button", className: `zs-save${a?.dirty ? " dirty" : ""}`, disabled: !a || (!a.dirty && !a.builtin), title: `${a?.builtin ? t("Save edited copy") : t("Save")} (${MOD}S)${dirtyCount > 1 ? ` · ${t("{n} assets have unsaved changes", { n: dirtyCount })}` : ""}`, onclick: () => saveAsset(false) }, icon("save", 14), h("span", {}, a?.project || a?.dirty ? t("Save") : a?.builtin ? t("Save copy") : t("Saved"))),
+		a?.project ? h("button", { type: "button", disabled: !!a.rendering, onclick: () => renderProject(a) }, icon("sheet", 14), h("span", {}, t("Render sheet"))) : null,
 		h("span", { className: "zs-sep" }),
 		ibtn("panelL", `${t("Assets and lists")} (${MOD}1)`, () => togglePanel("left"), { on: ST.panel.leftOpen && !ST.focusMode }),
 		ibtn("panelB", `${t("Timeline tracks")} (T)`, () => togglePanel("bottom"), { on: bottomOpen() && !ST.focusMode }),
@@ -541,7 +564,7 @@ export function studioMenus(base) {
 	const a = cur();
 	const keep = (name) => base.find((m) => m.name === name);
 	return [
-		{ name: t("File"), items: [[t("New asset"), `${MOD}N`, () => newAsset(null)], [t("Duplicate as new asset…"), "", () => newAsset(a), !a], [t("Open asset file…"), `${MOD}O`, openFile], ["-"], [a?.builtin ? t("Save edited copy") : t("Save"), `${MOD}S`, () => saveAsset(false), !a], [t("Save as copy"), `⇧${MOD}S`, () => saveAsset(true), !a], [t("Discard changes"), "", () => revert(), !a?.dirty], ["-"], [t("Export"), `${MOD}E`, exportShortcut, !a], ["-"], [t("Back to board"), "", closeStudio], ...keep(t("File")).items.filter((x) => x[0] === t("Quit"))] },
+		{ name: t("File"), items: [[t("New asset"), `${MOD}N`, () => newAsset(null)], [t("Duplicate as new asset…"), "", () => newAsset(a), !a], [t("Open asset file…"), `${MOD}O`, openFile], ["-"], [a?.builtin ? t("Save edited copy") : t("Save"), `${MOD}S`, () => saveAsset(false), !a], [t("Save as copy"), `⇧${MOD}S`, () => saveAsset(true), !a], [t("Discard changes"), "", () => revert(), !!a?.project || !a?.dirty], ["-"], [t("Export"), `${MOD}E`, exportShortcut, !a], ["-"], [t("Back to board"), "", closeStudio], ...keep(t("File")).items.filter((x) => x[0] === t("Quit"))] },
 		{ name: t("Edit"), edit: true, items: [[t("Undo edit"), "", undo, !canUndo()], [t("Redo edit"), "", redo, !canRedo()], ["-"], [t("Duplicate selection"), "", duplicateSelection], [t("Delete selection"), "", deleteSelection]] },
 		{ name: t("View"), items: [...WORKSPACES.map(([k, n]) => [`${ST.ws === k ? "✓ " : "　"}${t(n)}`, "", () => setWorkspace(k)]), ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(1)], [t("Zoom out"), `${MOD}−`, () => zoomBy(-1)], [t("Fit to screen"), `${MOD}0`, () => setZoom(0)], ["-"], [t("Pixel grid"), "", toggleGrid], [t("Viewport only"), "", toggleFocus], [t("Timeline tracks"), "", () => togglePanel("bottom")], ["-"], [t("Back to board"), "", closeStudio]] },
 		keep(t("Settings")),
@@ -571,8 +594,10 @@ export function studioScreen() {
 	bus.register("auxdone", paintStatus);
 	onRendered(() => bus.paint("header"));
 	applyLayout();
-	const clips = Object.keys(cur()?.doc.clips ?? {});
-	ST.clip = clips.includes("idle") ? "idle" : (clips[0] ?? null);
+	if (!cur()?.project) {
+		const clips = Object.keys(cur()?.doc.clips ?? {});
+		ST.clip = clips.includes("idle") ? "idle" : (clips[0] ?? null);
+	}
 	loadUserAssets().then(() => bus.paint("left", "header"));
 	rerender();
 	startLoop();
@@ -582,16 +607,45 @@ const redrawApp = () => import("../view.js").then((m) => m.renderAll());
 export function openStudio() {
 	S.studio = true;
 	localStorage.setItem("zoetropixel-mode", "studio");
-	redrawApp();
+	return redrawApp();
 }
-export function closeStudio() {
+export async function closeStudio() {
+	const a = cur();
 	closePopup();
+	blurField();
+	await flushProjectEdits();
+	if (!S.studio) return;
 	S.studio = false;
 	localStorage.setItem("zoetropixel-mode", "board");
-	redrawApp();
+	a?.hooks?.closed?.();
+	await redrawApp();
+}
+export async function openProjectAsset({ id, name, clip = null, hooks }) {
+	const a = await loadProjectAsset({ id, name, hooks });
+	if (!a) return false;
+	ST.wantCur = null;
+	pick(a.id);
+	const animate = clip !== null && Object.hasOwn(a.doc.clips ?? {}, clip);
+	if (animate) {
+		pickClip(clip);
+		ST.playing = true;
+	}
+	setWorkspace(animate ? "anim" : "model");
+	await openStudio();
+	return true;
+}
+export function closeProjectAsset(id) {
+	const a = removeProjectAsset(id);
+	if (!a) return;
+	if (ST.cur === a.id) {
+		ST.cur = null;
+		ST.error = "";
+		pick(ST.assets[0]?.id);
+	}
+	bus.paint("all");
 }
 // Assets with unsaved changes (the app asks before quitting)
-export const studioDirty = () => ST.assets.filter((a) => a.dirty);
+export const studioDirty = () => ST.assets.filter((a) => !a.project && a.dirty);
 export async function studioSaveAll() {
 	for (const a of studioDirty()) {
 		ST.cur = a.id;
@@ -602,7 +656,11 @@ export async function studioSaveAll() {
 
 // ---------- For the MCP engine tool and tests: state, and changes by the same paths the controls use ----------
 const legacyTab = () => ({ model: "model", style: ST.sel.mat ? "mats" : "render", anim: "anim", light: "light", export: "export" })[ST.ws];
-export const studioState = () => ({ open: !!S.studio, asset: cur()?.doc.name ?? null, path: cur()?.path ?? null, builtin: !!cur()?.builtin, unsaved: !!cur()?.dirty, assets: ST.assets.map((a) => a.doc.name), clip: ST.clip, clips: Object.keys(cur()?.doc.clips ?? {}), view: ST.view, workspace: ST.ws, layout: layoutNow(), tab: legacyTab(), style: ST.style, frame: ST.frame, frames: ST.out?.meta.frames ?? 0, render_ms: ST.out?.meta.render_ms ?? null, error: ST.error, busy: ST.busy || auxBusy(), sel: ST.sel, canUndo: canUndo(), canRedo: canRedo(), ui: { roundtrip_ms: ST.out?.roundtrip ?? null, panel_paint_ms: perf.paint, panel_paint_max_ms: perf.paintMax, panel_paints: perf.paints, draw_ms: perf.frames ? perf.draw / perf.frames : 0, draw_max_ms: perf.drawMax, frame_gap_ms: perf.frames ? perf.gap / perf.frames : 0, frame_gap_max_ms: perf.gapMax, frames_drawn: perf.frames } });
+export function projectAssetState() {
+	const a = cur();
+	return a?.project ? { open: !!S.studio, id: a.project, clip: ST.clip, uncommitted: !!a.dirty } : null;
+}
+export const studioState = () => ({ open: !!S.studio, asset: cur()?.doc.name ?? null, path: cur()?.path ?? null, builtin: !!cur()?.builtin, unsaved: !!cur()?.dirty, project: cur()?.project ?? null, uncommitted: !!(cur()?.project && cur().dirty), assets: ST.assets.map((a) => a.doc.name), clip: ST.clip, clips: Object.keys(cur()?.doc.clips ?? {}), view: ST.view, workspace: ST.ws, layout: layoutNow(), tab: legacyTab(), style: ST.style, frame: ST.frame, frames: ST.out?.meta.frames ?? 0, render_ms: ST.out?.meta.render_ms ?? null, error: ST.error, busy: ST.busy || auxBusy(), sel: ST.sel, canUndo: canUndo(), canRedo: canRedo(), ui: { roundtrip_ms: ST.out?.roundtrip ?? null, panel_paint_ms: perf.paint, panel_paint_max_ms: perf.paintMax, panel_paints: perf.paints, draw_ms: perf.frames ? perf.draw / perf.frames : 0, draw_max_ms: perf.drawMax, frame_gap_ms: perf.frames ? perf.gap / perf.frames : 0, frame_gap_max_ms: perf.gapMax, frames_drawn: perf.frames } });
 export function studioSet(a = {}) {
 	if (a.asset) {
 		const x = ST.assets.find((s) => s.doc.name === a.asset);

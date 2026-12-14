@@ -24,7 +24,7 @@
 .zs-head .zs-doc { border-color: transparent; background: transparent; color: var(--text); max-width: 220px; padding: 0 6px; margin-left: 4px; }
 .zs-head .zs-doc:hover { background: var(--surface-3); }
 .zs-doc b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.zs-doc em { color: var(--text-3); font-size: 11px; }
+.zs-doc em, .zs-asset em { color: var(--text-3); font-size: 11px; }
 .zs-doc .dot, .zs-asset .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--zs-key); flex: none; }
 .zs-ws { display: flex; align-self: stretch; margin-left: 10px; gap: 2px; }
 .zs-head .zs-ws button { height: 100%; border: 0; border-radius: 0; background: transparent; color: var(--text-3); padding: 0 12px; font-size: 12.5px; position: relative; }
@@ -355,7 +355,7 @@
 
 /* ---- Small windows ---- */
 @media (max-width: 1180px) {
-	.zs-head .zs-mode span, .zs-head .zs-save span, .zs-doc em { display: none; }
+	.zs-head .zs-mode span, .zs-head .zs-save span, .zs-doc em:not(.project) { display: none; }
 	.zs-head .zs-ws button { padding: 0 8px; }
 	.zs-vpbar .zs-lbl { display: none; }
 }

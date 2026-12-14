@@ -16,14 +16,15 @@ const treeClosed = new Set();
 function assetTile(a) {
 	const url = thumb(a);
 	const n = a.doc;
-	const tip = [n.name, n.desc, `${n.bones.length} ${t("bones")} · ${n.shapes.length} ${t("shapes")} · ${Object.keys(n.materials).length} ${t("materials")} · ${Object.keys(n.clips ?? {}).length} ${t("animations")}`, a.path ?? t("Built-in")].filter(Boolean).join("\n");
+	const tip = [n.name, n.desc, `${n.bones?.length ?? 0} ${t("bones")} · ${n.shapes?.length ?? 0} ${t("shapes")} · ${Object.keys(n.materials ?? {}).length} ${t("materials")} · ${Object.keys(n.clips ?? {}).length} ${t("animations")}`, a.path ?? t(a.project ? "Project" : "Built-in")].filter(Boolean).join("\n");
 	const el = h("button", { type: "button", className: `zs-asset${a.id === ST.cur ? " on" : ""}`, "aria-pressed": String(a.id === ST.cur), title: tip, onclick: () => A.pickAsset(a.id) },
 		h("span", { className: "th" }, url ? h("img", { src: url, alt: "", draggable: "false" }) : h("i", { className: "ph" })),
 		h("span", { className: "nm" }, n.name),
 		a.dirty ? h("i", { className: "dot", title: t("Unsaved changes") }) : null,
+		a.project ? h("em", {}, t("Project")) : null,
 		a.builtin ? h("i", { className: "bi", title: t("Built-in") }, icon("pin", 9)) : null,
 	);
-	el.addEventListener("contextmenu", (e) => contextMenu(e, A.assetMenu(a)));
+	el.addEventListener("contextmenu", (e) => contextMenu(e, A.assetMenu(a, true)));
 	return el;
 }
 function paintAssets() {

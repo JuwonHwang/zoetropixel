@@ -55,14 +55,14 @@ export async function rerender() {
 		out.assetId = a.id;
 		free(ST.out);
 		ST.out = out;
-		ST.error = "";
+		ST.error = a.projectError ?? "";
 		if (ST.frame >= out.meta.frames) (ST.frame = 0), (clock = 0);
 		invalidate();
 		for (const fn of hooks) fn();
 		bus.paint("timeline", "viewport", "status", "ramps");
 		runAux();
 	} catch (e) {
-		if (my === seq) (ST.error = String(e)), bus.paint("status", "viewport");
+		if (my === seq) (ST.error = a.projectError || String(e)), bus.paint("status", "viewport");
 	} finally {
 		if (my === seq) (ST.busy = false), bus.paint("status");
 	}

@@ -9,7 +9,13 @@ import AGENT_MD from "../agent/AGENT.md?raw";
 import STUDIO_MJS from "../agent/studio.mjs?raw";
 import VOXEL_JS from "./voxel.js?raw";
 import AGENT_MESH_MD from "../agent/AGENT_MESH.md?raw";
-import { ASSETS, isMesh, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, h, library, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
+import AGENT_ENGINE_MD from "../agent/AGENT_ENGINE.md?raw";
+import ASSET_MJS from "../agent/asset.mjs?raw";
+import ZPX_MJS from "../agent/zpx.mjs?raw";
+import KIT_MJS from "../engine/kit.mjs?raw";
+import AUTHORING_MD from "../../docs/engine/authoring.md?raw";
+import * as proj from "./project.js";
+import { ASSETS, isMesh, isEngine, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, h, library, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
 import { activate, claimBlank, evenAngles, fileName, touch } from "./files.js";
 import { renderAll, side, step } from "./view.js";
 import { toast } from "./main.js";
@@ -64,8 +70,10 @@ function restoreJob(d, job) {
 	// If new candidates arrived, keep them so the user can pick
 	if (!(d.candRound !== b.round && d.cands.length > (b.cands?.length ?? 0))) Object.assign(d, { cands: b.cands, candKeys: b.candKeys, concept: b.concept, candSel: b.candSel, suggest: b.suggest, why: b.why });
 }
-export function stopJob(d, note = t("Stopped the task. Results up to the stopped step are not saved as a version, and the document returns to the step before the task.")) {
+export function stopJob(d, note = isEngine(d) ? t("Stopped the task. The model and the motions finished before the stop are kept, and so is every version.") : t("Stopped the task. Results up to the stopped step are not saved as a version, and the document returns to the step before the task.")) {
 	if (!d.job) return;
+	// The engine project keeps what its finished stages committed; the board reads it back
+	if (isEngine(d)) proj.cancelJob(d).then(renderAll, () => {});
 	restoreJob(d, d.job);
 	d.job.cancelled = true;
 	for (const id of d.job.procs) killProc(id);
@@ -88,6 +96,8 @@ export const shadingOf = (d) => d.shading ?? (d.light === false ? "none" : "bake
 export const lightOf = (d) => (shadingOf(d) === "baked" ? d.light || null : false);
 export const renderKey = (d) => JSON.stringify([styleOf(d), lightOf(d)]);
 export const framesKey = (d) => JSON.stringify(d.frames ?? null);
+// Requested loop settings of the motions { id: true | false } (engine projects)
+export const loopsKey = (d) => JSON.stringify(d.loops && Object.keys(d.loops).length ? d.loops : null);
 // Fixed frame size {w, h} (px), or null = each version fits its frame to the poses
 export const cellOf = (d) => d.cell ?? null;
 export const cellKey = (d) => JSON.stringify(cellOf(d));
@@ -109,8 +119,20 @@ export function specAnims(d) {
 export const anglesChanged = (d) => !!d.versions.length && !!specOf(d)?.angles && specOf(d).angles.join() !== d.angles.join();
 export const animsChanged = (d) => !!d.versions.length && [...d.anims].sort().join() !== [...specAnims(d)].sort().join();
 const specKey = (s) => s.render ?? JSON.stringify([s.renderer ?? "app", null]);
+// Does the current version of an engine project differ from what a new sheet would be: the asset (edited in the
+// studio or by a fix) or the sheet settings
+export function enginePending(d) {
+	const spec = specOf(d);
+	if (!d.versions.length || !spec || !d.eng) return false;
+	return (spec.snap != null && d.eng.head != null && spec.snap !== d.eng.head) || spec.elev !== d.elev || spec.pal !== palKey(d) || spec.height !== d.height || (spec.frames ?? "null") !== framesKey(d) || (spec.loops ?? "null") !== loopsKey(d) || anglesChanged(d) || animsChanged(d);
+}
 export function redoList(d) {
 	const out = [];
+	if (isEngine(d)) {
+		if (enginePending(d)) out.push("sprite");
+		if (!d.voxel && d.phase === "pick" && d.candPal != null && d.candPal !== palKey(d)) out.push("cands");
+		return out;
+	}
 	// Versions without a record are assumed drawn with the default renderer · default light · current view angle · palette · height
 	const spec = specOf(d) ?? { elev: d.elev, pal: palKey(d), height: d.height };
 	if (refitNeeded(d)) out.push("refit");
@@ -131,9 +153,9 @@ export function redrawCands(d, text) {
 // Version numbers are never reused after deletion (so a "v3" left in the chat never points to another version)
 export const nextVer = (d) => Math.max(d.verSeq ?? 0, d.versions.at(-1)?.n ?? 0) + 1;
 export const verLabel = (v) => v.name || v.note;
-export function addVersion(d, note, src) {
-	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, renderer: d.renderer ?? "app", renderOpt: d.renderOpt ?? null, light: d.light || null, shading: shadingOf(d), render: renderKey(d), frames: framesKey(d), cell: cellOf(d), anims: [...d.anims] };
-	const n = nextVer(d);
+// n, snap: an engine project's version number and asset snapshot come from Rust (project.rs), which keeps the same list
+export function addVersion(d, note, src, n = nextVer(d), snap = null) {
+	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, renderer: d.renderer ?? "app", renderOpt: d.renderOpt ?? null, light: d.light || null, shading: shadingOf(d), render: renderKey(d), frames: framesKey(d), cell: cellOf(d), anims: [...d.anims], ...(isEngine(d) ? { loops: loopsKey(d), snap } : {}) };
 	d.verSeq = n;
 	d.versions.push({ n, at: Date.now(), note, src, cost: null, maps: ASSETS.has(`${src}:nm`), spec });
 	d.current = n;
@@ -219,14 +241,23 @@ export async function workDir(d) {
 	const dir = (await join(await appDataDir(), "work", d.workId)).replace(/\\/g, "/");
 	await io.ensureDir(`${dir}/tools`);
 	await io.ensureDir(`${dir}/cands`);
-	await Promise.all([io.writeText(`${dir}/AGENT.md`, isMesh(d) ? AGENT_MESH_MD : AGENT_MD), io.writeText(`${dir}/tools/studio.mjs`, STUDIO_MJS), io.writeText(`${dir}/tools/voxel.js`, VOXEL_JS)]);
-	if (d.modelSrc) await io.writeText(`${dir}/model.mjs`, d.modelSrc);
+	if (isEngine(d)) {
+		// The agent's checks and previews run the engine of this app: tools/zpx.mjs starts this program with --zpx
+		await io.ensureDir(`${dir}/docs`);
+		const bin = await proj.toolPath();
+		await Promise.all([io.writeText(`${dir}/AGENT.md`, AGENT_ENGINE_MD), io.writeText(`${dir}/docs/authoring.md`, ENGINE_DOC), io.writeText(`${dir}/tools/kit.mjs`, KIT_MJS), io.writeText(`${dir}/tools/asset.mjs`, ASSET_MJS), io.writeText(`${dir}/tools/zpx.mjs`, ZPX_MJS), io.writeText(`${dir}/tools/zpx.json`, JSON.stringify({ bin, pre: ["--zpx"] }))]);
+	} else {
+		await Promise.all([io.writeText(`${dir}/AGENT.md`, isMesh(d) ? AGENT_MESH_MD : AGENT_MD), io.writeText(`${dir}/tools/studio.mjs`, STUDIO_MJS), io.writeText(`${dir}/tools/voxel.js`, VOXEL_JS)]);
+		if (d.modelSrc) await io.writeText(`${dir}/model.mjs`, d.modelSrc);
+	}
 	// Work folders unused for a while are cleaned up at startup: put back the images the agent reads, from the project file
 	const restore = [...d.cands.map((i) => [`cands/cand-${i + 1}.png`, candKey(i, d)]), ...(d.concept != null ? [["concept.png", candKey(d.concept, d)]] : [])];
 	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
-export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, cells: isMesh(d) ? undefined : modelCells(d.height), angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), method: d.method ?? "voxel", ...extra }, null, 1);
+// The asset authoring reference as the agent reads it: the part about this repository's build script is left out
+const ENGINE_DOC = `# Authoring an engine asset\n\nThe asset is asset.zpa.json in the work folder. tools/kit.mjs builds one (createKit); tools/asset.mjs loads, changes and saves it.\n\n${AUTHORING_MD.slice(AUTHORING_MD.indexOf("## Coordinates and frame"))}`;
+export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, cells: isMesh(d) || isEngine(d) ? undefined : modelCells(d.height), angles: d.angles, anims: d.anims, renderer: styleOf(d), light: lightOf(d), frames: d.frames ?? null, cell: cellOf(d), method: d.method ?? "voxel", ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
 	new Promise((res) => {
 		const r = new FileReader();
@@ -360,6 +391,8 @@ export async function realJob(d, kind, stage, body) {
 		d.job = null;
 		say(d, { who: "system", text: t("The task stopped: {msg}", { msg: err.message ?? err }), log: job.steps, error: true });
 	} finally {
+		// However the task ended, no job stays open in Rust, and the board shows what the project holds now
+		if (isEngine(d) && d.eng) await proj.cancelJob(d).catch(() => {});
 		touch(d);
 		renderAll();
 	}
@@ -453,6 +486,10 @@ export function realSuggestAnims(d) {
 	const phase = d.phase;
 	realJob(d, "anims", null, async (x) => {
 		x.step(t("{agent}: suggest motions", { agent: t(AGENT_LABEL[effAgent(d)]) }));
+		if (isEngine(d)) {
+			await io.writeText(`${x.dir}/asset.zpa.json`, JSON.stringify((await proj.projectAsset(d)).asset, null, 1));
+			await x.agent(`Task: suggest motions. Look at concept.png and the bones and shapes in asset.zpa.json. ${animsJsonRule.replace("model.mjs", "asset.zpa.json")} Do not change any other file. Reply with a single word: "Done".`);
+		} else
 		await x.agent(`Task: suggest motions. Look at concept.png and model.mjs. ${animsJsonRule} Do not change any other file. Reply with a single word: "Done".`);
 		await readSuggest(d, x.dir);
 		d.phase = phase;
@@ -469,6 +506,7 @@ export async function afterModel(d, x) {
 	openPanel(d, "voxel");
 }
 export function realVoxel(d, i) {
+	if (isEngine(d)) return engineBuild(d, i);
 	say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image", auto: true });
 	realJob(d, "voxel", "voxel", async (x) => {
 		d.concept = i;
@@ -484,6 +522,7 @@ export function realVoxel(d, i) {
 	});
 }
 export function realVoxelFix(d, text, marks, note) {
+	if (isEngine(d)) return engineFix(d, text, marks);
 	realJob(d, "voxel", "voxel", async (x) => {
 		await io.writeText(`${x.dir}/job.json`, jobJson(d, { stage: "model", feedback: text, marks: marks.map((m) => m.label) }));
 		x.step(t("{agent}: fix 3D model", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
@@ -494,6 +533,7 @@ Fix model.mjs, verify with check · preview, then reply in 2 sentences on what y
 	});
 }
 export function realAnim(d) {
+	if (isEngine(d)) return engineBuild(d);
 	say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: !d.anims.length ? t("Still image") : animList(d) }), stage: "anim", auto: true });
 	realJob(d, "anim", "anim", (x) => animSteps(d, x));
 }
@@ -521,6 +561,7 @@ For each animation, make an image with node tools/studio.mjs preview <anim>, ope
 	return `${text ? `${text}\n\n` : ""}${still ? t("Made version v{n}: still image, {dirs} directions, height {h}px.", { n, dirs: d.angles.length, h: d.height }) : t("Made version v{n}: animations {anims}, {dirs} directions, height {h}px.", { n, anims: animList(d), dirs: d.angles.length, h: d.height })}`;
 }
 export function realFeedback(d, text, marks) {
+	if (isEngine(d)) return engineFix(d, text, marks);
 	realJob(d, "feedback", "voxel", async (x) => {
 		await io.writeText(`${x.dir}/job.json`, jobJson(d, { feedback: text, marks: marks.map((m) => m.label) }));
 		x.step(t("{agent}: apply fixes", { agent: t(AGENT_LABEL[effAgent(d)]) }), "voxel");
@@ -610,19 +651,22 @@ export function markUser(d, k) {
 const PLAN_DIRS = [1, 2, 4, 8, 16];
 const PLAN_FIELD = { palette: "palette", elev: "view", height: "height", method: "method", angles: "directions", anims: "anims" };
 export const planPrompt = (d, refs, own) => {
-	const fixed = PLAN_KEYS.filter((k) => d.src?.[k] === "user" || (k === "method" && d.voxel)).map((k) => PLAN_FIELD[k]);
+	// The method of an engine project is not planned: a plan must not move the project to another pipeline
+	const eng = isEngine(d);
+	const fixed = PLAN_KEYS.filter((k) => d.src?.[k] === "user" || (k === "method" && (d.voxel || eng))).map((k) => PLAN_FIELD[k]);
+	const set = Object.entries(d.src?.timing ?? {}).flatMap(([id, o]) => (d.anims.includes(id) ? Object.keys(o).map((k) => `${id} ${k}`) : []));
 	return `Task: plan. Read the description in job.json${refs.length ? ` and open the reference images ${refs.join(", ")} (the user attached them to the description)` : ""}${own.length ? ` and open the user's own drawing${own.length > 1 ? "s" : ""} ${own.join(", ")} (the sprite will be built from it)` : ""}. Decide the settings for a game sprite and write plan.json:
 {
  "title": "a short title for the file, 1 to 3 words, in the language of the description",
  "palette": {"builtin": "one id of: ${BUILTIN_PALETTES.map((p) => `${p.id} (${p.name}, ${p.colors.length} colors)`).join(", ")}"} or {"name": "short name", "colors": ["#rrggbb", ...]} (2 to 32 colors from dark to light, the outline color first),
  "view": camera angle in degrees from -90 to 90 (0 side view, 30 quarter view, 90 top-down),
- "height": sprite height in pixels, 8 to 128,
- "method": "voxel" (built from cells: blocky shapes, small pixel sprites) or "mesh" (built from shapes: round or smooth forms),
+ "height": sprite height in pixels, 8 to 128${eng ? " (the frame is a square of this size)" : ""},${eng ? "" : `
+ "method": "voxel" (built from cells: blocky shapes, small pixel sprites) or "mesh" (built from shapes: round or smooth forms),`}
  "directions": one of 1, 2, 4, 8, 16,
- "anims": [{"id": "lowercase_english_id (use idle, walk, run, attack, hit or down when the motion is one of those)", "name": "short name in the language of the description", "desc": "one sentence on the motion, same language", "sec": loop time in seconds or null, "fps": frames per second or null}],
+ "anims": [{"id": "lowercase_english_id (use idle, walk, run, attack, hit or down when the motion is one of those)", "name": "short name in the language of the description", "desc": "one sentence on the motion, same language", "sec": ${eng ? "length of one pass in seconds (0.05 to 10)" : "loop time in seconds"} or null, "fps": frames per second${eng ? " (1 to 60)" : ""} or null${eng ? ', "loop": true (the motion repeats) or false (it plays once and ends) or null' : ""}}],
  "quotes": ["phrases copied exactly from the description that decided the values above"]
 }
-Take every value the description states. Where it says nothing, choose what suits the subject and a game sprite. Leave anims empty for an object that does not move.${fixed.length ? `\nThe user set these by hand; leave them out of plan.json: ${fixed.join(", ")}.` : ""}
+Take every value the description states. Where it says nothing, choose what suits the subject and a game sprite. Leave anims empty for an object that does not move.${fixed.length ? `\nThe user set these by hand; leave them out of plan.json: ${fixed.join(", ")}.` : ""}${set.length ? `\nThe user set these motion values by hand; the app keeps them whatever plan.json says: ${set.join(", ")}.` : ""}
 Do not draw anything and do not write other files. Reply in 1–2 sentences about the plan; do not mention plan.json or other files.`;
 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -637,7 +681,7 @@ export function applyPlan(d, p) {
 	}
 	if (Number.isFinite(+p.view) && p.view !== null && free("elev")) (d.elev = clamp(Math.round(+p.view), -90, 90)), (d.viewPreset = null), (src.elev = "plan");
 	if (Number.isFinite(+p.height) && p.height !== null && free("height")) (d.height = clamp(Math.round(+p.height), 8, 128)), (src.height = "plan");
-	if ((p.method === "voxel" || p.method === "mesh") && free("method") && !d.voxel) (d.method = p.method), (src.method = "plan");
+	if ((p.method === "voxel" || p.method === "mesh") && free("method") && !d.voxel && !isEngine(d)) (d.method = p.method), (src.method = "plan");
 	if (PLAN_DIRS.includes(+p.directions) && free("angles")) {
 		const n = +p.directions;
 		d.angles = n === 2 && Math.abs(d.elev) <= 5 ? sidePair(d.sideTurn ?? 15) : evenAngles(n);
@@ -648,16 +692,23 @@ export function applyPlan(d, p) {
 		const list = p.anims.filter((x) => x && /^[a-z][a-z0-9_]{0,31}$/.test(x.id) && x.name).slice(0, 12);
 		const custom = { ...d.customAnims };
 		const per = { ...(d.frames?.per ?? {}) };
+		const loops = { ...d.loops };
 		for (const x of list) {
 			custom[x.id] = { name: String(x.name).slice(0, 24), desc: String(x.desc ?? "").slice(0, 200) };
+			// A length, frame rate or loop setting the user set by hand stays; the plan fills the others
+			const mine = d.src?.timing?.[x.id] ?? {};
 			const o = {};
-			if (+x.sec > 0) o.sec = clamp(Math.round(+x.sec * 100) / 100, 0.05, 10);
-			if (+x.fps > 0) o.fps = clamp(Math.round(+x.fps), 1, 60);
+			if (mine.sec || mine.fps) Object.assign(o, per[x.id]);
+			if (+x.sec > 0 && !mine.sec) o.sec = clamp(Math.round(+x.sec * 100) / 100, 0.05, 10);
+			if (+x.fps > 0 && !mine.fps) o.fps = clamp(Math.round(+x.fps), 1, 60);
 			if (Object.keys(o).length) per[x.id] = o;
+			else delete per[x.id];
+			if (!mine.loop) typeof x.loop === "boolean" ? (loops[x.id] = x.loop) : delete loops[x.id];
 		}
 		d.customAnims = custom;
 		d.anims = list.map((x) => x.id);
 		d.frames = { fps: d.frames?.fps ?? null, per };
+		d.loops = loops;
 		src.anims = "plan";
 	}
 	d.src = src;
@@ -728,6 +779,7 @@ export function runPromptAction(d) {
 // Stopping after the 3D model keeps the model
 export function realBuild(d, i) {
 	if (d.job || d.voxel || !d.cands.includes(i)) return;
+	if (isEngine(d)) return engineBuild(d, i);
 	firstWords(d);
 	say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image", auto: true });
 	realJob(d, "build", "voxel", async (x) => {
@@ -813,4 +865,168 @@ export async function pickRefs(d) {
 export async function pickOwnImage(d) {
 	if (!d || d.job || d.voxel) return;
 	for (const p of await io.pickImages(t("My image"))) await addOwnImage(d, await fileUrl(p));
+}
+
+// ---------- Engine pipeline (method "engine") ----------
+// The asset, the job with its stages, the checks and the versions are in Rust (project.js). One job runs the stages
+// the project still lacks: model → each missing clip → sheet. The agent writes asset.zpa.json in its work folder;
+// Rust takes it only when the whole document is valid, stays inside the stage's scope and holds what the stage is for.
+const agentName = (d) => t(AGENT_LABEL[effAgent(d)]);
+const HEAD = "Read AGENT.md first, then job.json.";
+function stagePrompt(d, st, ask) {
+	if (st.id === "model") return `${HEAD} Task: model. Build the model of the sprite in asset.zpa.json as the "model" task in AGENT.md describes.${d.anims.length ? " The clips listed in job.json are made in later tasks: leave room for them in the frame, and do not make them now." : ""} Reply in 2 sentences on how you built it.`;
+	if (st.id.startsWith("clip:")) {
+		const a = st.id.slice(5);
+		return `${HEAD} Task: clip:${a}. Add the clip "${a}" (${animLabel(d, a)}: ${animDesc(d, a)}) to asset.zpa.json as the "clip" task in AGENT.md describes. Its length, frame rate and loop setting are in job.json "clip"; the values given there are fixed. Reply in 1 sentence on the motion.`;
+	}
+	const sel = /^anim:(.+)$/.exec(d.node ?? "")?.[1];
+	const focus = sel && d.model?.anims?.[sel] ? `\nThe user has the motion "${sel}" (${animLabel(d, sel)}) selected on the board: the request is about that clip unless it says otherwise.` : "";
+	return `${HEAD} Task: fix. The user looked at ${d.versions.length ? `version v${d.viewing ?? d.current}` : "the model"} and said: ${ask.text || "(no message)"}${markText(ask.marks ?? [])}${focus}
+Change asset.zpa.json as the "fix" task in AGENT.md describes, inside scope.may_change of job.json. Reply in 2 sentences on what you changed. If you added a new clip, also give its name and description.`;
+}
+const repairPrompt = (errors) => `The app checked asset.zpa.json and did not accept it:
+${errors.map((e) => `- ${e.message}`).join("\n")}
+Correct asset.zpa.json. Parts outside the task's scope must be exactly as they were when the task began (tools/base.zpa.json holds that state). Run node tools/zpx.mjs validate until it lists no error, then reply in 1 sentence.`;
+// One agent stage: contract and current asset into the work folder → agent → Rust checks the result. A refused
+// result goes back to the agent with the reasons, twice at most; then the stage fails and the project keeps its last good state
+async function engineStage(d, x, job, st, ask = {}) {
+	x.job.at = st.id;
+	const files = { concept: d.concept != null ? "concept.png" : null, refs: await writeRefs(d, x.dir), own: await writeOwn(d, x.dir) };
+	await proj.beginStage(d, job.id, st.id, x.dir, files, ask.text || null, (ask.marks ?? []).map((m) => m.label));
+	try {
+		let r = await x.agent(stagePrompt(d, st, ask));
+		let sub = await proj.submitStage(d, job.id, st.id, x.dir);
+		for (let turn = 0; !sub.ok && !sub.stale.length && turn < 2; turn++) {
+			x.step(t("{agent}: correct the asset", { agent: agentName(d) }));
+			r = await x.agent(repairPrompt(sub.errors));
+			sub = await proj.submitStage(d, job.id, st.id, x.dir);
+		}
+		if (!sub.ok) throw new Error(sub.stale.length ? t("The asset was edited in the studio while the task ran. The edit is kept and the result of the task was not applied. Run the task again.") : t("The asset the agent made did not pass the check: {errors}", { errors: sub.errors.map((e) => e.message).join(" · ") }));
+		return { text: r.text, sub };
+	} catch (err) {
+		if (!x.job.cancelled && !err.cancelled) await proj.failStage(d, job.id, st.id, String(err.message ?? err)).catch(() => {});
+		throw err;
+	}
+}
+// The sheet of the current asset and settings as a new version (Rust renders it and records the version)
+async function drawSheet(d, x, note) {
+	x.job.part = "draw";
+	x.job.at = "render";
+	x.step(t("Draw sprites"), "anim");
+	const v = await proj.renderSheet(d, note);
+	if (!d.anims.length || !d.anims.includes(d.view.anim)) d.view.anim = d.anims[0] ?? "idle";
+	if (!d.angles.some((a) => slotOf(a) === d.view.dir)) d.view.dir = slotOf(d.angles[0] ?? 0);
+	if (!d.anims.length) (d.view.frame = 0), (d.view.playing = false);
+	return addVersion(d, note, v.sheet, v.n, v.snapshot);
+}
+const versionNote = (d) => (d.versions.length ? t("{h}px · {dirs} directions · {anims}", { h: d.height, dirs: d.angles.length, anims: d.anims.length ? animList(d) : t("Still") }) : t("First version"));
+const madeText = (d, n) => (d.anims.length ? t("Made version v{n}: animations {anims}, {dirs} directions, height {h}px.", { n, anims: animList(d), dirs: d.angles.length, h: d.height }) : t("Made version v{n}: still image, {dirs} directions, height {h}px.", { n, dirs: d.angles.length, h: d.height }));
+const writeConcept = (d, dir) => (d.concept != null && ASSETS.has(candKey(d.concept, d)) ? io.writeBytes(`${dir}/concept.png`, dataUrlBytes(ASSETS.get(candKey(d.concept, d)).url)) : null);
+// Start, and every later "make the sprite": whatever the project lacks is made, the rest is reused.
+// i: the chosen candidate (first start). A stop or a failure keeps the stages that finished; the next start continues after them
+export function engineBuild(d, i = null) {
+	if (d.job) return;
+	const first = !d.voxel;
+	if (first && (i == null || !d.cands.includes(i))) return;
+	if (first) {
+		firstWords(d);
+		say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image", auto: true });
+	} else say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: !d.anims.length ? t("Still image") : animList(d) }), stage: "anim", auto: true });
+	realJob(d, "build", first ? "voxel" : "anim", async (x) => {
+		const out = [];
+		x.job.withPlan = first && !d.plan;
+		if (x.job.withPlan) out.push(await planSteps(d, x));
+		if (first) {
+			d.concept = i;
+			d.why = i === d.suggest ? d.why : t("Chosen by the user");
+			d.candSel = null;
+			say(d, { who: "system", text: t("Reference image: candidate {n}", { n: i + 1 }) });
+		} else d.phase = "sprite";
+		await writeConcept(d, x.dir);
+		await proj.configure(d);
+		const job = await proj.startJob(d, { kind: "build" });
+		x.job.eng = job;
+		for (const st of job.stages.filter((s) => s.id !== "render")) {
+			const model = st.id === "model";
+			x.job.part = model ? "model" : "poses";
+			x.step(model ? t("{agent}: build 3D model", { agent: agentName(d) }) : t("{agent}: make animations ({anims})", { agent: agentName(d), anims: animLabel(d, st.id.slice(5)) }), model ? "voxel" : "anim");
+			out.push((await engineStage(d, x, job, st)).text);
+			if (model) {
+				// From here a stop or a failure returns to the sprite settings with the model kept
+				d.phase = "sprite";
+				x.job.before = { phase: "sprite", model: d.model, voxel: d.voxel, round: d.candRound, cands: d.cands, candKeys: d.candKeys, concept: d.concept, candSel: null, suggest: d.suggest, why: d.why };
+				openPanel(d, "voxel");
+			}
+			touch(d);
+			renderAll();
+		}
+		const n = await drawSheet(d, x, versionNote(d));
+		d.phase = null;
+		openPanel(d, "anim");
+		out.push(madeText(d, n));
+		return out.filter(Boolean).join("\n\n");
+	});
+}
+// A change asked in words. Any part of the asset may change; Rust checks again what did change (a model change puts
+// every clip in question, a clip change only that clip) and the other parts stay as they are
+export function engineFix(d, text, marks) {
+	if (d.job || !d.voxel) return;
+	const phase = d.phase;
+	realJob(d, "feedback", null, async (x) => {
+		await writeConcept(d, x.dir);
+		await proj.configure(d);
+		const job = await proj.startJob(d, { kind: "fix", scope: null });
+		x.job.eng = job;
+		x.job.part = "fix";
+		x.step(t("{agent}: apply fixes", { agent: agentName(d) }));
+		const had = new Set(Object.keys(d.model?.anims ?? {}));
+		const r = await engineStage(d, x, job, job.stages[0], { text, marks });
+		// A clip added through the chat joins the sheet
+		for (const c of d.eng.clips) {
+			if (had.has(c.id) || d.anims.includes(c.id)) continue;
+			if (!d.customAnims?.[c.id] && animLabel(d, c.id) === c.id) d.customAnims = { ...d.customAnims, [c.id]: { name: c.id, desc: String(c.desc ?? "").slice(0, 200) } };
+			d.anims = [...d.anims, c.id];
+		}
+		// Motions that are chosen but not made yet: the sheet waits for them (the next start makes them)
+		if (d.anims.some((a) => !d.model?.anims?.[a])) {
+			d.phase = phase ?? "sprite";
+			return r.text;
+		}
+		await proj.configure(d);
+		await drawSheet(d, x, t("Fix: {what}", { what: text.slice(0, 24) || t("{n} marks", { n: marks.length }) }));
+		openPanel(d, "anim");
+		return r.text;
+	});
+}
+// A new sheet from the current asset and settings, without the agent: camera, size, directions, timing, palette,
+// or an asset edited in the studio. Returns false when a chosen motion does not exist yet (that needs engineBuild)
+export function engineRender(d, note = null) {
+	if (d.job || !d.eng?.has_asset || !d.anims.every((a) => d.model?.anims?.[a])) return false;
+	const phase = d.phase;
+	realJob(d, "render", "anim", async (x) => {
+		await proj.configure(d);
+		x.job.eng = await proj.startJob(d, { kind: "render" });
+		await drawSheet(d, x, note ?? versionNote(d));
+		d.phase = phase === "sprite" ? null : phase;
+		return null;
+	});
+	return true;
+}
+// Version n again as the project's current state: its asset and its sheet settings
+export async function engineRestore(d, n) {
+	const s = (await proj.restoreVersion(d, n)).settings;
+	d.height = s.height;
+	d.angles = [...s.angles];
+	d.dirs = s.angles.length;
+	d.elev = s.elev;
+	if ((d.palette?.colors ?? []).join() !== s.palette.join()) d.palette = s.palette.length ? { name: d.palette?.name ?? t("Planned palette"), colors: [...s.palette] } : null;
+	d.anims = s.clips.map((c) => c.id);
+	const per = {}, loops = {};
+	for (const c of s.clips) {
+		if (c.sec != null || c.fps != null) per[c.id] = { ...(c.sec != null ? { sec: c.sec } : {}), ...(c.fps != null ? { fps: c.fps } : {}) };
+		if (c.loop != null) loops[c.id] = c.loop;
+	}
+	d.frames = Object.keys(per).length ? { fps: null, per } : null;
+	d.loops = loops;
+	await proj.syncProject(d);
 }

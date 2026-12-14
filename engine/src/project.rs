@@ -22,9 +22,6 @@ pub const MAX_CLIPS: usize = 24;
 /// Frames in one sheet (all clips and directions).
 pub const MAX_FRAMES: usize = 4096;
 
-fn yes() -> bool {
-    true
-}
 
 /// One requested clip. Values the request leaves out are chosen by the agent (sec, loop) or defaulted (fps).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -379,7 +376,7 @@ pub fn changed_sections(a: Option<&Value>, b: Option<&Value>) -> Vec<String> {
     }
     out
 }
-fn in_scope(scope: &[String], s: &str) -> bool {
+pub fn in_scope(scope: &[String], s: &str) -> bool {
     scope.iter().any(|x| x == "*" || x == s)
 }
 
@@ -950,6 +947,7 @@ impl Engine {
         let settings_changed = last.map(|v| v.settings != self.settings).unwrap_or(false);
         json!({
             "schema": self.schema, "rev": self.rev, "has_asset": self.asset.is_some(),
+            "head": self.asset.as_ref().map(hash),
             "name": self.asset.as_ref().and_then(|a| a.get("name")).cloned().unwrap_or(Value::Null),
             "model": { "state": self.section_state("model"), "report": self.reports.get("model").cloned().unwrap_or_default() },
             "clips": clips, "request": self.request, "settings": self.settings,
