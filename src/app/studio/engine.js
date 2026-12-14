@@ -120,10 +120,11 @@ export function sizeSet(res) {
 	if (!a) return null;
 	return want(`size:${res}`, `${docSig()}|${styleSig({ res })}|${ST.clip}`, () => ({ doc: a.doc, style: { ...ST.style, res }, clip: ST.clip }));
 }
-// The model view's own camera: size, and direction and elevation once it is rotated
+// The model view's camera: its own size, and the sprite camera's direction and elevation. While a rotation is
+// dragged in the model view, angle / elev hold the new direction until the button is released.
 const modelOver = () => {
 	const m = ST.modelCam;
-	return { res: m.res ?? 256, ...(m.angle !== undefined ? { angle: m.angle } : {}), ...(m.elev !== undefined ? { elev: m.elev } : {}) };
+	return { res: m.res ?? 256, angle: m.angle ?? styleNow("angle"), elev: m.elev ?? styleNow("elev") };
 };
 // Middle of the skeleton's bounding box (bone joints and tips), in model units
 export function skeletonCenter(doc) {
@@ -188,7 +189,8 @@ const targetSig = () => JSON.stringify(centers.get(ST.cur)?.c ?? null);
 export function modelSet() {
 	const a = cur();
 	if (!a) return null;
-	const style = { ...ST.style, ...modelOver() };
+	const { res, angle, elev, ...rest } = ST.style; // same key order whether the camera is set here or in ST.style
+	const style = { ...rest, ...modelOver() };
 	return want("model", `${docSig()}|${JSON.stringify(style)}|${targetSig()}`, () => ({ doc: modelViewDoc(a.doc), style, clip: null }));
 }
 // A copy of the document in which chosen shapes get marker materials, rendered to find those shapes in the image.

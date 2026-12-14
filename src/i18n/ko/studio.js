@@ -245,7 +245,6 @@ export default {
 	"Heights stay unforeshortened; depth moves the image up": "높이는 줄어들지 않고, 깊이는 화면 위쪽으로 이동한다",
 	"Back to asset camera": "에셋 카메라로 복귀",
 	"Save as asset camera": "에셋 카메라로 저장",
-	"Back to the sprite camera": "스프라이트 카메라로 복귀",
 	"Selection outline and light handles": "선택 윤곽과 광원 핸들",
 	"Selection outline, light handles and axes": "선택 윤곽, 광원 핸들, 축",
 	"Pixel grid": "픽셀 격자",
