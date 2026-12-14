@@ -11,7 +11,7 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameMs, h, img, kbd, put, sheetOf } from "./state.js";
+import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
 import { FORMAT, FORMAT_VERSION, curVer, dropProject, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
 import { saveProject } from "./project.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, shadingOf, stopJob } from "./flow.js";
@@ -427,7 +427,10 @@ export function loop(t) {
 	const d = doc();
 	const v = d && curVer(d);
 	// The frame on screen sets the wait: each animation plays at its own fps, not the sheet's first frame's
-	const ms = v ? frameMs(v.src, d.view.anim, d.view.dir, d.view.frame) : 200;
+	let ms = v ? frameMs(v.src, d.view.anim, d.view.dir, d.view.frame) : 200;
+	// A motion that plays once rests on its last frame before the preview starts it again
+	const tag = v && tagFor(sheetOf(v.src), d.view.anim, d.view.dir);
+	if (tag?.loop === false && frameIndex(v.src, d.view.anim, d.view.dir, d.view.frame) === tag.to) ms = Math.max(ms, 700);
 	if (t - last >= ms) {
 		last = t;
 		if (d?.view.playing && d.stage === "anim") d.view.frame++;
