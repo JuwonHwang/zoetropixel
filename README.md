@@ -1,34 +1,29 @@
 # ZoetroPixel
 
-Describe a character, and a coding agent turns it into a voxel model, then into pixel-art sprite sheets for every direction and animation. You review the result and fix it by talking, in a desktop app.
+Describe a character, and a coding agent turns it into a 3D model, then into pixel-art sprite sheets for every direction and animation. You review the result and fix it by talking, in a desktop app.
 
 ZoetroPixel (zpx for short) is named after the zoetrope, the 19th-century toy that animates frames by spinning them. zpx works the same way: it builds one body and spins it to draw every direction, frame by frame.
 
-## Why a voxel model in the middle
+## Why a 3D model in the middle
 
-Image generators draw each direction and frame separately, so an 8-direction sheet drifts: proportions, colors, and details change from view to view. zpx draws one concept image, has the agent build a **voxel model as code** (`model.mjs`: parts, pivots, poses), and renders every direction and frame from that same model with an orthographic camera. Every sprite comes from the same body.
+Image generators draw each direction and frame separately, so an 8-direction sheet drifts: proportions, colors, and details change from view to view. zpx draws one concept image, has the agent build a **3D model as a document** (`asset.zpa.json`, an asset of the app's own engine: bones, shapes, materials and keyframed clips), and renders every direction and frame from that same model with an orthographic camera. Every sprite comes from the same body.
 
-Because the model is code, feedback such as "make the arms longer" or "add a spin attack" edits the model instead of redrawing pictures. You can re-render at another height, frame count, FPS, camera angle, or renderer without touching the model.
+Feedback such as "make the arms longer" or "add a spin attack" edits the model instead of redrawing pictures. You can re-render at another height, frame count, FPS, or camera angle without touching the model.
 
 ## How it works
 
 1. **Prompt.** Type what you want in the prompt node. You can add reference images to it: drop them on the node, paste them, or press its + button.
-2. **Plan.** "Make a plan" sends the prompt and the reference images to the agent, which fills in the palette, view angle, sprite height, 3D method, directions and motions. Each value shows where it came from: ✦ the plan, ✎ changed by you. A planned value that you change stays fixed when you plan again.
+2. **Plan.** "Make a plan" sends the prompt and the reference images to the agent, which fills in the palette, view angle, sprite height, directions and motions. Each value shows where it came from: ✦ the plan, ✎ changed by you. A planned value that you change stays fixed when you plan again.
 3. **Candidates.** The agent writes four image prompts, the image engine draws them in parallel, and the agent recommends one. Instead of drawing candidates, you can use your own image: press "My image", drop an image on the board, or paste it. Pick a candidate and press "Start" (⌘↵). From there the 3D model, the motion poses and the first sprite sheet are made in one job. If you skipped the plan, the job makes one first. Stopping after the 3D model keeps the model.
-4. **3D model.** The agent writes a layer list, then `model.mjs`, and checks its own previews. In the 3D view you can orbit the model, change the height, and mark voxels you want fixed. With the mesh method (below), the model is made of shapes instead of cells.
-5. **Animation.** Pick animations (idle, walk, run, attack, hit, down, or new ones you describe) and the directions to export. The agent adds poses with `k.anim`, and the app renders a direction × animation sheet as a new version.
+4. **3D model.** The agent writes the asset (`asset.zpa.json`) and checks its own previews; the app checks the result and refuses a broken one. The 3D model stage shows the rest pose, turned in steps of 45°. "Open in studio" opens the same asset in the engine studio, where you can change it by hand.
+5. **Animation.** Pick animations (idle, walk, run, attack, hit, down, or new ones you describe) and the directions to export. The agent adds one clip per animation, and the engine renders a direction × animation sheet as a new version. Clips stay in place: the game moves the sprite.
 6. **Export.** Export to a game folder.
 
 The window shows these steps on one board of nodes: prompt and style, candidates, 3D model, one node per motion, and the sprite sheet. A new file starts on the board with only the prompt and style nodes. Each other node appears when the job that makes it starts. Click a node to show its settings in the right panel, and requests in the bar below go to that node. Double-click a node (or press Enter) to open it over the whole board; press Esc or click "Overview" to go back. The board scrolls when it is wider or taller than the window.
 
-## 3D method: voxel or mesh
+## Files from earlier 3D methods
 
-The 3D model node chooses how the model is made. The method cannot change once the model exists.
-
-- **Voxel** (default). The agent builds `model.mjs` from cells. You can edit cells by hand in the 3D view. The model is at least 64 cells tall (64 cells for any sprite up to 64px, otherwise as many cells as pixels), and the renderer scales it to the sprite height. A 32-cell model drawn at 32px turns eyes and mouths into single pixels; the same character built with 64 cells keeps them at 32px. Changing the sprite height rebuilds the voxels only when the cell count changes.
-- **Mesh.** The agent builds `model.mjs` from shapes made of triangles: boxes, ellipsoids, cylinders and cones, capsules (limbs between two points), lathed profiles, and polygons it lists itself. Shapes take any coordinates and rotations, so curves, slopes and thin parts keep their shape at any sprite height. Cells cannot be edited by hand, and the height refit does not apply: the model is scaled to the sprite height.
-
-Both methods share the parts, pivots, poses, 3D view, renderer, shading settings and fixed frame size. The renderer draws a mesh model by rasterizing its triangles at the same sample points it casts voxel rays through, with normals interpolated across each triangle. The "darken crevices" option reads voxel cells and has no effect on a mesh model.
+Earlier versions of the app built the model from voxels or from a triangle mesh (`model.mjs`). Those two methods were removed. A project file made with one of them still opens: its prompt, images, chosen candidate, settings and versions are kept, the old model is dropped, and "Start" builds the model again with the engine. The kept versions can be played, compared, exported and deleted, but not set as the current version, because they have no engine asset.
 
 ## Engine studio (pixel-art asset engine)
 
@@ -52,9 +47,9 @@ albedo, normal, geometric normal, depth, AO, emission, material, motion, packed 
 ## Features
 
 - **View angle and directions.** The view presets set only the angle: side view (0°), quarter view (30°), top-down (90°), or a custom angle from -90° to 90°. Directions are a separate setting in the 2D animation stage, so any view can export 1, 2, 4, 8, 16 or any other number of directions. New files start with 8. With the side view, the "left/right pair" buttons set the two side directions, turned 0°, 15° or 30° toward the viewer.
-- **Pixel-art renderers.** Multisampling, thin-part preservation, shading bands, crevice darkening, outlines, part-boundary lines, and more. Three shading modes: none (flat palette colors), baked (pick a light direction on a 5×5 grid), or live (flat colors plus a normal map, so your engine lights the sprite).
+- **Sheet channels.** Every version has the shaded sheet, the unshaded color (albedo) and the normal map, so a game engine can light the sprite itself.
 - **Palettes.** Built-in palettes, your own library, editing in place, import from `.gpl`/`.hex` or from an image (median cut), and export to `.gpl`/`.hex`. You can also describe a palette in words ("dark forest, 12 colors"), and the agent makes it. The chosen palette is copied into the project file.
-- **Marks.** Click a candidate image, a voxel, or a sprite frame to point at "here" in your feedback.
+- **Marks.** Click a candidate image or a sprite frame to point at "here" in your feedback.
 - **Versions.** Every render is a version that you can compare with the previous one or roll back to.
 - **Export formats.** PNG sheet + JSON (frame rects, durations, tags), `.pix` (a plain-text pixel format), and GIF (4× preview). Albedo and normal maps are exported for live lighting. Frames are tagged `<animation>_<direction>`.
 - **MCP server.** External agents can drive the app from the user's seat. They use the same chat and panel actions as you do.
@@ -111,7 +106,7 @@ Build tools: Node.js LTS and Rust (rustup). On Windows, also Visual Studio Build
 npm install
 npm run app      # dev window (Vite dev server + Tauri), runs as "ZoetroPixel Dev"
 npm run bundle   # installer for the current OS (see below)
-npm test         # exporter, palette, and voxel tests
+npm test         # exporter, palette, timing, and renderer tests
 ```
 
 `npm run bundle` builds for the system it runs on, into `src-tauri/target/release/bundle/`: `nsis/*.exe` on Windows, `dmg/*.dmg` and `macos/ZoetroPixel.app` on macOS. A Mac builds for its own chip; for the other one, `rustup target add x86_64-apple-darwin` (or `aarch64-apple-darwin`) and run `npm run bundle -- --target <that target>`. The macOS app is ad-hoc signed (`signingIdentity: "-"` in `src-tauri/tauri.macos.conf.json`), which Apple silicon needs to run it at all.
@@ -133,12 +128,13 @@ The status bar sets the app-wide defaults. To override them for one file, expand
 
 Each project file gets its own work folder in the app data directory, under `work/<id>/`. It contains:
 
-- `AGENT.md`: instructions for the agent (`src/agent/AGENT.md`, or `AGENT_MESH.md` with the mesh method)
-- `tools/studio.mjs`: `check` and `preview [animation]`
-- `tools/voxel.js`: model API (voxel and mesh) and renderer
+- `AGENT.md`: instructions for the agent (`src/agent/AGENT_ENGINE.md`)
+- `docs/authoring.md`: how an asset is written
+- `tools/kit.mjs`, `tools/asset.mjs`: helpers that build, load and save the asset
+- `tools/zpx.mjs`: checks and preview images, drawn by the engine of this app
 - `job.json`: brief, palette, camera, height, directions, animations, and user feedback
 - `plan.json`, `refs/` (reference images), `own/` (your own images)
-- `prompts.json`, `cands/`, `concept.png`, `pick.json`, `layers.md`, `model.mjs`
+- `prompts.json`, `cands/`, `concept.png`, `pick.json`, `asset.zpa.json`
 
 The instructions and tools are rewritten each time the agent starts, and the candidate and reference images are restored from the project file if they are missing. On startup the app deletes work folders that no open, recent, or project-folder file uses and that have not been touched for 30 days. The agent session is stored in the project, so later steps continue the same conversation.
 

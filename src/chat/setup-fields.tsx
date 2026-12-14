@@ -1,7 +1,6 @@
 import { cn } from "cn";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type FC, type ReactNode } from "react";
-import type { Method } from "./host";
 import { t } from "./i18n";
 
 // Height and direction fields for creation settings. The right control is undecided, so several variants are selectable (choice is remembered by the app)
@@ -68,59 +67,6 @@ const Pill: FC<{ on: boolean; onClick: () => void; disabled?: boolean; children:
 	<button type="button" aria-pressed={on} disabled={disabled} title={title} onClick={onClick} className={cn("h-6 rounded-md border px-2 font-mono text-[12.5px] font-medium tabular-nums transition-colors disabled:cursor-default", on ? "border-primary/60 bg-primary/15 text-accent-foreground" : "border-input text-muted-foreground enabled:hover:text-foreground")}>
 		{children}
 	</button>
-);
-
-// ---------- Frame size (px) ----------
-export type Cell = { w: number; h: number };
-const CELL_MIN = 8;
-const CELL_MAX = 512;
-const up8 = (n: number) => Math.max(CELL_MIN, Math.ceil(n / 8) * 8);
-// Auto: each version's frame fits all its poses. Fixed: every frame is w×h; parts outside are cut off
-export const FrameSizeField: FC<{ value: Cell | null; height: number; current: Cell | null; disabled?: boolean; onChange: (v: Cell | null) => void }> = ({ value, height, current, disabled, onChange }) => {
-	// Switching to fixed starts from the current version's size (rounded up to 8) or 1.5 × the height
-	const start = (): Cell => (current ? { w: up8(current.w), h: up8(current.h) } : { w: up8(height * 1.5), h: up8(height * 1.5) });
-	return (
-		<div className="flex w-full flex-col gap-1.5">
-			<div role="radiogroup" aria-label={t("Frame size")} className="flex items-center gap-1">
-				<Pill on={!value} disabled={disabled} onClick={() => onChange(null)}>
-					{t("Auto")}
-				</Pill>
-				<Pill on={!!value} disabled={disabled} onClick={() => value || onChange(start())}>
-					{t("Fixed")}
-				</Pill>
-				{value ? (
-					<span className="ms-2 flex items-center gap-1.5">
-						<NumBox value={value.w} min={CELL_MIN} max={CELL_MAX} disabled={disabled} onChange={(w) => onChange({ ...value, w })} label={t("Frame width")} />
-						<span className="text-muted-foreground text-[12px]">×</span>
-						<NumBox value={value.h} min={CELL_MIN} max={CELL_MAX} unit="px" disabled={disabled} onChange={(h) => onChange({ ...value, h })} label={t("Frame height")} />
-					</span>
-				) : null}
-			</div>
-			<p className="text-muted-foreground text-[12px] leading-snug">
-				{value
-					? t("Every frame is this size in every direction. Parts of a pose outside it are cut off, and the agent is asked to keep poses inside it.")
-					: current
-						? t("Each version's frame is the size that holds all its poses. The current version is {w}×{h}px.", { w: current.w, h: current.h })
-						: t("Each version's frame is the size that holds all its poses.")}
-			</p>
-		</div>
-	);
-};
-
-// ---------- 3D method: the engine's asset (shapes on bones), or a model made of cells (voxels) or of shapes (mesh) drawn by the app ----------
-export type { Method };
-export const MethodField: FC<{ value: Method; disabled?: boolean; onChange: (v: Method) => void }> = ({ value, disabled, onChange }) => (
-	<div role="radiogroup" aria-label={t("3D method")} className="flex items-center gap-1">
-		<Pill on={value === "engine"} disabled={disabled} onClick={() => onChange("engine")}>
-			{t("Engine")}
-		</Pill>
-		<Pill on={value === "voxel"} disabled={disabled} onClick={() => onChange("voxel")} title={t("The agent builds the model from cells (voxels). You can edit cells by hand.")}>
-			{t("Voxel")}
-		</Pill>
-		<Pill on={value === "mesh"} disabled={disabled} onClick={() => onChange("mesh")} title={t("The agent builds the model from shapes such as boxes, spheres, cylinders, limbs and turned profiles, so curves and thin parts keep their shape at any size. Cells cannot be edited by hand.")}>
-			{t("Mesh")}
-		</Pill>
-	</div>
 );
 
 // ---------- Height (px) ----------

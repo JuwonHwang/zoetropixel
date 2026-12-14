@@ -5,7 +5,7 @@ export const DIRS = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
 export const DIR_NAME = { s: "Front", sw: "Front left", w: "Left", nw: "Back left", n: "Back", ne: "Back right", e: "Right", se: "Front right" };
 export const COMPASS = [["nw", "n", "ne"], ["w", null, "e"], ["sw", "s", "se"]];
 const norm = (a) => ((Math.round(a) % 360) + 360) % 360;
-// Direction angle → direction key in sheet tags (same convention as voxel.js dirKey) · nearest 8-way slot
+// Direction angle → direction key in sheet tags (the names the engine gives its sheet tags) · nearest 8-way slot
 export const dirKeyOf = (a) => (norm(a) % 45 === 0 ? DIRS[norm(a) / 45] : `a${norm(a)}`);
 export const slotOf = (a) => DIRS[Math.round(norm(a) / 45) % 8];
 // Tag for an anim + compass slot: exact name match, else the tag whose angle falls in that slot (e.g. 75° goes in the left slot)
@@ -36,7 +36,6 @@ export const ANIM_DESC = {
 	hit: "Takes damage; the body leans back and returns.",
 	down: "Loses strength and falls to the ground.",
 };
-// Built-in anims use the app's name and description; anims added in chat use the model's (k.anim name · desc)
 // Where an animation's name and description come from: the model, the agent's suggestions for this model
 // (d.animSuggest = [{ id, name, desc }]) or what the user added (d.customAnims = { id: { name, desc } }); old ids fall back to the built-in names
 const animMeta = (d, a) => d?.model?.anims?.[a]?.name ? d.model.anims[a] : (d?.animSuggest?.find((x) => x.id === a) ?? d?.customAnims?.[a] ?? null);
@@ -48,12 +47,8 @@ export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? (d?
 // Stage tabs: candidate images (2D) → 3D model → sprite animation (2D)
 export const STAGES = [["image", "2D image"], ["voxel", "3D model"], ["anim", "2D animation"]];
 export const STAGE_NAME = Object.fromEntries(STAGES);
-// 3D method: "voxel" (cells) or "mesh" (shapes made of triangles). Both use the same stages, renderer and 3D view
-// 3D method of a project. "engine": the asset of the Rust engine (shapes on bones, clips), the method of new projects.
-// "voxel" and "mesh": model.mjs drawn by the app's own renderer; projects made with them keep that pipeline
-export const METHODS = ["engine", "voxel", "mesh"];
-export const isMesh = (d) => d?.method === "mesh";
-export const isEngine = (d) => d?.method === "engine";
+// The 3D model of every project is an asset of the Rust engine (shapes on bones, clips). Files made with the
+// earlier methods (voxel, mesh) become engine projects when they are opened (files.js migrate)
 export let HOME_DIR = ""; // Documents/ZoetroPixel (set at startup)
 export const setHomeDir = (p) => (HOME_DIR = p);
 export const GAME_DIR_KEY = "zoetropixel-game-dir";
@@ -145,10 +140,6 @@ export function h(tag, props = {}, ...kids) {
 }
 export const put = (el, ...kids) => (el.replaceChildren(...kids.flat(3).filter((k) => k !== null && k !== undefined && k !== false)), el);
 export const ICONS = {
-	brush: '<path d="m14.622 17.897-10.68-2.913"/><path d="M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z"/><path d="M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15"/>',
-	eraser: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
-	boxAdd: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 12h8"/><path d="M12 8v8"/>',
-	pipette: '<path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>',
 	plus: '<path d="M5 12h14M12 5v14"/>',
 	open: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
 	save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/>',

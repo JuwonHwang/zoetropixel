@@ -4,16 +4,15 @@ import { closeNode, openNode, selectNode } from "./graph.js";
 import { t } from "../i18n/i18n.js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { S, METHODS, isEngine, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
-import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, touch } from "./files.js";
-import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
+import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
+import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, hasSnapshot, touch } from "./files.js";
+import { effAgent, effEngine, AGENT_LABEL, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
 import { renderAll, addMark, layoutStage, setStage } from "./view.js";
 import { chatHost } from "./host.js";
 import { openExport, runExport as runBoardExport, snapshot, writeProject } from "./main.js";
 import { restore } from "./view.js";
 import { forgetRecovery } from "./recovery.js";
 import { ENGINE_NAMES, withInstall } from "./agent.js";
-import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
 import * as io from "./io.js";
 import { rerender } from "./render-panel.js";
 import { framePos } from "./sheet.js";
@@ -23,17 +22,16 @@ const VERSION = "0.1.0";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 export let mcpPort = null;
 
-const INSTRUCTIONS = `Sprite studio: describe something in words and the in-app agent makes candidate images → a voxel model → directional animated sprites. You sit in the user's seat, talk with the in-app agent and make the choices.
+const INSTRUCTIONS = `Sprite studio: describe something in words and the in-app agent makes candidate images → a 3D model (an asset of the app's engine: shapes on bones with keyframed clips) → directional animated sprites. You sit in the user's seat, talk with the in-app agent and make the choices.
 Loop: use look to see the current question, panel and available actions (asking is the verbatim text of the last question; trust panel and doc for current values) → answer with act (choose in the panel) or say (talk) → while a job runs, use wait until it finishes → use see to look at images and judge them.
-Steps: description (say), optionally with reference images (refs.add) → plan (the agent fills palette · view angle · size · method · directions · motions from the description; anything you set first is kept) → candidate images (start), or the user's own image (image.add) → pick one and cands.choose: 3D model → motion poses → version (sprite sheet) in one job. After a version exists, send fixes with say (use mark to point at a spot if needed).
-The user sees the same conversation on screen; your messages are shown as "Connected agent". Each image or voxel job takes a few minutes and costs money.`;
+Steps: description (say), optionally with reference images (refs.add) → plan (the agent fills palette · view angle · size · directions · motions from the description; anything you set first is kept) → candidate images (start), or the user's own image (image.add) → pick one and cands.choose: 3D model → motion poses → version (sprite sheet) in one job. After a version exists, send fixes with say (use mark to point at a spot if needed).
+The user sees the same conversation on screen; your messages are shown as "Connected agent". Each image or model job takes a few minutes and costs money.`;
 
 // ---------- Current state: what the user sees, as text ----------
 function stepOf(d) {
 	if (d.job) return "busy";
 	if (!d.created) return d.brief?.trim() ? "setup" : "brief";
 	if (d.phase === "pick") return "pick";
-	if (d.phase === "voxel") return "voxel";
 	if (d.phase === "sprite") return "sprite";
 	return d.versions.length ? "done" : "idle";
 }
@@ -56,12 +54,6 @@ function actionsOf(d) {
 		);
 	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "image.add", args: { path: "image file path" }, how: "the user's own image as a candidate, chosen at once" });
 	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
-	if (s === "voxel")
-		A.push(
-			{ act: "voxel.height", args: { height: "sprite height in px. Only changes the value. The voxel model is max(64, height) cells tall, so a following voxel.approve rebuilds it only when that number changes (a few minutes); heights up to 64px share one model" } },
-			{ act: "voxel.approve", how: "if the height change needs a different cell count, refit the voxels; otherwise confirm the model and go next (animations · directions)" },
-			{ act: null, how: "send model fixes with say (point at a spot with mark on=voxel)" },
-		);
 	if (s === "sprite" || s === "done")
 		A.push(
 			{ act: "view.set", args: { preset: "side | quarter | top (changes only the view angle; used for the next version)", turn: "for side: also sets the left/right pair: 0 | 15 | 30" } },
@@ -70,25 +62,24 @@ function actionsOf(d) {
 			{ act: "sprite.make", how: s === "done" ? "make a new version with the current settings (a few minutes)" : "make the sprites (a few minutes)" },
 			...(s === "done" ? [{ act: "sprite.redraw", how: "draw a new version from the current model without the agent (seconds); fails if an animation has no poses yet" }] : []),
 		);
-	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "method.set", args: { method: '"engine" (default: one editable asset of shapes on bones with keyframed clips, drawn by the Rust engine and editable in the engine studio), "voxel" (the model is made of cells) or "mesh" (the model is made of shapes)' } });
-	if (isEngine(d) && d.voxel && s !== "busy")
+	if (d.voxel && s !== "busy")
 		A.push(
 			{ act: "studio.open", args: { clip: "clip id to select, or omit for the model" }, how: "open this project's asset in the engine studio (then use the engine tool: edit changes the same asset, render: true draws a new sheet version, save: {} saves the project file)" },
 			{ act: "anim.loop", args: { anim: "motion id", loop: "true (repeats) | false (plays once) | null (the agent decides)" } },
 			{ act: "anim.timing", args: { anim: "motion id", sec: "length of one pass in seconds (0.05-10) or null", fps: "output frames per second (1-60) or null" }, how: "applied to the next version without the agent" },
-			...(d.versions.length ? [{ act: "version.restore", args: { n: "version number" }, how: "that version's asset and sheet settings become the project's current state" }] : []),
+			...(d.versions.some((v) => hasSnapshot(d, v.n)) ? [{ act: "version.restore", args: { n: "version number" }, how: "that version's asset and sheet settings become the project's current state (not for versions a file kept from an earlier 3D method: those have no asset)" }] : []),
 		);
-	if (["setup", "voxel", "sprite", "done"].includes(s)) A.push({ act: "frame.set", args: { size: '"WxH" in px (e.g. "48x48"): every frame of every direction is exactly that size and poses outside it are cut off; "auto": each version fits its frame to the poses' } });
-	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" }, { act: "export", args: { dir: "folder to write to", format: "png (PNG sheet + JSON metadata: directions, frames, fps, length, loop) | pix | gif | godot", name: "file name without extension (optional)", version: "version number (default: current)", anims: "motions to include (default: all)", albedo: "bool", normal: "bool" }, how: "write the game files of a version" });
+	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" });
+	// Also before the model is built again in a file kept from an earlier 3D method: its versions can be exported
+	if (d.versions.length && s !== "busy") A.push({ act: "export", args: { dir: "folder to write to", format: "png (PNG sheet + JSON metadata: directions, frames, fps, length, loop) | pix | gif | godot", name: "file name without extension (optional)", version: "version number (default: current)", anims: "motions to include (default: all)", albedo: "bool", normal: "bool" }, how: "write the game files of a version" });
 	if (s === "busy") A.push({ act: null, how: "use wait until the job finishes" });
 	if (s !== "busy") A.push({ act: "engine.set", args: { agent: Object.keys(AGENT_LABEL).join(" | ") + " | null (app default)", image: Object.keys(ENGINE_NAMES).join(" | ") + " | null" }, how: "agent and image engine for this file only" });
 	return A;
 }
 function panelOf(d) {
 	const s = stepOf(d);
-	if (s === "setup") return { kind: "setup", method: d.method ?? "voxel", brief: d.brief, palette: palInfo(d.palette) ?? "free", library: library().map(palInfo), elev: d.elev, view: viewName(d.elev), height: d.height };
+	if (s === "setup") return { kind: "setup", brief: d.brief, palette: palInfo(d.palette) ?? "free", library: library().map(palInfo), elev: d.elev, view: viewName(d.elev), height: d.height };
 	if (s === "pick") return { kind: "cands", count: d.cands.length, cands: d.cands.map((i) => i + 1), suggest: d.suggest != null ? d.suggest + 1 : null, why: d.why || null, see: "see what=candidates" };
-	if (s === "voxel") return { kind: "voxel", method: d.method ?? "voxel", height: d.height, elev: d.elev, angles: d.angles, parts: d.model?.parts.map((p) => p.name) ?? [], see: "see what=voxel" };
 	if (s === "sprite" || s === "done") return { kind: "sprite", anims: d.anims, height: d.height, angles: d.angles };
 	return null;
 }
@@ -156,23 +147,7 @@ const ACTS = {
 		if (!Number.isFinite(e) || e < -90 || e > 90) throw err("elev must be -90 to 90 degrees");
 		chatHost.set("elev", Math.round(e));
 	},
-	"size.set": (d, a) => (need(d, ["setup", "voxel", "sprite", "done"]), chatHost.set("height", clampH(a.height))),
-	"frame.set": (d, a) => {
-		need(d, ["setup", "voxel", "sprite", "done"]);
-		const v = String(a.size ?? "").trim().toLowerCase();
-		if (v === "auto") return chatHost.set("cell", null);
-		const m = v.match(/^(\d+)\s*[x×]\s*(\d+)$/);
-		if (!m) throw err('size must be "WxH" (e.g. "48x48") or "auto"');
-		const [w, h] = [Number(m[1]), Number(m[2])];
-		if (w < 8 || h < 8 || w > 512 || h > 512) throw err("width and height must be 8-512 px");
-		chatHost.set("cell", { w, h });
-	},
-	"method.set": (d, a) => {
-		need(d, ["brief", "setup", "pick"]);
-		if (d.voxel) throw err("the 3D model already exists; the method is chosen before it is made");
-		if (!METHODS.includes(a.method)) throw err('method must be "engine", "voxel" or "mesh"');
-		chatHost.set("method", a.method);
-	},
+	"size.set": (d, a) => (need(d, ["setup", "sprite", "done"]), chatHost.set("height", clampH(a.height))),
 	start: (d) => (need(d, ["setup"]), startCands(d)),
 	plan: (d) => (need(d, ["brief", "setup", "pick"]), realPlan(d)),
 	"refs.add": async (d, a) => {
@@ -198,8 +173,6 @@ const ACTS = {
 		if (!list.length) throw err("angles needs at least one angle");
 		chatHost.set("angles", list);
 	},
-	"voxel.height": (d, a) => (need(d, ["voxel"]), chatHost.set("height", clampH(a.height))),
-	"voxel.approve": (d) => (need(d, ["voxel"]), chatHost.approveVoxel()),
 	"sprite.anims": (d, a) => {
 		need(d, ["sprite", "done"]);
 		const ok = animIds(d);
@@ -209,7 +182,11 @@ const ACTS = {
 		touch(d);
 		renderAll();
 	},
-	"sprite.make": (d) => (need(d, ["sprite", "done"]), chatHost.makeSprite()),
+	"sprite.make": (d) => {
+		need(d, ["sprite", "done"]);
+		if (!d.voxel && ![d.concept, d.candSel].some((x) => x != null && d.cands.includes(x))) throw err("there is no reference image: draw candidates (cands.draw) or add an image (image.add) first");
+		chatHost.makeSprite();
+	},
 	// The app draws a new version from the current model; never runs the agent
 	"sprite.redraw": (d) => {
 		need(d, ["sprite", "done"]);
@@ -240,12 +217,11 @@ const ACTS = {
 		if (!done) throw err(d.thread.at(-1)?.text ?? "export failed");
 	},
 	"studio.open": async (d, a) => {
-		if (!isEngine(d) || !d.voxel) throw err("this project has no engine asset yet");
+		if (!d.voxel) throw err("this project has no 3D model yet");
 		if (a.clip != null && !d.model?.anims?.[a.clip]) throw err(`no clip ${a.clip}. Clips: ${Object.keys(d.model?.anims ?? {}).join(", ") || "none"}`);
 		if (!(await chatHost.openStudio(a.clip ?? null))) throw err("could not open the asset in the studio");
 	},
 	"anim.loop": (d, a) => {
-		if (!isEngine(d)) throw err("loop settings belong to engine projects");
 		if (!d.anims.includes(a.anim)) throw err(`unknown motion ${a.anim}. Chosen: ${d.anims.join(", ")}`);
 		chatHost.setLoop(a.anim, a.loop ?? null);
 	},
@@ -256,6 +232,7 @@ const ACTS = {
 	},
 	"version.restore": async (d, a) => {
 		if (!d.versions.some((v) => v.n === Number(a.n))) throw err(`no version v${a.n}`);
+		if (!hasSnapshot(d, Number(a.n))) throw err(`v${a.n} was made with an earlier 3D method and has no asset to restore. It can be viewed and exported`);
 		await restore(d, Number(a.n));
 	},
 	"engine.set": (d, a) => {
@@ -276,7 +253,7 @@ const clampH = (v) => {
 	return n;
 };
 
-// Marks: a spot on a candidate image · a voxel cell · a spot on a version frame
+// Marks: a spot on a candidate image · a spot on a version frame
 function mark(d, a) {
 	if (d.job) throw err("a job is running. Use wait");
 	const pct = (v) => Math.max(0, Math.min(100, Math.round(Number(v))));
@@ -285,26 +262,6 @@ function mark(d, a) {
 		if (!d.cands.includes(i)) throw err(`no candidate ${a.n}`);
 		const px = pct(a.x), py = pct(a.y);
 		addMark(d, { kind: "image", cand: i, px, py, label: t("{name} · x {px}% · y {py}%", { name: i === d.concept ? t("Reference image") : t("Candidate {n}", { n: i + 1 }), px, py }) + (a.note ? ` · ${a.note}` : "") });
-	} else if (a.on === "voxel") {
-		if (!d.model) throw err("no voxel model");
-		const p = d.model.parts.find((x) => x.name === a.part);
-		if (!p) throw err(`no part ${a.part}. Available parts: ${d.model.parts.map((x) => x.name).join(", ")}`);
-		// mesh model: a point in part space (rest pose), not a cell
-		if (d.model.mesh) {
-			const P = (a.point ?? a.voxel ?? []).map(Number);
-			if (P.length !== 3 || P.some((q) => !isFinite(q))) throw err("a mesh model is marked at point: [x, y, z] (part space)");
-			const M = partMatrices(d.model).get(p.name);
-			const world = [M[0] * P[0] + M[1] * P[1] + M[2] * P[2] + M[3], M[4] * P[0] + M[5] * P[1] + M[6] * P[2] + M[7], M[8] * P[0] + M[9] * P[1] + M[10] * P[2] + M[11]];
-			const [x, y, z] = P;
-			return addMark(d, { kind: "voxel", part: p.name, point: P, world, label: t("Mesh · part {part} · point ({x}, {y}, {z})", { part: p.name, x, y, z }) + (a.note ? ` · ${a.note}` : "") });
-		}
-		const [x, y, z] = (a.voxel ?? []).map(Math.round);
-		const v = p.voxels.find((q) => q[0] === x && q[1] === y && q[2] === z);
-		if (!v) throw err(`part ${a.part} has no cell (${x}, ${y}, ${z})`);
-		const M = partMatrices(d.model).get(p.name);
-		const c = [x + 0.5, y + 0.5, z + 0.5];
-		const world = [M[0] * c[0] + M[1] * c[1] + M[2] * c[2] + M[3], M[4] * c[0] + M[5] * c[1] + M[6] * c[2] + M[7], M[8] * c[0] + M[9] * c[1] + M[10] * c[2] + M[11]];
-		addMark(d, { kind: "voxel", part: p.name, voxel: [x, y, z], world, label: t("Voxel · part {part} · cell ({x}, {y}, {z}) · color {color}", { part: p.name, x, y, z, color: d.model.colors[v[3] - 1] }) + (a.note ? ` · ${a.note}` : "") });
 	} else if (a.on === "sprite") {
 		const v = curVer(d);
 		if (!v) throw err("no version");
@@ -313,22 +270,12 @@ function mark(d, a) {
 		const m = sheetOf(v.src);
 		const x = Math.max(0, Math.min(m.w - 1, Math.round(Number(a.x)))), y = Math.max(0, Math.min(m.h - 1, Math.round(Number(a.y))));
 		addMark(d, { kind: "sprite", ver: v.n, anim, dir, frame: f, x, y, label: t("{anim} · {dir} · frame {f} · pixel ({x}, {y}) · v{n}", { anim: animLabel(d, anim), dir: t(DIR_NAME[dir]), f: f + 1, x, y, n: v.n }) + (a.note ? ` · ${a.note}` : "") });
-	} else throw err('on must be "candidate" · "voxel" · "sprite"');
+	} else throw err('on must be "candidate" · "sprite"');
 	return look(d).marks;
 }
 
 // ---------- Images ----------
 const pngPart = (url) => ({ type: "image", data: url.split(",")[1], mimeType: "image/png" });
-function canvasUrl(w, h, data, k = 1) {
-	const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
-	c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
-	if (k === 1) return c.toDataURL("image/png");
-	const big = Object.assign(document.createElement("canvas"), { width: w * k, height: h * k });
-	const g = big.getContext("2d");
-	g.imageSmoothingEnabled = false;
-	g.drawImage(c, 0, 0, w * k, h * k);
-	return big.toDataURL("image/png");
-}
 async function see(d, a) {
 	const what = a.what ?? "candidates";
 	if (what === "candidates" || what === "concept") {
@@ -336,29 +283,22 @@ async function see(d, a) {
 		if (!list.length) throw err(what === "concept" ? "no reference image yet" : "no candidate images yet");
 		return list.flatMap((i) => [{ type: "text", text: `${i === d.concept ? "Reference image · " : ""}Candidate ${i + 1}${i === d.suggest ? " (suggested by app agent)" : ""}` }, pngPart(ASSETS.get(candKey(i, d)).url)]);
 	}
-	if (what === "voxel") {
-		if (!d.model) throw err("no voxel model yet");
+	// The rest pose of the model drawn by the Rust engine
+	if (what === "model") {
+		if (!d.model) throw err("no 3D model yet");
 		const angles = (a.angles ?? [0, 45, 90, 180]).map(Number);
 		const elev = a.elev != null ? Number(a.elev) : d.elev;
-		// An engine project: the rest pose drawn by the Rust engine
-		if (isEngine(d)) {
-			const out = [];
-			for (const ang of angles) {
-				const png = new Uint8Array(await invoke("project_still", { id: d.workId, angle: ang, height: d.height, elev, palette: d.palette?.colors ?? [] }));
-				const im = await createImageBitmap(new Blob([png], { type: "image/png" }));
-				const cv = Object.assign(document.createElement("canvas"), { width: im.width * 8, height: im.height * 8 });
-				const g = cv.getContext("2d");
-				g.imageSmoothingEnabled = false;
-				g.drawImage(im, 0, 0, cv.width, cv.height);
-				out.push({ type: "text", text: `Engine asset · ${ang}° · view ${elev}° · ${im.width}×${im.height}px (8x zoom)` }, pngPart(cv.toDataURL("image/png")));
-			}
-			return out;
+		const out = [];
+		for (const ang of angles) {
+			const png = new Uint8Array(await invoke("project_still", { id: d.workId, angle: ang, height: d.height, elev, palette: d.palette?.colors ?? [] }));
+			const im = await createImageBitmap(new Blob([png], { type: "image/png" }));
+			const cv = Object.assign(document.createElement("canvas"), { width: im.width * 8, height: im.height * 8 });
+			const g = cv.getContext("2d");
+			g.imageSmoothingEnabled = false;
+			g.drawImage(im, 0, 0, cv.width, cv.height);
+			out.push({ type: "text", text: `3D model · ${ang}° · view ${elev}° · ${im.width}×${im.height}px (8x zoom)` }, pngPart(cv.toDataURL("image/png")));
 		}
-		const scale = d.height / restHeight(d.model);
-		return angles.flatMap((ang) => {
-			const t = renderVoxel(d.model, { angle: ang, elev, scale, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
-			return [{ type: "text", text: `${d.model.mesh ? "Mesh" : "Voxel"} · ${ang}° · view ${elev}° · ${t.w}×${t.h}px (8x zoom)` }, pngPart(canvasUrl(t.w, t.h, t.data, 8))];
-		});
+		return out;
 	}
 	if (what === "sprite") {
 		const v = curVer(d);
@@ -368,7 +308,7 @@ async function see(d, a) {
 		if (a.anim || a.dir) return spriteFrames(v, m, a);
 		return [{ type: "text", text: `Version v${v.n} sheet: frames ${m.w}×${m.h}px · ${m.frames} in one row. Tags (anim_dir: frame range): ${m.tags.map((t) => `${t.name} ${t.from}-${t.to}`).join(", ")}` }, pngPart(ASSETS.get(v.src).url)];
 	}
-	throw err('what must be "candidates" · "concept" · "voxel" · "sprite"');
+	throw err('what must be "candidates" · "concept" · "model" · "sprite"');
 }
 
 async function spriteFrames(v, m, a) {
@@ -460,7 +400,7 @@ function toBase64(buf) {
 	for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
 	return btoa(s);
 }
-// stage · side: show that stage (image · voxel · anim) or right tab (settings · history) first. Changes only the view, like clicking it
+// stage · side: show that stage (image · voxel = the 3D model · anim) or right tab (settings · history) first. Changes only the view, like clicking it
 async function windowShot(a = {}) {
 	const d = doc();
 	if (a.stage) {
@@ -478,10 +418,9 @@ async function windowShot(a = {}) {
 		S.sideTab = a.side === "history" ? "ver" : "agent";
 		renderAll();
 	}
-	// The board lays out on the next animation frame, and a hidden window gets none: lay it out and draw the 3D view here
+	// The board lays out on the next animation frame, and a hidden window gets none: lay it out here
 	if (d && !d.blank) {
 		layoutStage(d);
-		d._v3?.viewer.drawNow();
 		await new Promise((r) => setTimeout(r, 150));
 	}
 	const info = layoutInfo();
@@ -498,13 +437,13 @@ const TOOLS = [
 	{ name: "look", description: "Current state: open file · step · the app agent's question · current panel · available actions (actions) · marks · recent conversation. Look first before doing anything.", inputSchema: { type: "object", properties: { messages: { type: "number", description: "how many recent messages (default 8)" } } } },
 	{ name: "act", description: "Choose in the panel (same as the user clicking a panel button). action and args are listed in look's actions.", inputSchema: { type: "object", properties: { action: { type: "string" }, args: { type: "object" } }, required: ["action"] } },
 	{ name: "say", description: "Talk to the app agent (same as the user typing in the chat). First the description of what to make, then fixes. Pending marks are sent along.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
-	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=voxel (part, voxel: [x,y,z]; a mesh model takes point: [x,y,z]) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "voxel", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, part: { type: "string" }, voxel: { type: "array", items: { type: "number" } }, point: { type: "array", items: { type: "number" } }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
-	{ name: "see", description: "View images. what=candidates (candidate images) · concept (reference image) · voxel (the voxel model at the given angles, rendered the same way as sprites) · sprite (the whole current version sheet, or only those frames enlarged when anim or dir is given).", inputSchema: { type: "object", properties: { what: { type: "string", enum: ["candidates", "concept", "voxel", "sprite"] }, angles: { type: "array", items: { type: "number" } }, elev: { type: "number" }, anim: { type: "string" }, dir: { type: "string", description: "s · sw · w · nw · n · ne · e · se" } }, required: ["what"] } },
+	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
+	{ name: "see", description: "View images. what=candidates (candidate images) · concept (reference image) · model (the rest pose of the 3D model at the given angles, drawn by the engine) · sprite (the whole current version sheet, or only those frames enlarged when anim or dir is given).", inputSchema: { type: "object", properties: { what: { type: "string", enum: ["candidates", "concept", "model", "sprite"] }, angles: { type: "array", items: { type: "number" } }, elev: { type: "number" }, anim: { type: "string" }, dir: { type: "string", description: "s · sw · w · nw · n · ne · e · se" } }, required: ["what"] } },
 	{ name: "wait", description: "Wait until the app agent's job finishes (up to 300 seconds). When done, returns new messages and the next available actions. If not done, call again.", inputSchema: { type: "object", properties: { timeout_s: { type: "number" } } } },
 	{ name: "docs", description: "Files: op=list (open files) · new (new file; with brief, sends the description right away) · open (path) · switch (id) · save (path, required on first save).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "new", "open", "switch", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" } }, required: ["op"] } },
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
 	{ name: "dialog", description: "The app's open dialog (for example the crash-recovery question at startup). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
-	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
+	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"], description: "voxel = the 3D model stage" }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
 	...(import.meta.env.DEV ? [{ name: "ui", description: "Development builds only. Drives the window with DOM events and counts them; runs no code from the request. steps: [{click: selector | {text, in, sel}}, {rclick}, {dbl}, {key, shift, meta, global}, {type: selector, value, enter}, {drag: selector, by: [dx, dy], from: [fx, fy]}, {wheel: selector, dy}, {hover}, {wait: ms}, {read: selector}, {attr: selector, name}, {count: selector}, {list: selector}]. reset: true zeroes the counters. Returns {clicks, keys, drags, out}.", inputSchema: { type: "object", properties: { steps: { type: "array" }, reset: { type: "boolean" } } } }] : []),
 	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · workspace (model, style, anim, light, export; the older tab names render, light, mats, model, anim, export still work as tab) · layout (single, split, sizes, maps, sheet) · zoom (0 = fit, else a whole scale) · undo / redo: true · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {copy: bool, name} saves the asset as a file (a built-in asset is saved as a copy; a project asset opened with act studio.open saves its project file, and render: true draws a new sheet version of the project from it). lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, workspace: { type: "string" }, layout: { type: "string" }, zoom: { type: "number" }, undo: { type: "boolean" }, redo: { type: "boolean" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, render: { type: "boolean" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
 ];

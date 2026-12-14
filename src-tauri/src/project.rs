@@ -65,8 +65,7 @@ pub fn project_close(projects: State<Projects>, id: String) {
     }
 }
 
-/// Writes the project file: the board's snapshot plus this project's engine section (none for voxel and mesh
-/// projects, whose id is not registered). Written beside the target and swapped in, so a failed write keeps the file.
+/// Writes the project file: the board's snapshot plus this project's engine section. Written beside the target and swapped in, so a failed write keeps the file.
 #[tauri::command]
 pub async fn project_save(projects: State<'_, Projects>, id: Option<String>, path: String, board: String) -> Result<(), String> {
     let engine = match id {

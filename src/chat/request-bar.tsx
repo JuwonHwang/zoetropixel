@@ -14,7 +14,7 @@ export const isTalk = (e: Entry) => !e.auto && (e.who === "user" || e.who === "a
 // Agent replies are markdown; the bar and history show them as plain text
 export const plain = (s: string) => s.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^#+\s*/gm, "").trim();
 
-const JOB_NAME: Record<Stage, string> = { image: "Drawing image candidates", voxel: "Making the voxel model", anim: "Making the sprite" };
+const JOB_NAME: Record<Stage, string> = { image: "Drawing image candidates", voxel: "Making the 3D model", anim: "Making the sprite" };
 // Answers the user closed, per file (kept while the app runs)
 const closed = new Map<number, number>();
 
@@ -37,7 +37,7 @@ export const RequestBar: FC = () => {
 	}, [text]);
 	// On the start screen the form takes the words; the bar only shows progress and answers (e.g. a palette being made)
 	const start = !(d.created || d.cands.length || d.voxel || d.hasVersion);
-	const canSend = text.trim().length > 0 || ((snap.hasVersion || d.phase === "voxel" || d.phase === "sprite") && snap.marks.length > 0);
+	const canSend = text.trim().length > 0 || ((snap.hasVersion || d.phase === "sprite") && snap.marks.length > 0);
 	const send = () => {
 		if (!canSend || snap.job) return;
 		host.send(text);

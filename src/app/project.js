@@ -1,10 +1,10 @@
-// Engine projects: the board's side of src-tauri/src/project.rs.
-// Rust holds the asset, the job and its stages, the checks and the versions' asset snapshots of every open engine
+// Projects: the board's side of src-tauri/src/project.rs.
+// Rust holds the asset, the job and its stages, the checks and the versions' asset snapshots of every open
 // project (keyed by the project's work id). The board keeps the settings the user edits and the images; before a job
 // or a render it hands the settings to Rust, which validates them. `d.eng` is Rust's summary of the project.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ASSETS, IMG, S, addAsset, animDesc, animLabel, candKey, isEngine } from "./state.js";
+import { ASSETS, IMG, S, addAsset, animDesc, animLabel, candKey } from "./state.js";
 import { renderAll } from "./view.js";
 import { touch } from "./files.js";
 
@@ -23,13 +23,12 @@ export const clipSpec = (d, a) => {
 	const o = d.frames?.per?.[a] ?? {};
 	return { id: a, name: animLabel(d, a), desc: animDesc(d, a) ?? "", sec: o.sec ?? null, fps: o.fps ?? d.frames?.fps ?? null, loop: d.loops?.[a] ?? null };
 };
-// The sheet settings as the engine takes them. The frame is square (height × height); a fixed frame size (d.cell)
-// and the board's renderer and shading settings belong to the voxel and mesh pipelines
+// The sheet settings as the engine takes them. The frame is square (height × height)
 export const settingsOf = (d) => ({ height: d.height, angles: [...d.angles], elev: d.elev, palette: [...(d.palette?.colors ?? [])], style: {}, clips: d.anims.map((a) => clipSpec(d, a)) });
 export const settingsKey = (d) => JSON.stringify(settingsOf(d));
 
 // d.voxel (a model exists) and d.model (which clips exist, with their output timing) as the rest of the board reads them.
-// d.model of an engine project is not a voxel model: { engine: true, rev, anims: { id: { frames, fps, base, sec, loop } }, parts: [] }
+// d.model: { engine: true, rev, anims: { id: { frames, fps, base, sec, loop } }, parts: [] }
 export function deriveModel(d) {
 	const e = d.eng;
 	d.voxel = !!e?.has_asset;
@@ -52,13 +51,12 @@ function take(d, summary) {
 }
 // Registers the project with Rust. `seed`: the engine section of the file being opened
 export async function openProject(d, seed = null) {
-	if (!isEngine(d)) return null;
 	d.workId ??= crypto.randomUUID();
 	return take(d, await call("project_open", { id: d.workId, engine: seed }));
 }
-export const closeProject = (d) => (isEngine(d) && d.workId ? invoke("project_close", { id: d.workId }).catch(() => {}) : null);
+export const closeProject = (d) => (d.workId ? invoke("project_close", { id: d.workId }).catch(() => {}) : null);
 export async function syncProject(d) {
-	if (!isEngine(d) || !d.eng) return null;
+	if (!d.eng) return null;
 	return take(d, await call("project_get", { id: d.workId }));
 }
 // Hands the request and the settings to Rust. Rejects with a message when a value is outside what the engine supports
@@ -81,10 +79,10 @@ export const failStage = (d, job, stage, error) => call("project_fail", { id: d.
 // job: the Rust job to cancel (null = whichever runs)
 export const cancelJob = (d, job = null) => (d.eng ? call("project_cancel", { id: d.workId, job }).then(() => syncProject(d)) : Promise.resolve());
 export const restoreVersion = async (d, n) => take(d, await call("project_restore", { id: d.workId, n }));
-export const dropVersion = (d, n) => (isEngine(d) && d.eng ? call("project_drop_version", { id: d.workId, n }).then(() => syncProject(d)) : Promise.resolve());
+export const dropVersion = (d, n) => (d.eng ? call("project_drop_version", { id: d.workId, n }).then(() => syncProject(d)) : Promise.resolve());
 export const toolPath = () => call("project_tool");
 // The project file's text is written by Rust: the board's snapshot plus the engine section
-export const saveProject = (d, path, board) => call("project_save", { id: isEngine(d) ? d.workId : null, path, board });
+export const saveProject = (d, path, board) => call("project_save", { id: d.workId, path, board });
 // A length or loop setting changed in the studio becomes the board's setting for that motion: the next sheet
 // keeps the studio's value instead of bringing the clip back to the older request
 export function adoptTiming(d) {
@@ -142,7 +140,7 @@ export async function sheetAgain(d, n) {
 // The rest pose in one direction as an image, drawn with the board's current height, view angle and palette.
 // Returns the image when it is ready, null while it is being drawn (the board is drawn again when it arrives)
 export function engineStill(d, angle = 0) {
-	if (!isEngine(d) || !d.eng?.has_asset) return null;
+	if (!d.eng?.has_asset) return null;
 	const key = `${d.eng.rev}|${d.height}|${d.elev}|${d.palette?.colors?.join() ?? ""}|${angle}`;
 	const cache = (d._engStill ??= new Map());
 	const hit = cache.get(key);
@@ -171,7 +169,7 @@ export function watchProjects() {
 	if (listening) return;
 	listening = true;
 	listen("project-changed", ({ payload }) => {
-		const d = S.docs.find((x) => isEngine(x) && x.workId === payload.id);
+		const d = S.docs.find((x) => x.workId === payload.id);
 		if (!d?.eng) return;
 		syncProject(d)
 			.then(() => {
