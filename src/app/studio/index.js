@@ -8,7 +8,7 @@ import "./studio.css";
 import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, isDirty, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, uniqueName, overrides, edit, styleNow, perf, perfReset, endEditRun, expClips } from "./core.js";
 import { schedule, rerender, seek, setPlaying, resetClock, startLoop, invalidate, unwant, auxBusy, onRendered } from "./engine.js";
 import { ibtn, icon, popup, closePopup, splitter } from "./widgets.js";
-import { viewport, rebuildViewport, setActions as setViewActions, setZoom, zoomBy, toggleGrid, setLayout, cycleChannel, setSpace, paintBar } from "./viewport.js";
+import { viewport, rebuildViewport, setActions as setViewActions, setZoom, zoomBy, setMouse, toggleGrid, setLayout, cycleChannel, setSpace, paintBar } from "./viewport.js";
 import { timeline, setTimelineActions, gotoKey, addKeyAtPlayhead, deleteKey, paintTimeline } from "./timeline.js";
 import { leftPanel, setLeftActions, revealSelection, expandTo } from "./left.js";
 import { inspector, setInspectorActions } from "./inspector.js";
@@ -449,7 +449,8 @@ const KEYS = () => [
 	["Home · End", t("First · Last frame")],
 	["K", t("Add key at playhead")],
 	["F", t("Fit to screen")],
-	["+ −", t("Zoom in whole steps")],
+	["+ −", t("Zoom in · Zoom out")],
+	["Q · R · H", t("Mouse: Select · Rotate · Pan")],
 	["G", t("Pixel grid")],
 	["V", t("Next view layout")],
 	["B", t("Hold: show the baked sprite")],
@@ -461,10 +462,12 @@ const KEYS = () => [
 	[`${MOD}S · ⇧${MOD}S`, t("Save · Save as copy")],
 	[`${MOD}N · ${MOD}O · ${MOD}E`, t("New asset · Open file · Export")],
 	[`${MOD}D · ⌫`, t("Duplicate · Delete the selection")],
-	[t("Wheel"), t("Zoom")],
+	[t("Wheel · Pinch"), t("Zoom at the pointer")],
 	[t("Space + drag · Middle drag"), t("Pan")],
-	[t("Drag in the model view"), t("Orbit (Shift: 15° steps)")],
-	[t("Alt + drag"), t("Turn the sprite camera")],
+	[t("Alt + drag"), t("Orbit (Shift: 15° steps)")],
+	[t("Rotate in the model view"), t("Turns only the model view")],
+	[t("Rotate in the pixel result"), t("Turns the sprite camera")],
+	[t("Double-click"), t("Fit to screen")],
 	[t("Drag a number"), t("Change it (Shift: fine, Alt: coarse)")],
 ];
 async function showKeys() {
@@ -532,6 +535,9 @@ export function studioKeydown(e) {
 	if (k === "=" || k === "+") return zoomBy(1), use();
 	if (k === "-") return zoomBy(-1), use();
 	if (k === "g") return toggleGrid(), use();
+	if (k === "q") return setMouse("select"), use();
+	if (k === "r") return setMouse("orbit"), use();
+	if (k === "h") return setMouse("pan"), use();
 	if (k === "v") return setLayout(["single", "split", "sizes", "maps", "sheet"][(["single", "split", "sizes", "maps", "sheet"].indexOf(layoutNow()) + 1) % 5]), use();
 	if (k === "t") return togglePanel("bottom"), use();
 	if (k === "[" || k === "]") return import("./core.js").then((m) => m.setStyle("angle", (((Math.round(styleNow("angle") / 45) + (k === "]" ? 1 : -1)) * 45) % 360 + 360) % 360)), use();

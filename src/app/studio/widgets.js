@@ -8,6 +8,8 @@ import { ST, savePrefs, fmt } from "./core.js";
 const EXTRA = {
 	redo: '<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/>',
 	chev: '<path d="m9 6 6 6-6 6"/>',
+	pointer: '<path d="M5 3l14 7.5-6.2 1.7L10 19z"/>',
+	orbit: '<ellipse cx="12" cy="12" rx="9" ry="4"/><path d="M12 3v18"/><path d="m17 6.5 2.2 1.6L17 10"/>',
 	chevDown: '<path d="m6 9 6 6 6-6"/>',
 	panelL: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
 	panelR: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',

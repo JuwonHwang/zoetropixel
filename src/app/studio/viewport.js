@@ -1,6 +1,6 @@
 // Center of the studio: the pixel result. One pane, two panes side by side, one pane per size, one per channel,
-// or the whole sprite sheet. Zoom is always a whole multiple with nearest sampling; grid, background and
-// overlays are drawn by the UI over the engine output and never change it.
+// or the whole sprite sheet. Zoom of the pixel result is a whole multiple (or 1/2, 1/4, 1/8 below 1×) with nearest
+// sampling; grid, background and overlays are drawn by the UI over the engine output and never change it.
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
 import { ST, bus, cur, chan, setChan, CHANNELS, CHANNEL_NAME, SIZES, layoutNow, savePrefs, setStyle, styleNow, styleSource, STYLE_DEFAULT, keepOverrides, edit, CAMERA_KEYS, undo, canUndo } from "./core.js";
@@ -73,6 +73,8 @@ export function paintBar() {
 	const l = layoutNow();
 	const camOver = CAMERA_KEYS.some((k) => ST.style[k] !== undefined);
 	put(root.querySelector(".zs-vpbar"),
+		h("span", { className: "zs-seg icons", role: "group", "aria-label": t("Mouse") }, MOUSE.map(([k, ic, name, key]) => h("button", { type: "button", className: ST.mouse === k ? "on" : "", "aria-pressed": String(ST.mouse === k), title: `${t(name)} (${key})`, "aria-label": t(name), onclick: () => setMouse(k) }, icon(ic, 14)))),
+		h("span", { className: "zs-sep" }),
 		h("span", { className: "zs-seg icons", role: "group", "aria-label": t("View layout") }, LAYOUTS.map(([k, ic, name]) => h("button", { type: "button", className: l === k ? "on" : "", "aria-pressed": String(l === k), title: t(name), onclick: () => setLayout(k) }, icon(ic, 14)))),
 		l === "sizes" ? ibtn("down", t("Sizes to compare"), (e) => sizesPopup(e.currentTarget), { text: ST.sizesShown.join(" · ") || "—", cls: "txt" }) : null,
 		h("span", { className: "zs-sep" }),
@@ -92,7 +94,16 @@ export function paintBar() {
 		ibtn("full", `${t("Viewport only")} (⇧F)`, () => actions.toggleFocus?.(), { on: ST.focusMode }),
 	);
 }
-const zoomLabel = () => `${panes[0]?.z ? (panes[0].z < 1 ? panes[0].z.toFixed(2) : panes[0].z) : "–"}×`;
+const mainPane = () => panes.find((p) => p.src !== "model") ?? null;
+const zoomText = (z) => (z < 1 ? `${+z.toFixed(3)}` : `${+z.toFixed(2)}`);
+const zoomLabel = () => `${mainPane()?.z ? zoomText(mainPane().z) : "–"}×`;
+const MOUSE = [["select", "pointer", "Select", "Q"], ["orbit", "orbit", "Rotate", "R"], ["pan", "hand", "Pan", "H"]];
+export function setMouse(k) {
+	ST.mouse = k;
+	root?.setAttribute("data-mouse", k);
+	savePrefs();
+	paintBar();
+}
 export function toggleGrid() {
 	ST.grid = !ST.grid;
 	savePrefs();
@@ -110,15 +121,36 @@ export function setLayout(k) {
 export function setZoom(z) {
 	ST.zoom = z;
 	ST.pan = [0, 0];
+	if (!z) (ST.modelZoom = 0), (ST.modelPan = [0, 0]);
 	place();
 	paintBar();
 }
-export function zoomBy(d) {
-	const now = panes[0]?.z ?? 1;
-	ST.zoom = Math.max(1, Math.min(48, Math.round(now) + d));
+// Zoom steps. The pixel result keeps whole pixels: whole multiples, and 1/2, 1/4, 1/8 below 1×.
+// The model view is an inspection view and also takes the steps between.
+const PIXEL_ZOOM = [0.125, 0.25, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64];
+const MODEL_ZOOM = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16];
+function nextZoom(z, d, steps) {
+	if (d > 0) return steps.find((s) => s > z + 1e-6) ?? steps.at(-1);
+	return [...steps].reverse().find((s) => s < z - 1e-6) ?? steps[0];
+}
+// One zoom step on a pane; the point under (cx, cy) stays where it is (the pane center when none is given)
+function zoomPane(p, d, cx = null, cy = null) {
+	if (!p || layoutNow() === "maps") return;
+	const model = p.src === "model";
+	const z0 = p.z, z1 = nextZoom(z0, d, model ? MODEL_ZOOM : PIXEL_ZOOM);
+	if (z1 === z0) return;
+	const r = p.body.getBoundingClientRect();
+	const bw = p.body.clientWidth, bh = p.body.clientHeight;
+	const w = p.frame.offsetWidth / z0, hgt = p.frame.offsetHeight / z0;
+	const left = p.frame.offsetLeft, top = p.frame.offsetTop;
+	const ax = cx == null ? bw / 2 : cx - r.left, ay = cy == null ? bh / 2 : cy - r.top;
+	const pan = [Math.round(ax - ((ax - left) / z0) * z1 - (bw - w * z1) / 2), Math.round(ay - ((ay - top) / z0) * z1 - (bh - hgt * z1) / 2)];
+	if (model) (ST.modelZoom = z1), (ST.modelPan = pan);
+	else (ST.zoom = z1), (ST.pan = pan);
 	place();
 	paintBar();
 }
+export const zoomBy = (d) => zoomPane(mainPane(), d);
 
 // ---------- Building the panes ----------
 function channelPicker(p) {
@@ -181,20 +213,20 @@ export function place() {
 		const fit = fitOf(p, dims[i]);
 		p.z = common ?? (ST.zoom && l !== "maps" ? (l === "sizes" ? Math.min(ST.zoom, 48) : ST.zoom) : fit);
 		if (ST.zoom && l === "sizes" && !ST.sizesTrue) p.z = ST.zoom;
-		if (p.src === "model") p.z = fit;
+		if (p.src === "model") p.z = ST.modelZoom || fit;
 		p.frame.style.width = `${dims[i].w * p.z}px`;
 		p.frame.style.height = `${dims[i].h * p.z}px`;
 		// whole-pixel position: a half-pixel offset would make the scaled pixels uneven
-		const panned = ST.zoom && l !== "maps";
-		p.frame.style.left = `${Math.round((p.body.clientWidth - dims[i].w * p.z) / 2 + (panned ? ST.pan[0] : 0))}px`;
-		p.frame.style.top = `${Math.round((p.body.clientHeight - dims[i].h * p.z) / 2 + (panned ? ST.pan[1] : 0))}px`;
+		const pan = p.src === "model" ? (ST.modelZoom ? ST.modelPan : [0, 0]) : ST.zoom && l !== "maps" ? ST.pan : [0, 0];
+		p.frame.style.left = `${Math.round((p.body.clientWidth - dims[i].w * p.z) / 2 + pan[0])}px`;
+		p.frame.style.top = `${Math.round((p.body.clientHeight - dims[i].h * p.z) / 2 + pan[1])}px`;
 		const showGrid = ST.grid && p.z >= 4 && !p.sheet;
 		p.grid.style.display = showGrid || p.sheet ? "block" : "none";
 		const cell = p.sheet ? (outOf(p)?.meta.frame ?? 1) * p.z : p.z;
 		p.grid.style.backgroundSize = `${cell}px ${cell}px`;
 		p.grid.classList.toggle("cells", !!p.sheet);
 		const sm = p.sheet ? outOf(p)?.meta : null;
-		p.info.textContent = sm ? `${ST.clip ?? t("Base pose")} · ${sm.frames} ${t("frames")} · ${p.z < 1 ? p.z.toFixed(2) : p.z}×` : l === "maps" ? "" : `${p.z < 1 ? p.z.toFixed(2) : p.z}×`;
+		p.info.textContent = sm ? `${ST.clip ?? t("Base pose")} · ${sm.frames} ${t("frames")} · ${zoomText(p.z)}×` : l === "maps" ? "" : `${zoomText(p.z)}×`;
 	});
 	const z = root.querySelector(".zs-zoom");
 	if (z) z.textContent = zoomLabel();
@@ -209,11 +241,24 @@ let spaceDown = false;
 export const setSpace = (v) => ((spaceDown = v), root?.classList.toggle("space", v));
 function wire(p) {
 	const b = p.body;
+	// Wheel and trackpad. A wheel notch (a large delta, or the first event after a pause) zooms one step at the
+	// pointer; the small deltas of a trackpad scroll or pinch (a pinch is sent as a wheel with Ctrl) are added up
+	// and every full step zooms once.
+	let acc = 0, accAt = -1e9;
 	b.addEventListener("wheel", (e) => {
 		if (layoutNow() === "maps") return;
 		e.preventDefault();
-		if (Math.abs(e.deltaY) < 2) return;
-		zoomBy(e.deltaY < 0 ? 1 : -1);
+		const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+		if (!dy) return;
+		const pause = e.timeStamp - accAt > 200;
+		accAt = e.timeStamp;
+		if (pause || Math.sign(dy) !== Math.sign(acc)) acc = 0;
+		if (pause || (!e.ctrlKey && Math.abs(dy) >= 50)) return (acc = 0), zoomPane(p, dy < 0 ? 1 : -1, e.clientX, e.clientY);
+		acc += dy;
+		const step = e.ctrlKey ? 12 : 40;
+		if (Math.abs(acc) < step) return;
+		zoomPane(p, acc < 0 ? 1 : -1, e.clientX, e.clientY);
+		acc = 0;
 	}, { passive: false });
 	b.addEventListener("pointermove", (e) => {
 		if (e.buttons) return;
@@ -231,20 +276,23 @@ function wire(p) {
 	b.addEventListener("pointerdown", (e) => {
 		// controls drawn over the image (light handles, the error box and its button) take their own presses
 		if (e.target.closest(".zs-lh, .zs-pane-msg, button, input, select, a")) return;
-		const pan = e.button === 1 || (e.button === 0 && spaceDown);
-		const orbit = !pan && e.button === 0 && !p.sheet && (p.src === "model" || e.altKey);
-		if (e.button !== 0 && !pan) return;
+		// the middle button and Space always pan, Alt always orbits; otherwise the chosen mouse mode decides
+		if (e.button !== 0 && e.button !== 1) return;
+		const mode = e.button === 1 || spaceDown ? "pan" : e.altKey ? "orbit" : ST.mouse;
+		const pan = mode === "pan" && layoutNow() !== "maps";
+		const orbit = mode === "orbit" && !p.sheet;
+		const model = p.src === "model";
 		e.preventDefault();
 		b.setPointerCapture(e.pointerId);
-		const start = { x: e.clientX, y: e.clientY, pan: [...ST.pan], moved: false };
+		const start = { x: e.clientX, y: e.clientY, pan: [...(model ? (ST.modelZoom ? ST.modelPan : [0, 0]) : ST.zoom ? ST.pan : [0, 0])], moved: false };
 		const cam0 = p.src === "model" ? { angle: ST.modelCam.angle ?? styleNow("angle"), elev: ST.modelCam.elev ?? styleNow("elev") } : { angle: styleNow("angle"), elev: styleNow("elev") };
 		const move = (ev) => {
 			const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
 			if (!start.moved && Math.hypot(dx, dy) < 4) return;
 			start.moved = true;
 			if (pan) {
-				if (!ST.zoom) ST.zoom = p.z;
-				ST.pan = [start.pan[0] + dx, start.pan[1] + dy];
+				if (model) (ST.modelZoom ||= p.z), (ST.modelPan = [start.pan[0] + dx, start.pan[1] + dy]);
+				else (ST.zoom ||= p.z), (ST.pan = [start.pan[0] + dx, start.pan[1] + dy]);
 				b.classList.add("panning");
 				place();
 			} else if (orbit) {
@@ -268,14 +316,18 @@ function wire(p) {
 			b.removeEventListener("pointermove", move);
 			b.classList.remove("panning", "orbiting");
 			if (p.src === "model" && start.moved) build();
-			if (start.moved || pan || ev.type !== "pointerup") return;
+			if (start.moved || mode !== "select" || ev.type !== "pointerup") return;
 			click(p, ev);
 		};
 		b.addEventListener("pointermove", move);
 		b.addEventListener("pointerup", up, { once: true });
 		b.addEventListener("pointercancel", up, { once: true });
 	});
-	b.addEventListener("dblclick", (e) => !e.target.closest(".zs-lh") && setZoom(0));
+	b.addEventListener("dblclick", (e) => {
+		if (e.target.closest(".zs-lh")) return;
+		if (p.src === "model") return (ST.modelZoom = 0), (ST.modelPan = [0, 0]), place();
+		setZoom(0);
+	});
 	b.addEventListener("contextmenu", (e) => contextMenu(e, [[t("Fit"), () => setZoom(0), { key: "F" }], [t("Actual size (1×)"), () => setZoom(1)], "-", [t("Pixel grid"), toggleGrid, { checked: ST.grid, key: "G" }], [t("Selection outline and light handles"), () => ((ST.overlay = !ST.overlay), savePrefs(), build()), { checked: ST.overlay }], "-", ...LAYOUTS.map(([k, , name]) => [t(name), () => setLayout(k), { checked: layoutNow() === k }])]));
 }
 async function click(p, e) {
@@ -436,7 +488,7 @@ function drawAll(now) {
 export function viewport() {
 	if (root) return root;
 	stage = h("div", { className: "zs-stage" });
-	root = h("section", { className: "zs-vp" }, h("div", { className: "zs-vpbar", role: "toolbar", "aria-label": t("View") }), stage);
+	root = h("section", { className: "zs-vp", "data-mouse": ST.mouse }, h("div", { className: "zs-vpbar", role: "toolbar", "aria-label": t("View") }), stage);
 	new ResizeObserver(() => root.isConnected && (place(), panes.length === 1 && paneList().length === 1 && channelWidthCheck())).observe(stage);
 	addDrawer(drawAll);
 	bus.register("vpbar", paintBar);
