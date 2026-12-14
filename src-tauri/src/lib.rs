@@ -10,7 +10,6 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 // Files go wherever the user chooses (work folder · game folder), so use commands instead of fs plugin scopes
@@ -84,54 +83,8 @@ fn trash_file(path: String) -> Result<(), String> {
     ctx.delete(&path).map_err(|e| format!("{path}: {e}"))
 }
 
-#[derive(Serialize)]
-struct Entry {
-    path: String,
-    modified: u64,
-}
-
-// .zpx files directly in the folder (subfolders are not scanned)
-#[tauri::command]
-fn list_sprites(dir: String) -> Result<Vec<Entry>, String> {
-    let rd = match fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(format!("{dir}: {e}")),
-    };
-    let mut out = vec![];
-    for ent in rd.flatten() {
-        let p = ent.path();
-        if p.extension().and_then(|x| x.to_str()) != Some("zpx") {
-            continue;
-        }
-        let modified = ent
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        out.push(Entry { path: p.to_string_lossy().replace('\\', "/"), modified });
-    }
-    Ok(out)
-}
-
-// ---------- Crash recovery ----------
-// Unsaved files are autosaved to <app data>/recovery/<name>.zpx. Only a plain file name is accepted, so nothing outside that folder can be deleted
-#[tauri::command]
-fn remove_recovery(app: AppHandle, name: String) -> Result<(), String> {
-    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") || !name.ends_with(".zpx") {
-        return Err(format!("bad recovery file name: {name}"));
-    }
-    let p = app.path().app_data_dir().map_err(|e| e.to_string())?.join("recovery").join(&name);
-    match fs::remove_file(&p) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", p.display())),
-        _ => Ok(()),
-    }
-}
-
 // ---------- Files the OS asks us to open ----------
-// Double-click · Open With · a second launch (Windows/Linux: command line; macOS: an "open documents" event).
+// A project folder given on the command line, dropped on the Dock icon, or passed by a second launch.
 // They wait here until the page takes them, so none are lost while the page is still loading
 #[derive(Default)]
 struct Opens(Mutex<Vec<String>>);
@@ -139,7 +92,7 @@ struct Opens(Mutex<Vec<String>>);
 fn queue_opens(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
     let paths: Vec<String> = paths
         .into_iter()
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zpx")))
+        .filter(|p| p.is_dir())
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
     if paths.is_empty() {
@@ -499,13 +452,11 @@ pub fn run() {
             write_bytes,
             exists,
             ensure_dir,
-            list_sprites,
             trash_file,
             proc_run,
             proc_kill,
             program_exists,
             prune_work,
-            remove_recovery,
             take_opens,
             open_log_dir,
             mcp::mcp_reply,
@@ -517,7 +468,11 @@ pub fn run() {
             engine::engine_list,
             project::project_open,
             project::project_close,
-            project::project_save,
+            project::project_folder_open,
+            project::project_folder_list,
+            project::project_folder_save,
+            project::asset_open,
+            project::asset_write,
             project::project_get,
             project::project_asset,
             project::project_configure,

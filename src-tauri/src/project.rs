@@ -9,10 +9,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 use zpx_engine::project::{self, Ask, Engine, RenderSettings, Request, Submit};
-use zpx_engine::{sheet, zpx};
+use zpx_engine::{folder, sheet};
 
 struct Entry {
     engine: Engine,
+    /// The asset folder the project was read from (None until it is first written).
+    dir: Option<String>,
     /// Set by cancel; a running sheet render stops at the next direction.
     cancel: Arc<AtomicBool>,
 }
@@ -43,19 +45,70 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
-/// Registers an open project. `engine` is the file's engine section (None starts an empty one).
-/// A project that is already registered keeps its state: the same file shown again is the same project.
+/// Registers a new project that has no folder yet. A project that is already registered keeps its state.
 #[tauri::command]
-pub fn project_open(projects: State<Projects>, id: String, engine: Option<Value>) -> Result<Value, String> {
+pub fn project_open(projects: State<Projects>, id: String) -> Result<Value, String> {
     let mut m = projects.lock();
-    if !m.contains_key(&id) {
-        let e = match engine {
-            Some(v) if !v.is_null() => zpx::engine(&json!({ "engine": v }))?.unwrap_or_else(Engine::new),
-            _ => Engine::new(),
-        };
-        m.insert(id.clone(), Entry { engine: e, cancel: Default::default() });
-    }
+    m.entry(id.clone()).or_insert_with(|| Entry { engine: Engine::new(), dir: None, cancel: Default::default() });
     Ok(m[&id].engine.summary())
+}
+
+// ---------- Project folders ----------
+/// Opens a folder as a project (its project file is made when there is none) and lists its assets.
+#[tauri::command]
+pub async fn project_folder_open(dir: String) -> Result<Value, String> {
+    blocking(move || {
+        let p = Path::new(&dir);
+        let project = folder::open_project(p)?;
+        Ok(json!({ "project": project, "assets": folder::list_assets(p) }))
+    })
+    .await
+}
+#[tauri::command]
+pub async fn project_folder_list(dir: String) -> Result<Value, String> {
+    blocking(move || Ok(json!(folder::list_assets(Path::new(&dir))))).await
+}
+#[tauri::command]
+pub async fn project_folder_save(dir: String, project: Value) -> Result<(), String> {
+    blocking(move || folder::write_project(Path::new(&dir), &project)).await
+}
+
+/// Reads an asset folder and registers its engine pipeline. Returns { id, doc, images, summary }: `id` is the work id
+/// the folder names, or a new one when that id is taken by another folder (a copied asset).
+#[tauri::command]
+pub async fn asset_open(projects: State<'_, Projects>, dir: String) -> Result<Value, String> {
+    let d2 = dir.clone();
+    let loaded = blocking(move || folder::read_asset(Path::new(&d2))).await?;
+    let mut m = projects.lock();
+    let named = loaded.doc.get("workId").and_then(|w| w.as_str()).filter(|w| !w.is_empty()).map(String::from);
+    let mut id = named.unwrap_or_else(|| format!("asset-{}", now_ms()));
+    if m.get(&id).is_some_and(|e| e.dir.as_deref() != Some(dir.as_str())) {
+        let base = id.clone();
+        let mut n = 2;
+        while m.contains_key(&id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+    }
+    let summary = loaded.engine.summary();
+    m.insert(id.clone(), Entry { engine: loaded.engine, dir: Some(dir), cancel: Default::default() });
+    Ok(json!({ "id": id, "doc": loaded.doc, "images": loaded.images, "summary": summary }))
+}
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Writes an asset folder: the board's doc and image list, the engine asset and the versions' assets. The images
+/// themselves are written by the app (write_bytes) before this.
+#[tauri::command]
+pub async fn asset_write(projects: State<'_, Projects>, id: String, dir: String, doc: Value, images: Value) -> Result<(), String> {
+    let engine = {
+        let mut m = projects.lock();
+        let e = m.get_mut(&id).ok_or(format!("project {id} is not open"))?;
+        e.dir = Some(dir.clone());
+        e.engine.clone()
+    };
+    blocking(move || folder::write_asset(Path::new(&dir), &doc, &images, &engine)).await
 }
 
 #[tauri::command]
@@ -63,17 +116,6 @@ pub fn project_close(projects: State<Projects>, id: String) {
     if let Some(e) = projects.lock().remove(&id) {
         e.cancel.store(true, Ordering::Relaxed);
     }
-}
-
-/// Writes the project file: the board's snapshot plus this project's engine section. Written beside the target and swapped in, so a failed write keeps the file.
-#[tauri::command]
-pub async fn project_save(projects: State<'_, Projects>, id: Option<String>, path: String, board: String) -> Result<(), String> {
-    let engine = match id {
-        // an engine project that is not registered would be written without its asset and snapshots
-        Some(id) => Some(projects.lock().get(&id).map(|e| e.engine.clone()).ok_or("the engine asset of this project is not loaded, so the file was not written")?),
-        None => None,
-    };
-    blocking(move || crate::write_atomic(&path, zpx::compose(&board, engine.as_ref())?.as_bytes())).await
 }
 
 #[tauri::command]

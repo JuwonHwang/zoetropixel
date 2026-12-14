@@ -47,10 +47,7 @@ export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? (d?
 // Stage tabs: candidate images (2D) → 3D model → sprite animation (2D)
 export const STAGES = [["image", "2D image"], ["voxel", "3D model"], ["anim", "2D animation"]];
 export const STAGE_NAME = Object.fromEntries(STAGES);
-// The 3D model of every project is an asset of the Rust engine (shapes on bones, clips). Files made with the
-// earlier methods (voxel, mesh) become engine projects when they are opened (files.js migrate)
-export let HOME_DIR = ""; // Documents/ZoetroPixel (set at startup)
-export const setHomeDir = (p) => (HOME_DIR = p);
+// The 3D model of every asset is an asset of the Rust engine (shapes on bones, clips)
 export const GAME_DIR_KEY = "zoetropixel-game-dir";
 export const ENGINE_KEY = "zoetropixel-export-engine";
 
@@ -185,7 +182,7 @@ export const clock = (t) => new Date(t).toLocaleTimeString(lang, { hour: "2-digi
 export const secs = (ms) => (ms < 60000 ? t("{s}s", { s: Math.round(ms / 1000) }) : t("{m}m {s}s", { m: Math.floor(ms / 60000), s: Math.round((ms % 60000) / 1000) }));
 export const kbd = (k) => h("kbd", {}, k);
 
-export const S = { docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: false, expQuery: "", expClosed: new Set(), leftTab: localStorage.getItem("zoetropixel-left-tab") ?? "files", dragging: false, verEdit: null };
+export const S = { project: null, docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: false, expQuery: "", expClosed: new Set(), leftTab: localStorage.getItem("zoetropixel-left-tab") ?? "files", dragging: false, verEdit: null };
 export const doc = () => S.docs.find((d) => d.id === S.active) ?? null;
 // Anims in a version's sheet (empty for a still): shows what was actually drawn, not what settings chose
 export function verAnims(src) {

@@ -1,13 +1,13 @@
 // Screen drawing: window · center board (image · 3D model · anim) · file explorer · version list · resizing
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { COMPASS, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import { APP_NAME } from "./io.js";
-import { files, activate, curVer, fileName, hasSnapshot, newDoc, openPath, prevVer, pristine, touch, trashSprite } from "./files.js";
+import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, touch, trashAsset } from "./files.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
 import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore } from "./flow.js";
 import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
-import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openFile, openMenu, quit, save, toast } from "./main.js";
+import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
 import { closeNode, graphBoard, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
 import { dropVersion, engineStill } from "./project.js";
@@ -72,7 +72,7 @@ export function tabsBar() {
 			.map((x) =>
 				h(
 					"div",
-					{ className: `tab${x.id === S.active ? " on" : ""}${x.dirty ? " dirty" : ""}${tabDrag?.moved && tabDrag.id === x.id ? " dragging" : ""}`, role: "tab", "aria-selected": String(x.id === S.active), tabindex: "0", "data-id": x.id, title: x.path ?? t("New unsaved file"), onpointerdown: (e) => e.button === 0 && !e.target.closest(".tab-x") && (tabPointerDown(e, x.id), activate(x.id)), onauxclick: (e) => e.button === 1 && (e.preventDefault(), closeDoc(x)), onkeydown: (e) => e.key === "Enter" && activate(x.id) },
+					{ className: `tab${x.id === S.active ? " on" : ""}${x.dirty ? " dirty" : ""}${tabDrag?.moved && tabDrag.id === x.id ? " dragging" : ""}`, role: "tab", "aria-selected": String(x.id === S.active), tabindex: "0", "data-id": x.id, title: x.rel ?? t("Not saved yet"), onpointerdown: (e) => e.button === 0 && !e.target.closest(".tab-x") && (tabPointerDown(e, x.id), activate(x.id)), onauxclick: (e) => e.button === 1 && (e.preventDefault(), closeDoc(x)), onkeydown: (e) => e.key === "Enter" && activate(x.id) },
 					x.job ? h("span", { className: "tab-busy", "aria-label": t("Agent working") }) : icon("file", 13),
 					h("span", { className: "tab-name" }, fileName(x)),
 					h("button", { type: "button", className: "tab-x", "aria-label": t("Close {name}", { name: fileName(x) }), title: x.dirty ? t("This file has unsaved changes.") : t("Close"), onclick: (e) => (e.stopPropagation(), closeDoc(x)) }, h("i", { className: "dot" }), icon("x", 12)),
@@ -95,19 +95,19 @@ export function renderTitle() {
 	document.body.classList.toggle("studio-on", !!S.studio);
 	if (IS_MAC) syncNativeMenu(MENUS, quit, menuBlocked);
 	else put($("#menus"), ...MENUS().map((m) => h("button", { type: "button", className: "menu-btn", "aria-haspopup": "menu", "aria-expanded": String(S.menu === m.name), onclick: (e) => openMenu(m, e.currentTarget), onmouseenter: (e) => S.menu && S.menu !== m.name && openMenu(m, e.currentTarget) }, t(m.name))));
-	document.title = d && !d.blank ? `${fileName(d)}${d.dirty ? ` — ${t("Edited")}` : ""} — ${APP_NAME}` : APP_NAME;
+	document.title = [d && !d.blank ? fileName(d) : null, projectName() || null, APP_NAME].filter(Boolean).join(" — ");
 }
 
 export function renderStatus() {
 	const d = doc();
 	if (S.quit) return put($("#statusbar"));
 	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(null));
-	if (!d || d.blank) return put($("#statusbar"), h("span", {}, t("No open file")), h("span", { className: "grow" }), engineButtons(null));
+	if (!d || d.blank) return put($("#statusbar"), h("span", {}, S.project ? S.project.dir : t("No project folder is open")), h("span", { className: "grow" }), engineButtons(null));
 	const v = curVer(d);
 	const m = v ? sheetOf(v.src) : null;
 	put(
 		$("#statusbar"),
-		h("span", { className: "st-file" }, d.path ? d.path : t("New unsaved file")),
+		h("span", { className: "st-file" }, d.path ? d.path : t("Not saved yet")),
 		m ? h("span", {}, t("{w}×{h} · {dirs} directions · animations: {anims} · frames: {frames}", { w: m.w, h: m.h, dirs: d.dirs, anims: d.anims.length, frames: m.frames })) : null,
 		h("span", { className: "grow" }),
 		d.job ? h("span", { className: "st-agent" }, h("i"), t("Agent working · {step}", { step: d.job.steps.at(-1)?.label ?? t("Starting") })) : h("span", {}, t("Agent idle")),
@@ -167,6 +167,7 @@ export function renderApp() {
 	// Engine studio takes the whole work area; the board is rebuilt when it closes
 	if (S.studio) return void (app.firstChild === studioScreen() || put(app, studioScreen()));
 	const d = doc();
+	if (!S.project) return put(app, welcome());
 	if (!d) return S.closingAll ? put(app) : newDoc({ blank: true });
 	const keep = captureFocus();
 	if ($(".doc", app) && chatEl.isConnected) {
@@ -272,7 +273,7 @@ export function stageBar(d) {
 		h("span", { className: "ct-info" }, d.focus ? info : null),
 		h("span", { className: "grow" }),
 		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
-		h("button", { type: "button", className: d.dirty ? "primary" : "", onclick: () => save(d), disabled: pristine(d), title: `${t("Save")} (${MOD}S)` }, icon("save", 15), t("Save")),
+		h("span", { className: "muted small", title: d.path ?? "" }, d._saving || d.dirty ? t("Saving…") : d.path ? t("Saved") : t("Not saved yet")),
 	);
 }
 
@@ -679,73 +680,74 @@ export function toggleExplorer() {
 }
 export function explorer() {
 	const q = S.expQuery.trim().toLowerCase();
-	const list = [...files.entries()].map(([p, x]) => ({ p, x })).filter(({ p, x }) => !q || p.toLowerCase().includes(q) || x.brief.toLowerCase().includes(q));
+	const assets = (S.project?.assets ?? []).filter((x) => !q || x.rel.toLowerCase().includes(q));
+	// Assets grouped by the folder they are in (the project folder itself first)
 	const dirs = new Map();
-	for (const f of list) {
-		const dir = f.p.slice(0, f.p.lastIndexOf("/"));
+	for (const x of assets) {
+		const dir = x.rel.includes("/") ? x.rel.slice(0, x.rel.lastIndexOf("/")) : "";
 		if (!dirs.has(dir)) dirs.set(dir, []);
-		dirs.get(dir).push(f);
+		dirs.get(dir).push(x);
 	}
-	const order = [...dirs.keys()].sort((a, b) => (a === HOME_DIR ? -1 : b === HOME_DIR ? 1 : a.localeCompare(b)));
-	const fresh = S.docs.filter((d) => !d.path && (!q || fileName(d).toLowerCase().includes(q) || (d.brief ?? "").toLowerCase().includes(q)));
-	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search files"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });
-	const inspect = false;
+	const order = [...dirs.keys()].sort((a, b) => a.localeCompare(b));
+	const fresh = S.docs.filter((d) => !d.blank && !d.path && (!q || fileName(d).toLowerCase().includes(q) || (d.brief ?? "").toLowerCase().includes(q)));
+	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search assets"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });
+	const row = (x) => {
+		const d = S.docs.find((o) => o.rel === x.rel);
+		return h(
+			"li",
+			{ className: "exp-item" },
+			expRow({ name: x.name, brief: d?.brief ?? "", info: t("Changed {time}", { time: clock(x.modified) }), path: x.rel, doc: d, onclick: () => openAsset(x.rel) }),
+			h("button", { type: "button", className: "icon small exp-del", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: x.rel }), onclick: () => trashAsset(x.rel) }, icon("trash", 14)),
+		);
+	};
 	return h(
 		"aside",
-		{ className: "explorer", "aria-label": t("File explorer"), hidden: !S.explorer },
+		{ className: "explorer", "aria-label": t("Assets"), hidden: !S.explorer },
 		splitter("exp"),
 		explorerHead(),
 		h("div", { className: "exp-search" }, icon("zoom", 13), search),
-		inspect
-			? null
-			: h(
-					"div",
-					{ className: "exp-body", id: "left-body" },
-					fresh.length ? h("section", { className: "exp-group" }, h("div", { className: "exp-group-head static" }, icon("file", 13), h("span", {}, t("New unsaved file"))), h("ul", {}, ...fresh.map((d) => h("li", {}, expRow({ name: fileName(d), brief: d.brief, doc: d, onclick: () => activate(d.id) }))))) : null,
-					...order.map((dir) => {
-						const closed = S.expClosed.has(dir) && !q;
-						return h(
-							"section",
-							{ className: "exp-group" },
-							h(
-								"button",
-								{ type: "button", className: "exp-group-head", "aria-expanded": String(!closed), title: dir, onclick: () => (closed ? S.expClosed.delete(dir) : S.expClosed.add(dir), renderAll()) },
-								icon(closed ? "right" : "down", 12),
-								icon("folder", 13),
-								h("span", {}, dir),
-								h("span", { className: "count" }, String(dirs.get(dir).length)),
-							),
-							closed
-								? null
-								: h(
-										"ul",
-										{},
-										...dirs
-											.get(dir)
-											.sort((a, b) => (b.x.savedAt ?? 0) - (a.x.savedAt ?? 0))
-											.map(({ p, x }) =>
-												h(
-													"li",
-													{ className: "exp-item" },
-													expRow({ name: p.split(/[\\/]/).pop(), brief: x.brief, src: x.src, info: t("Saved {time} · versions: {n}", { time: clock(x.savedAt), n: x.nver }), path: p, doc: S.docs.find((d) => d.path === p), onclick: () => openPath(p) }),
-													h("button", { type: "button", className: "icon small exp-del", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: p.split("/").pop() }), onclick: () => trashSprite(p) }, icon("trash", 14)),
-												),
-											),
-									),
-						);
-					}),
-					!list.length && !fresh.length ? h("p", { className: "muted small exp-empty" }, q ? t('No files match "{q}".', { q: S.expQuery }) : t("No saved project files.")) : null,
-				),
+		h(
+			"div",
+			{ className: "exp-body", id: "left-body" },
+			fresh.length ? h("section", { className: "exp-group" }, h("div", { className: "exp-group-head static" }, icon("file", 13), h("span", {}, t("Not saved yet"))), h("ul", {}, ...fresh.map((d) => h("li", {}, expRow({ name: fileName(d), brief: d.brief, doc: d, onclick: () => activate(d.id) }))))) : null,
+			...order.map((dir) => {
+				const closed = S.expClosed.has(dir) && !q;
+				const list = dirs.get(dir);
+				if (!dir) return h("section", { className: "exp-group" }, h("ul", {}, ...list.map(row)));
+				return h(
+					"section",
+					{ className: "exp-group" },
+					h("button", { type: "button", className: "exp-group-head", "aria-expanded": String(!closed), title: dir, onclick: () => (closed ? S.expClosed.delete(dir) : S.expClosed.add(dir), renderAll()) }, icon(closed ? "right" : "down", 12), icon("folder", 13), h("span", {}, dir), h("span", { className: "count" }, String(list.length))),
+					closed ? null : h("ul", {}, ...list.map(row)),
+				);
+			}),
+			!assets.length && !fresh.length ? h("p", { className: "muted small exp-empty" }, q ? t('No assets match "{q}".', { q: S.expQuery }) : t("This project has no assets yet.")) : null,
+		),
 	);
 }
 function explorerHead() {
 	return h(
 		"header",
 		{},
-		h("h2", {}, t("File")),
+		h("h2", { title: S.project?.dir ?? "" }, projectName() || t("Assets")),
 		h("span", { className: "grow" }),
-		h("button", { type: "button", className: "icon small", title: `${t("New")} (${MOD}N)`, "aria-label": t("New"), onclick: () => (closeExplorer(), newDoc()) }, icon("plus", 15)),
-		h("button", { type: "button", className: "icon small", title: `${t("Open a file from another folder")} (${MOD}O)`, "aria-label": t("Open"), onclick: () => (closeExplorer(), openFile()) }, icon("open", 15)),
+		h("button", { type: "button", className: "icon small", title: `${t("New asset")} (${MOD}N)`, "aria-label": t("New asset"), onclick: () => (closeExplorer(), newDoc()) }, icon("plus", 15)),
+		h("button", { type: "button", className: "icon small", title: `${t("Open project folder")} (${MOD}O)`, "aria-label": t("Open project folder"), onclick: () => (closeExplorer(), pickProjectFolder()) }, icon("open", 15)),
+	);
+}
+// No project folder is open: open one (or one of the recent ones)
+function welcome() {
+	return h(
+		"div",
+		{ className: "welcome" },
+		h(
+			"div",
+			{ className: "welcome-box" },
+			h("h2", {}, t("Open the sprite folder of a game project")),
+			h("p", { className: "muted" }, t("A folder is a project. Assets are made inside it, follow its palette, size and view angle, and are exported to the game.")),
+			h("button", { type: "button", className: "primary", onclick: pickProjectFolder }, icon("open", 15), t("Open project folder…")),
+			recentProjects.length ? h("div", { className: "welcome-recent" }, h("h3", {}, t("Recent projects")), ...recentProjects.slice(0, 6).map((p) => h("button", { type: "button", className: "ghost", title: p, onclick: () => openProjectFolder(p) }, icon("folder", 14), h("span", {}, p.split("/").pop()), h("small", { className: "muted mono" }, p)))) : null,
+		),
 	);
 }
 // The file list floats over the work area: picking a file or clicking elsewhere closes it

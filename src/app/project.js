@@ -1,4 +1,4 @@
-// Projects: the board's side of src-tauri/src/project.rs.
+// Engine pipelines: the board's side of src-tauri/src/project.rs.
 // Rust holds the asset, the job and its stages, the checks and the versions' asset snapshots of every open
 // project (keyed by the project's work id). The board keeps the settings the user edits and the images; before a job
 // or a render it hands the settings to Rust, which validates them. `d.eng` is Rust's summary of the project.
@@ -49,10 +49,10 @@ function take(d, summary) {
 	deriveModel(d);
 	return summary;
 }
-// Registers the project with Rust. `seed`: the engine section of the file being opened
-export async function openProject(d, seed = null) {
+// Registers a new asset's project with Rust (an asset read from its folder is registered by asset_open)
+export async function openProject(d) {
 	d.workId ??= crypto.randomUUID();
-	return take(d, await call("project_open", { id: d.workId, engine: seed }));
+	return take(d, await call("project_open", { id: d.workId }));
 }
 export const closeProject = (d) => (d.workId ? invoke("project_close", { id: d.workId }).catch(() => {}) : null);
 export async function syncProject(d) {
@@ -81,8 +81,6 @@ export const cancelJob = (d, job = null) => (d.eng ? call("project_cancel", { id
 export const restoreVersion = async (d, n) => take(d, await call("project_restore", { id: d.workId, n }));
 export const dropVersion = (d, n) => (d.eng ? call("project_drop_version", { id: d.workId, n }).then(() => syncProject(d)) : Promise.resolve());
 export const toolPath = () => call("project_tool");
-// The project file's text is written by Rust: the board's snapshot plus the engine section
-export const saveProject = (d, path, board) => call("project_save", { id: d.workId, path, board });
 // A length or loop setting changed in the studio becomes the board's setting for that motion: the next sheet
 // keeps the studio's value instead of bringing the clip back to the older request
 export function adoptTiming(d) {
