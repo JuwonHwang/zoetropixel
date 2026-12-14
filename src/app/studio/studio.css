@@ -111,8 +111,8 @@
 /* map overview: the finished sprite takes the left third at full height, the nine maps a 3 × 3 grid */
 .zs-stage.lay-maps { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); }
 .zs-stage.lay-maps > .zs-pane:first-child { grid-row: 1 / span 3; }
-/* model workspace: the pixel result gets the larger share */
-.zs[data-ws="model"] .zs-stage.lay-split { grid-auto-columns: unset; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+/* two views: the columns come from the moved split line (viewport.js); the line is the splitter itself */
+.zs-stage.lay-split { gap: 0; grid-auto-flow: row; }
 .zs-pane-body.stale .zs-cv { opacity: 0.4; }
 .zs-pane { display: grid; grid-template-rows: 26px minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--zs-stage); position: relative; }
 .zs-pane.small { grid-template-rows: 20px minmax(0, 1fr); }

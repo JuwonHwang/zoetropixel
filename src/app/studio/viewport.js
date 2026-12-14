@@ -5,7 +5,7 @@ import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
 import { ST, bus, cur, chan, setChan, CHANNELS, CHANNEL_NAME, SIZES, layoutNow, savePrefs, setStyle, styleNow, styleSource, STYLE_DEFAULT, keepOverrides, edit, CAMERA_KEYS, undo, canUndo } from "./core.js";
 import { aux, auxBusy, sizeSet, modelSet, selectionMask, drawFrame, drawSheet, addDrawer, invalidate, pixelAt, materialAt, shapeAt, setPointer, lightPos, schedule } from "./engine.js";
-import { ibtn, icon, seg, select, slider, num, popup, closePopup, contextMenu, row } from "./widgets.js";
+import { ibtn, icon, seg, select, slider, num, popup, closePopup, contextMenu, row, splitter } from "./widgets.js";
 
 const LAYOUTS = [["single", "single", "One view"], ["split", "split", "Two views"], ["sizes", "sizes", "Compare sizes"], ["maps", "maps", "All maps"], ["sheet", "sheet", "Sprite sheet"]];
 const MAP_SET = ["baked", "lit", "albedo", "normal", "normal_geo", "depth", "ao", "emission", "material", "motion"];
@@ -94,6 +94,8 @@ export function paintBar() {
 		ibtn("full", `${t("Viewport only")} (⇧F)`, () => actions.toggleFocus?.(), { on: ST.focusMode }),
 	);
 }
+// share of the width the left view takes in the two-view layout (the model workspace gives the pixel result more)
+const splitShare = () => ST.splitAt[ST.ws] ?? (ST.ws === "model" ? 0.4 : 0.5);
 const mainPane = () => panes.find((p) => p.src !== "model") ?? null;
 const zoomText = (z) => (z < 1 ? `${+z.toFixed(3)}` : `${+z.toFixed(2)}`);
 const zoomLabel = () => `${mainPane()?.z ? zoomText(mainPane().z) : "–"}×`;
@@ -182,6 +184,20 @@ export function build() {
 		return pane;
 	});
 	put(stage, panes.map((p) => p.el));
+	stage.style.gridTemplateColumns = "";
+	if (layoutNow() === "split" && panes.length === 2) {
+		// the line between the two views moves; each workspace keeps its own share
+		const apply = () => (stage.style.gridTemplateColumns = `minmax(0, ${splitShare()}fr) 5px minmax(0, ${1 - splitShare()}fr)`);
+		const bar = splitter("x", (dx) => {
+			const w = stage.clientWidth || 1;
+			ST.splitAt[ST.ws] = Math.max(0.15, Math.min(0.85, splitShare() + dx / w));
+			apply();
+			place();
+		}, savePrefs);
+		bar.addEventListener("dblclick", () => (delete ST.splitAt[ST.ws], apply(), place(), savePrefs()));
+		stage.insertBefore(bar, panes[1].el);
+		apply();
+	}
 	for (const p of panes) {
 		const pick = channelPicker(p);
 		if (pick) p.head.insertBefore(pick, p.head.children[p.label ? 1 : 0]);
