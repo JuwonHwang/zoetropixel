@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { SpriteRenderer, MODES, DEFAULT_ENV } from "../../../runtime/relight.js";
 import FRAG from "../../../runtime/relight.frag?raw";
-import { ST, bus, cur, layoutNow, SIZES, perf } from "./core.js";
+import { ST, bus, cur, layoutNow, SIZES, perf, styleNow } from "./core.js";
 
 let glcv = null, R = null;
 function renderer() {
@@ -120,13 +120,33 @@ export function sizeSet(res) {
 	if (!a) return null;
 	return want(`size:${res}`, `${docSig()}|${styleSig({ res })}|${ST.clip}`, () => ({ doc: a.doc, style: { ...ST.style, res }, clip: ST.clip }));
 }
+// The model view's own camera: size, and direction and elevation once it is rotated
+const modelOver = () => {
+	const m = ST.modelCam;
+	return { res: m.res ?? 256, ...(m.angle !== undefined ? { angle: m.angle } : {}), ...(m.elev !== undefined ? { elev: m.elev } : {}) };
+};
+// The sprite camera turns about the model origin (the ground point under the figure), which stays at
+// view.pivot in every frame. The model view turns about the middle of the skeleton instead and keeps that
+// point at the middle of its frame, so the model does not swing out of view when it is rotated.
+export function modelViewDoc(doc) {
+	const pts = (doc.bones ?? []).flatMap((b) => [b.pos, b.tip].filter(Array.isArray));
+	if (!pts.length || !doc.view) return doc;
+	const lo = [0, 1, 2].map((i) => Math.min(...pts.map((p) => p[i]))), hi = [0, 1, 2].map((i) => Math.max(...pts.map((p) => p[i])));
+	const c = lo.map((v, i) => (v + hi[i]) / 2);
+	// world → camera as the engine does it (render.rs camera): rx(elev) · ry(-angle), u right, v up
+	const R = Math.PI / 180, ang = (ST.modelCam.angle ?? styleNow("angle")) * R, el = (ST.modelCam.elev ?? styleNow("elev")) * R;
+	const x1 = Math.cos(-ang) * c[0] + Math.sin(-ang) * c[2], z1 = -Math.sin(-ang) * c[0] + Math.cos(-ang) * c[2];
+	const oblique = styleNow("projection") === "oblique";
+	const u = x1, v = oblique ? c[1] - Math.sin(el) * z1 : Math.cos(el) * c[1] - Math.sin(el) * z1;
+	const size = doc.view.size || 1;
+	return { ...doc, view: { ...doc.view, pivot: [0.5 - u / size, 0.5 + v / size] } };
+}
 // Model view: the rest pose at a large size with its own camera
 export function modelSet() {
 	const a = cur();
 	if (!a) return null;
-	const m = ST.modelCam;
-	const style = { ...ST.style, res: m.res ?? 256, ...(m.angle !== undefined ? { angle: m.angle } : {}), ...(m.elev !== undefined ? { elev: m.elev } : {}) };
-	return want("model", `${docSig()}|${JSON.stringify(style)}`, () => ({ doc: a.doc, style, clip: null }));
+	const style = { ...ST.style, ...modelOver() };
+	return want("model", `${docSig()}|${JSON.stringify(style)}`, () => ({ doc: modelViewDoc(a.doc), style, clip: null }));
 }
 // A copy of the document in which chosen shapes get marker materials, rendered to find those shapes in the image.
 // The engine stores at most 32 materials, so a pass marks only as many shapes as there are free ids.
@@ -159,24 +179,23 @@ function markedDoc(doc, shapeIdx) {
 	return { d, marks };
 }
 const PLAIN = { outline: "none", clean: false, stable: false, dither: 0, palette: [] };
-function markPass(name, shapeIdx, styleOver, clip) {
+function markPass(name, shapeIdx, styleOver, clip, model = false) {
 	const a = cur();
 	if (!a) return null;
 	const style = { ...ST.style, ...styleOver, ...PLAIN };
+	const doc = model ? modelViewDoc(a.doc) : a.doc;
 	let marks = null;
 	const out = want(name, `${docSig()}|${JSON.stringify(style)}|${clip}|${shapeIdx.join(",")}`, () => {
-		const m = markedDoc(a.doc, shapeIdx);
+		const m = markedDoc(doc, shapeIdx);
 		return { doc: m.d, style, clip };
 	});
-	if (out) marks = markedDoc(a.doc, shapeIdx).marks;
+	if (out) marks = markedDoc(doc, shapeIdx).marks;
 	return out ? { out, marks } : null;
 }
 // Pixels of one shape in the main view or the model view (for the selection outline)
 export function selectionMask(where, shape) {
 	const model = where === "model";
-	const m = ST.modelCam;
-	const over = model ? { res: m.res ?? 256, ...(m.angle !== undefined ? { angle: m.angle } : {}), ...(m.elev !== undefined ? { elev: m.elev } : {}) } : {};
-	return markPass(`mask:${where}`, [shape], over, model ? null : ST.clip);
+	return markPass(`mask:${where}`, [shape], model ? modelOver() : {}, model ? null : ST.clip, model);
 }
 
 // ---------- Reading pixels of a channel ----------
@@ -212,13 +231,12 @@ export async function shapeAt(where, frame, x, y) {
 	if (!mat) return null;
 	const cand = a.doc.shapes.map((s, i) => (s.material === mat.name || s.region?.material === mat.name ? i : -1)).filter((i) => i >= 0);
 	if (cand.length <= 1) return cand[0] ?? null;
-	const m = ST.modelCam;
-	const over = model ? { res: m.res ?? 256, ...(m.angle !== undefined ? { angle: m.angle } : {}), ...(m.elev !== undefined ? { elev: m.elev } : {}) } : {};
-	const style = { ...ST.style, ...over, ...PLAIN };
+	const style = { ...ST.style, ...(model ? modelOver() : {}), ...PLAIN };
+	const doc = model ? modelViewDoc(a.doc) : a.doc;
 	const free = Math.max(1, 32 - Object.keys(a.doc.materials).length);
 	for (let off = 0; off < cand.length; off += free) {
 		const part = cand.slice(off, off + free);
-		const { d, marks } = markedDoc(a.doc, part);
+		const { d, marks } = markedDoc(doc, part);
 		const out = await renderSet(d, style, model ? null : ST.clip);
 		const hit = materialAt(out, Math.min(frame, out.meta.frames - 1), x, y);
 		free_(out);
