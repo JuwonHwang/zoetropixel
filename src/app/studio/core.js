@@ -41,7 +41,7 @@ export const ST = {
 	layout: P.layout ?? {}, // per workspace: single | split | sizes | maps | sheet
 	sizesShown: P.sizesShown ?? [16, 32, 64, 128],
 	sizesTrue: !!P.sizesTrue, // sizes compared at one zoom (true relative size) instead of each fitted
-	modelCam: P.modelCam ?? { res: 256 }, // model view: own size; angle / elev follow the camera until orbited
+	modelCam: P.modelCam ?? { res: 256 }, // model view: own size; angle / elev only while a rotation is dragged in it
 	playing: true,
 	speed: P.speed ?? 1,
 	frame: 0,

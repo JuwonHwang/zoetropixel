@@ -184,7 +184,7 @@ export function build() {
 		const info = h("span", { className: "inf" });
 		const pane = { ...p, cv, ov, grid, frame, body, msg, info, axes, z: 1, handles: [] };
 		const head = h("div", { className: "zs-pane-head" }, p.label ? h("b", {}, p.label) : null, null, h("span", { className: "grow" }), info,
-			p.src === "model" ? [seg(ST.modelCam.res ?? 256, [128, 256], (v) => ((ST.modelCam.res = +v), savePrefs(), build()), { cls: "res" }), ibtn("reset", t("Back to the sprite camera"), () => ((ST.modelCam = { res: ST.modelCam.res, channel: ST.modelCam.channel }), build()), { disabled: ST.modelCam.angle === undefined && ST.modelCam.elev === undefined })] : null);
+			p.src === "model" ? [seg(ST.modelCam.res ?? 256, [128, 256], (v) => ((ST.modelCam.res = +v), savePrefs(), build()), { cls: "res" })] : null);
 		pane.el = h("div", { className: `zs-pane${p.small ? " small" : ""}`, "data-src": p.src }, head, body);
 		pane.head = head;
 		wire(pane);
@@ -320,13 +320,14 @@ function wire(p) {
 				b.classList.add("panning");
 				place();
 			} else if (orbit) {
-				// the camera moves with the pointer around the figure: drag right and the camera goes right (the figure
-				// shows more of its left side), drag up and the camera goes up (more of the top shows)
+				// the figure turns with the pointer: drag right and its front turns toward screen right, drag down and
+				// more of its top shows
 				const snap = p.src === "model" && !ev.shiftKey ? 1 : 15;
-				const angle = (((Math.round((cam0.angle + dx * 0.6) / snap) * snap) % 360) + 360) % 360;
-				const elev = Math.max(-30, Math.min(90, Math.round((cam0.elev - dy * 0.4) / (snap === 15 ? 5 : 1)) * (snap === 15 ? 5 : 1)));
+				const angle = (((Math.round((cam0.angle - dx * 0.6) / snap) * snap) % 360) + 360) % 360;
+				const elev = Math.max(-30, Math.min(90, Math.round((cam0.elev + dy * 0.4) / (snap === 15 ? 5 : 1)) * (snap === 15 ? 5 : 1)));
 				b.classList.add("orbiting");
 				if (p.src === "model") {
+					// only the model view follows the drag; the sprite camera takes the direction on release
 					if (ST.modelCam.angle === angle && ST.modelCam.elev === elev) return;
 					(ST.modelCam.angle = angle), (ST.modelCam.elev = elev);
 					modelSet();
@@ -340,7 +341,13 @@ function wire(p) {
 		const up = async (ev) => {
 			b.removeEventListener("pointermove", move);
 			b.classList.remove("panning", "orbiting");
-			if (p.src === "model" && start.moved) build();
+			if (p.src === "model" && start.moved) {
+				const { angle, elev } = ST.modelCam;
+				delete ST.modelCam.angle, delete ST.modelCam.elev;
+				if (angle !== undefined && angle !== styleNow("angle")) setStyle("angle", angle);
+				if (elev !== undefined && elev !== styleNow("elev")) setStyle("elev", elev);
+				build();
+			}
 			if (start.moved || mode !== "select" || ev.type !== "pointerup") return;
 			click(p, ev);
 		};
