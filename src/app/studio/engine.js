@@ -125,28 +125,38 @@ const modelOver = () => {
 	const m = ST.modelCam;
 	return { res: m.res ?? 256, ...(m.angle !== undefined ? { angle: m.angle } : {}), ...(m.elev !== undefined ? { elev: m.elev } : {}) };
 };
-// The sprite camera turns about the model origin (the ground point under the figure), which stays at
-// view.pivot in every frame. The model view turns about the middle of the skeleton instead and keeps that
-// point at the middle of its frame, so the model does not swing out of view when it is rotated.
-export function modelViewDoc(doc) {
+// Middle of the skeleton's bounding box (bone joints and tips), in model units
+export function skeletonCenter(doc) {
 	const pts = (doc.bones ?? []).flatMap((b) => [b.pos, b.tip].filter(Array.isArray));
-	if (!pts.length || !doc.view) return doc;
+	if (!pts.length) return [0, (doc.view?.size ?? 2) * 0.3, 0];
 	const lo = [0, 1, 2].map((i) => Math.min(...pts.map((p) => p[i]))), hi = [0, 1, 2].map((i) => Math.max(...pts.map((p) => p[i])));
-	const c = lo.map((v, i) => (v + hi[i]) / 2);
-	// world → camera as the engine does it (render.rs camera): rx(elev) · ry(-angle), u right, v up
-	const R = Math.PI / 180, ang = (ST.modelCam.angle ?? styleNow("angle")) * R, el = (ST.modelCam.elev ?? styleNow("elev")) * R;
-	const x1 = Math.cos(-ang) * c[0] + Math.sin(-ang) * c[2], z1 = -Math.sin(-ang) * c[0] + Math.cos(-ang) * c[2];
-	const oblique = styleNow("projection") === "oblique";
-	const u = x1, v = oblique ? c[1] - Math.sin(el) * z1 : Math.cos(el) * c[1] - Math.sin(el) * z1;
-	const size = doc.view.size || 1;
-	return { ...doc, view: { ...doc.view, pivot: [0.5 - u / size, 0.5 + v / size] } };
+	return lo.map((v, i) => (v + hi[i]) / 2);
 }
+// The model view's camera. The sprite camera turns about the model origin (the ground point under the figure),
+// which stays at view.pivot in every frame. The model view turns about its center point instead (the middle of
+// the skeleton until the view is panned) and keeps that point at the middle of its frame.
+// right / up: the screen directions in model space (as render.rs camera: rx(elev) · ry(-angle));
+// project(p): a model point as a fraction of the frame (x right, y down).
+export function modelCamera(doc) {
+	const size = doc.view?.size || 1;
+	const R = Math.PI / 180, a = -(ST.modelCam.angle ?? styleNow("angle")) * R, el = (ST.modelCam.elev ?? styleNow("elev")) * R;
+	const ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
+	const right = [ca, 0, sa];
+	const up = styleNow("projection") === "oblique" ? [se * sa, 1, -se * ca] : [se * sa, ce, -se * ca];
+	const toward = [-ce * sa, se, ce * ca]; // toward the viewer
+	const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+	const center = ST.modelCam.target ?? skeletonCenter(doc);
+	const pivot = [0.5 - dot(center, right) / size, 0.5 + dot(center, up) / size];
+	return { size, right, up, toward, center, pivot, project: (p) => [pivot[0] + dot(p, right) / size, pivot[1] - dot(p, up) / size] };
+}
+export const modelViewDoc = (doc) => (doc.view ? { ...doc, view: { ...doc.view, pivot: modelCamera(doc).pivot } } : doc);
+const targetSig = () => JSON.stringify(ST.modelCam.target ?? null);
 // Model view: the rest pose at a large size with its own camera
 export function modelSet() {
 	const a = cur();
 	if (!a) return null;
 	const style = { ...ST.style, ...modelOver() };
-	return want("model", `${docSig()}|${JSON.stringify(style)}`, () => ({ doc: modelViewDoc(a.doc), style, clip: null }));
+	return want("model", `${docSig()}|${JSON.stringify(style)}|${targetSig()}`, () => ({ doc: modelViewDoc(a.doc), style, clip: null }));
 }
 // A copy of the document in which chosen shapes get marker materials, rendered to find those shapes in the image.
 // The engine stores at most 32 materials, so a pass marks only as many shapes as there are free ids.
@@ -185,7 +195,7 @@ function markPass(name, shapeIdx, styleOver, clip, model = false) {
 	const style = { ...ST.style, ...styleOver, ...PLAIN };
 	const doc = model ? modelViewDoc(a.doc) : a.doc;
 	let marks = null;
-	const out = want(name, `${docSig()}|${JSON.stringify(style)}|${clip}|${shapeIdx.join(",")}`, () => {
+	const out = want(name, `${docSig()}|${JSON.stringify(style)}|${clip}|${shapeIdx.join(",")}|${model ? targetSig() : ""}`, () => {
 		const m = markedDoc(doc, shapeIdx);
 		return { doc: m.d, style, clip };
 	});

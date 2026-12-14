@@ -247,6 +247,7 @@ export default {
 	"Save as asset camera": "에셋 카메라로 저장",
 	"Back to the sprite camera": "스프라이트 카메라로 복귀",
 	"Selection outline and light handles": "선택 윤곽과 광원 핸들",
+	"Selection outline, light handles and axes": "선택 윤곽, 광원 핸들, 축",
 	"Pixel grid": "픽셀 격자",
 	"Transparency grid": "투명 격자",
 	Gray: "회색",
