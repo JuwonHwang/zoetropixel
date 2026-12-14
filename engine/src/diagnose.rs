@@ -104,6 +104,9 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
     }
 }
 
+/// Share of the frame side the figure's root bone may shift inside a clip without a planted limb.
+pub const MOVE_TOL: f32 = 0.04;
+
 impl RenderSettings {
     /// Side view used for ground checks: camera level with the ground, model facing screen left.
     pub fn side_style(&self) -> serde_json::Value {
@@ -177,25 +180,51 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
                 }
             }
         }
-        // in place: a sprite frame holds the pose only, and the game moves the sprite. A root bone that travels
-        // shifts the figure off the pivot the game anchors the frame by
-        let px = asset.view.size / res as f32;
-        let mut moved: std::collections::BTreeMap<&str, f32> = Default::default();
-        for i in 0..=steps {
-            let mats = p.pose(c.duration * i as f32 / steps as f32);
-            for (b, bone) in asset.bones.iter().enumerate() {
-                if rig.parent[b].is_some() {
-                    continue;
-                }
-                let d = (mats[b].apply(rig.joint[b]) - rig.joint[b]).len();
-                if d > px * 0.5 {
-                    let e = moved.entry(bone.name.as_str()).or_insert(0.0);
-                    *e = e.max(d);
+        // in place: a sprite frame holds the pose only, and the game moves the sprite. The root bone that carries
+        // the figure stays where it is, apart from the small shifts of a pose (a bob, a shake, a lean). A larger
+        // shift passes only while a limb stays planted: an IK target that has not moved since its first key and
+        // that the limb reaches (a lunge over planted feet is a pose; a body that leaves its feet behind travels)
+        let tol = asset.view.size * MOVE_TOL;
+        let main = (0..asset.bones.len()).filter(|&b| rig.parent[b].is_none()).max_by_key(|&b| (rig.subtree[b].len(), std::cmp::Reverse(b)));
+        if let Some(main) = main {
+            let mut first: std::collections::BTreeMap<&str, V3> = Default::default();
+            for k in &c.keys {
+                for (chain, t) in &k.ik {
+                    first.entry(chain.as_str()).or_insert(V3::from(t.pos));
                 }
             }
-        }
-        if !moved.is_empty() {
-            out.push(Diag::error("clip.move", &sec, format!("clip {name}: the figure travels (root bone {}). A clip stays in place: the game moves the sprite, also for a jump, a dash or a walk. Remove `pos` from the root bone and show the motion by the pose alone (crouch, stretch, tucked or reaching limbs, squash on landing).", moved.iter().map(|(b, d)| format!("{b} moves {d:.2} units = {:.0} px", d / px)).collect::<Vec<_>>().join(", "))));
+            let mut times: Vec<f32> = (0..=steps).map(|i| c.duration * i as f32 / steps as f32).collect();
+            times.extend(c.keys.iter().map(|k| k.t));
+            let mut worst: Option<(f32, f32)> = None;
+            for t in times {
+                let mats = p.pose(t);
+                let d = (mats[main].apply(rig.joint[main]) - rig.joint[main]).len();
+                if d <= tol {
+                    continue;
+                }
+                // planted limbs: judged at the key at or before this time
+                let key = c.keys.iter().filter(|k| k.t <= t + 1e-4).last();
+                let planted = key.map_or(false, |k| {
+                    k.ik.iter().any(|(chain, target)| {
+                        let Some(ch) = asset.ik.iter().find(|x| &x.name == chain) else { return false };
+                        let (Some(&u), Some(&l)) = (rig.index.get(&ch.upper), rig.index.get(&ch.lower)) else { return false };
+                        let still = first.get(chain.as_str()).map_or(false, |f| (V3::from(target.pos) - *f).len() <= tol);
+                        let reach = (rig.joint[l] - rig.joint[u]).len() + (rig.tip[l] - rig.joint[l]).len();
+                        let from = match rig.parent[u] {
+                            Some(par) => mats[par].apply(rig.joint[u]),
+                            None => rig.joint[u],
+                        };
+                        target.w >= 0.5 && still && (V3::from(target.pos) - from).len() <= reach * 1.04
+                    })
+                });
+                if !planted && worst.map_or(true, |(w, _)| d > w) {
+                    worst = Some((d, t));
+                }
+            }
+            if let Some((d, t)) = worst {
+                let px = asset.view.size / res as f32;
+                out.push(Diag::error("clip.move", &sec, format!("clip {name}: the figure travels: bone {} is {d:.2} units ({:.0} px) from its place at {t:.2} s, more than the {tol:.2} units ({:.0}% of the frame) a pose may shift it. A clip stays in place: the game moves the sprite, also for a jump, a dash or a walk. Take the travel out of the `pos` of that bone and show the motion by the pose alone (crouch, stretch, tucked or reaching limbs, squash on landing).", asset.bones[main].name, d / px, MOVE_TOL * 100.0)));
+            }
         }
         if !off.is_empty() {
             out.push(Diag::warning("clip.joint", &sec, format!("clip {name}: these bones are moved away from their joint (units): {}. Move a limb with rotations; a `pos` on a child bone pulls it off the body.", off.iter().map(|(b, d)| format!("{b} {d:.2}")).collect::<Vec<_>>().join(", "))));

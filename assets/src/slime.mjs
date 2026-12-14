@@ -1,7 +1,7 @@
 // Prince slime: teal jelly with a tilted gold crown, big eyes, two stubby pseudopods and a glowing core in its belly.
 import { createKit, r, m, rm, st } from "../../src/engine/kit.mjs";
 
-const k = createKit("slime", { desc: "Teal jelly slime with a tilted crown, big eyes, stubby pseudopods and a glowing pink core", size: 2.9, pivot: [0.34, 0.9], style: { angle: 325, elev: 14 } });
+const k = createKit("slime", { desc: "Teal jelly slime with a tilted crown, big eyes, stubby pseudopods and a glowing pink core", size: 3.2, pivot: [0.5, 0.8], style: { angle: 325, elev: 14 } });
 
 // materials
 k.mat("jelly", "liquid", "#2fb8ad", { ramp: ["#122a5c", "#16608a", "#1d9aa4", "#3ccfae", "#d8fff0"], base: 2 });
@@ -93,18 +93,19 @@ const P = (b, t = 1, o = {}, mi = 1) => {
 };
 const arms = (a, y = 0) => ({ armL: r(0, y, a), armR: r(0, -y, -a) });
 
-// jump: deep squash, tall launch, rounded in the air, big landing squash, jiggle that dies out
-k.clip("jump", { duration: 1.7, loop: false, desc: "Squash, leap, splat landing and a settling jiggle; the crown leaves the head at the apex",
+// jump: deep squash, tall launch, rounded in the air, big landing squash, jiggle that dies out.
+// In place: the game raises the sprite; the clip holds the shapes of the jump
+k.clip("jump", { duration: 1.7, loop: false, desc: "In place: squash, leap, splat landing and a settling jiggle; the crown leaves the head at the apex",
 	hitstops: [{ t: 1.0, dur: 0.05, shake: 1, flash: 0 }],
 	bursts: [drops(0.42, [0, 0.05, 0], { n: 5, speed: 1.4, seed: 9 }), drops(1.0, [0.4, 0.05, 0.3], { n: 6, dir: [0.7, 1, 0.3], seed: 3 }), drops(1.0, [-0.4, 0.05, 0.3], { n: 6, dir: [-0.7, 1, 0.3], seed: 4 })] }, [
 	k.key(0, { root: m(0, 0, 0), ...P(1), ...arms(0) }),
 	k.key(0.1, P(1.08), { ease: "out" }),
 	k.key(0.32, { ...P(0.58, 0.88), ...arms(18) }, { ease: "out3" }),
 	k.key(0.4, { root: m(0, 0, 0), ...P(0.54, 0.86) }, { ease: "inout" }),
-	k.key(0.47, { root: m(0, 0.22, 0), ...P(1.6, 1.15, { mid: { rot: [4, 0, 0] } }), ...arms(-55) }, { ease: "in3" }),
-	k.key(0.72, { root: m(0, 0.95, 0), ...P(1.05, 1, { crown: { rot: [0, 0, 8], pos: [0, 0.1, 0] }, mid: { rot: [8, 0, 0] } }), ...arms(20) }, { ease: "out" }),
+	k.key(0.47, { root: m(0, 0.04, 0), ...P(1.6, 1.15, { mid: { rot: [4, 0, 0] } }), ...arms(-55) }, { ease: "in3" }),
+	k.key(0.72, { root: m(0, 0.1, 0), ...P(1.05, 1, { crown: { rot: [0, 0, 8], pos: [0, 0.1, 0] }, mid: { rot: [8, 0, 0] } }), ...arms(20) }, { ease: "out" }),
 	k.key(0.8, { ...P(0.9, 1, { crown: { rot: [0, 0, -6], pos: [0, 0.24, 0] }, mid: { rot: [0, 0, 0] } }), ...arms(40) }, { ease: "inout" }),
-	k.key(0.97, { root: m(0, 0.12, 0), ...P(1.4, 1.1, { crown: { rot: [0, 0, 5], pos: [0, 0.32, 0] }, mid: { rot: [-6, 0, 0] } }), ...arms(62) }, { ease: "in" }),
+	k.key(0.97, { root: m(0, 0.03, 0), ...P(1.4, 1.1, { crown: { rot: [0, 0, 5], pos: [0, 0.32, 0] }, mid: { rot: [-6, 0, 0] } }), ...arms(62) }, { ease: "in" }),
 	k.key(1.0, { root: m(0, 0, 0), ...P(0.52, 0.82, { crown: { rot: [0, 0, 0], pos: [0, 0.2, 0] } }), ...arms(-25) }, { ease: "linear" }),
 	k.key(1.07, P(0.46, 0.8, { crown: { rot: [0, 0, -4], pos: [0, 0, 0] } }), { ease: "out" }),
 	k.key(1.2, { ...P(1.28, 1.12), ...arms(15) }, { ease: "inout" }),
@@ -118,7 +119,8 @@ k.clip("jump", { duration: 1.7, loop: false, desc: "Squash, leap, splat landing 
 // the core rides in the tip of the pseudopod
 const punch = (d, fs = [1, 1, 1]) => ({ p1: m(0, 0, d * 0.22), p2: m(0, 0, d * 0.26), p3: m(0, 0, d * 0.26), fist: { pos: [0, 0, d * 0.26], scale: fs }, core: { pos: [0, d > 0.3 ? 0.08 : 0, Math.max(0, d - 0.3)], scale: d > 0.3 ? [1.25, 1.25, 1.25] : [1, 1, 1] } });
 const squint = { scale: [1.1, 0.55, 1] };
-const turn = (y, z) => ({ root: { rot: [0, y, 0], pos: [0, 0, z] } });
+// the body leans into the punch by a third of the reach it once travelled: a clip stays in place
+const turn = (y, z) => ({ root: { rot: [0, y, 0], pos: [0, 0, z * 0.33] } });
 k.clip("attack", { duration: 1.3, loop: false, desc: "Wind back, pseudopod punch with a smear, fist splat with droplets, elastic recoil",
 	hitstops: [{ t: 0.47, dur: 0.1, shake: 2, flash: 1 }],
 	smears: [{ bone: "p1", from: 0.4, to: 0.47, span: 0.03, samples: 3 }],
