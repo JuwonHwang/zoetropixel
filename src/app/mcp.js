@@ -1,13 +1,13 @@
 // MCP: a connected agent drives the app in the user's seat. Rust (mcp.rs) forwards JSON-RPC received on 127.0.0.1 and it is answered here.
 // Tools take the same path as the user (chatHost · send): view (look · see) → choose (act) · talk (say) · mark (mark) → wait (wait)
-import { closeNode, openNode, selectNode } from "./graph.js";
+import { STAGE_IDS, selectNode, setStage } from "./nodes.js";
 import { t } from "../i18n/i18n.js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
-import { activate, newDoc, openAsset, openProjectFolder, saveDoc, curVer, hasSnapshot, touch } from "./files.js";
+import { activate, newDoc, openAsset, openProjectFolder, saveDoc, showOverview, curVer, hasSnapshot, touch } from "./files.js";
 import { effAgent, effEngine, AGENT_LABEL, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
-import { renderAll, addMark, layoutStage, setStage } from "./view.js";
+import { BLANK_MODEL, renderAll, addMark, layoutStage } from "./view.js";
 import { chatHost } from "./host.js";
 import { openExport, runExport as runBoardExport } from "./main.js";
 import { restore } from "./view.js";
@@ -15,7 +15,7 @@ import { ENGINE_NAMES, withInstall } from "./agent.js";
 import * as io from "./io.js";
 import { rerender } from "./render-panel.js";
 import { framePos } from "./sheet.js";
-import { ST as STUDIO, runExport, studioSave, studioSet, studioState, flushProjectEdits } from "./studio.js";
+import { BUILTIN, ST as STUDIO, runExport, studioSave, studioSet, studioState, flushProjectEdits } from "./studio.js";
 
 const VERSION = "0.1.0";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -347,8 +347,9 @@ async function docs(a) {
 	if (op === "list")
 		return {
 			project: S.project ? { dir: S.project.dir, name: S.project.data?.name ?? null } : null,
-			assets: (S.project?.assets ?? []).map((x) => ({ rel: x.rel, open: S.docs.some((d) => d.rel === x.rel) })),
-			open: S.docs.filter((d) => !d.blank).map((d) => ({ id: d.id, name: d.name, rel: d.rel ?? null, brief: d.brief || null, step: stepOf(d), active: d.id === S.active })),
+			assets: (S.project?.assets ?? []).map((x) => ({ rel: x.rel, open: S.docs.some((d) => d.rel === x.rel), version: x.card?.version ?? null, model: !!x.card?.model })),
+			overview: S.active == null,
+			open: S.docs.map((d) => ({ id: d.id, name: d.name, rel: d.rel ?? null, brief: d.brief || null, step: stepOf(d), active: d.id === S.active })),
 		};
 	if (op === "project") {
 		if (!a.path) throw err("path (the project folder) is required");
@@ -357,9 +358,20 @@ async function docs(a) {
 	}
 	if (!S.project) throw err('no project folder is open. Use op="project" with path first');
 	if (op === "new") {
-		newDoc();
-		if (a.brief) chatHost.send(String(a.brief));
+		// name and dir make the folder at once; from: "blank" (a blank model) or an example's name start from a model
+		let model = null;
+		if (a.from === "blank") model = { ...BLANK_MODEL(a.name || "asset") };
+		else if (a.from) {
+			model = BUILTIN.find((b) => b.doc.name === a.from)?.doc;
+			if (!model) throw err(`no example named ${a.from}. Examples: ${BUILTIN.map((b) => b.doc.name).join(", ")}`);
+		}
+		await newDoc({ name: a.name ? String(a.name) : "", dir: a.dir ? String(a.dir) : "", model });
+		if (a.brief && !model) chatHost.send(String(a.brief));
 		return look(doc());
+	}
+	if (op === "overview") {
+		showOverview();
+		return { overview: true, assets: S.project.assets.length };
 	}
 	if (op === "open") {
 		if (!a.path) throw err("path (the asset folder, relative to the project) is required");
@@ -377,12 +389,12 @@ async function docs(a) {
 		renderAll();
 		return { saved: d.rel };
 	}
-	throw err('op must be "list" · "project" · "new" · "open" · "switch" · "save"');
+	throw err('op must be "list" · "project" · "new" · "open" · "switch" · "overview" · "save"');
 }
 
 // ---------- Window capture ----------
 // Main layout regions, in the order they nest. Hidden ones report display: none
-const REGIONS = ["#titlebar", "#app", ".work", ".rail", ".tabs", ".stage-bar", ".explorer", ".split", ".canvas-col", ".canvas-area", ".start-slot", ".req-host", ".side", "#statusbar", ".zs-left", ".zs-vp", ".zs-tl", ".zs-right"];
+const REGIONS = ["#titlebar", "#app", ".shell", ".explorer", ".tabs", ".stage-bar", ".split", ".canvas-col", ".center", ".req-card", ".canvas-area", ".studio-host", ".overview", ".req-host", ".side", "#statusbar", ".zs-left", ".zs-vp", ".zs-tl", ".zs-right"];
 function layoutInfo() {
 	const regions = REGIONS.flatMap((sel) =>
 		[...document.querySelectorAll(sel)].map((el) => {
@@ -399,18 +411,20 @@ function toBase64(buf) {
 	for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
 	return btoa(s);
 }
-// stage · side: show that stage (image · voxel = the 3D model · anim) or right tab (settings · history) first. Changes only the view, like clicking it
+// stage · side: show that stage (image = request · model · motion = animation · sheet) or right tab (settings · history)
+// first. Changes only the view, like clicking it
 async function windowShot(a = {}) {
 	const d = doc();
 	if (a.stage) {
-		if (!d) throw err("no open file");
-		if (!["image", "voxel", "anim"].includes(a.stage)) throw err("stage must be image · voxel · anim");
+		if (!d) throw err("no open asset");
+		if (!STAGE_IDS.includes(a.stage)) throw err(`stage must be ${STAGE_IDS.join(" · ")}`);
 		setStage(d, a.stage);
+		// the studio stages open the model first
+		for (let i = 0; i < 50 && d._studioOpening; i++) await new Promise((r) => setTimeout(r, 100));
 	}
-	if (a.node !== undefined) {
-		if (!d) throw err("no open file");
-		if (a.node === null) closeNode(d);
-		else (a.open ? openNode : selectNode)(d, a.node);
+	if (a.node !== undefined && a.node !== null) {
+		if (!d) throw err("no open asset");
+		selectNode(d, a.node);
 	}
 	if (a.side) {
 		if (!["settings", "history"].includes(a.side)) throw err("side must be settings · history");
@@ -418,7 +432,7 @@ async function windowShot(a = {}) {
 		renderAll();
 	}
 	// The board lays out on the next animation frame, and a hidden window gets none: lay it out here
-	if (d && !d.blank) {
+	if (d && !S.studio) {
 		layoutStage(d);
 		await new Promise((r) => setTimeout(r, 150));
 	}
@@ -439,12 +453,12 @@ const TOOLS = [
 	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
 	{ name: "see", description: "View images. what=candidates (candidate images) · concept (reference image) · model (the rest pose of the 3D model at the given angles, drawn by the engine) · sprite (the whole current version sheet, or only those frames enlarged when anim or dir is given).", inputSchema: { type: "object", properties: { what: { type: "string", enum: ["candidates", "concept", "model", "sprite"] }, angles: { type: "array", items: { type: "number" } }, elev: { type: "number" }, anim: { type: "string" }, dir: { type: "string", description: "s · sw · w · nw · n · ne · e · se" } }, required: ["what"] } },
 	{ name: "wait", description: "Wait until the app agent's job finishes (up to 300 seconds). When done, returns new messages and the next available actions. If not done, call again.", inputSchema: { type: "object", properties: { timeout_s: { type: "number" } } } },
-	{ name: "docs", description: "Project and assets: op=list (the project folder, its assets, the open tabs) · project (path: open a folder as the project) · new (new asset; with brief, sends the description right away) · open (path: asset folder relative to the project) · switch (id) · save (write the asset now; assets are also written automatically).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "project", "new", "open", "switch", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" } }, required: ["op"] } },
+	{ name: "docs", description: "Project and assets: op=list (the project folder, its assets, the open tabs) · project (path: open a folder as the project) · new (new asset. name and dir (a folder of the project) make its folder at once; from: \"blank\" or an example's name starts from that model instead of a request; with brief and no from, sends the description right away) · open (path: asset folder relative to the project) · switch (id) · overview (show the project overview) · save (write the asset now; assets are also written automatically).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "project", "new", "open", "switch", "overview", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" }, name: { type: "string" }, dir: { type: "string" }, from: { type: "string" } }, required: ["op"] } },
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
 	{ name: "dialog", description: "The app's open dialog (for example a confirmation). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
-	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"], description: "voxel = the 3D model stage" }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
+	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "model", "motion", "sheet"], description: "image = the request stage, motion = the animation stage (the studio)" }, node: { type: "string", description: "what requests go to: prompt · style · cands · model · anim:<id> · anims · sheet (switches to its stage)" }, side: { type: "string", enum: ["settings", "history"] } } } },
 	...(import.meta.env.DEV ? [{ name: "ui", description: "Development builds only. Drives the window with DOM events and counts them; runs no code from the request. steps: [{click: selector | {text, in, sel}}, {rclick}, {dbl}, {key, shift, meta, global}, {type: selector, value, enter}, {drag: selector, by: [dx, dy], from: [fx, fy]}, {wheel: selector, dy}, {hover}, {wait: ms}, {read: selector}, {attr: selector, name}, {count: selector}, {list: selector}]. reset: true zeroes the counters. Returns {clicks, keys, drags, out}.", inputSchema: { type: "object", properties: { steps: { type: "array" }, reset: { type: "boolean" } } } }] : []),
-	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · workspace (model, style, anim, light, export; the older tab names render, light, mats, model, anim, export still work as tab) · layout (single, split, sizes, maps, sheet) · zoom (0 = fit, else a whole scale) · undo / redo: true · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {copy: bool, name} saves the asset as a file (a built-in asset is saved as a copy; a project asset opened with act studio.open saves its project file, and render: true draws a new sheet version of the project from it). lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, workspace: { type: "string" }, layout: { type: "string" }, zoom: { type: "number" }, undo: { type: "boolean" }, redo: { type: "boolean" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, render: { type: "boolean" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
+	{ name: "engine", description: "Engine studio: the model and animation stages of the open asset. Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true shows the model stage (false: the request stage). clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · workspace (model, style, anim, light, export; the older tab names render, light, mats, model, anim, export still work as tab) · layout (single, split, sizes, maps, sheet) · zoom (0 = fit, else a whole scale) · undo / redo: true · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {} hands the edits to the asset and writes its folder; render: true draws a new sheet version from it. lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, workspace: { type: "string" }, layout: { type: "string" }, zoom: { type: "number" }, undo: { type: "boolean" }, redo: { type: "boolean" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, render: { type: "boolean" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
 ];
 const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
 async function callTool(name, a = {}) {
@@ -490,10 +504,17 @@ async function callTool(name, a = {}) {
 			case "dialog":
 				return json(dialogTool(a));
 			case "engine": {
-				if (a.open !== undefined && !!a.open !== !!S.studio) (S.studio = !!a.open), renderAll();
+				if (a.open !== undefined && !!a.open !== !!S.studio) {
+					const d = needDoc();
+					if (a.open && !(await chatHost.openStudio(a.clip ?? null))) throw err("this asset has no 3D model yet");
+					if (!a.open) setStage(d, "image");
+				}
 				const { open, export: exp, save: sv, render: rn, ...rest } = a;
+				// the animation workspace is the animation stage; model, style and light are the model stage
+				const ws = rest.workspace ?? { anim: "anim", model: "model", render: "style", mats: "style", light: "light" }[rest.tab];
+				if (ws && S.studio) setStage(doc(), ws === "anim" ? "motion" : "model");
 				if (Object.keys(rest).length) {
-					if (!S.studio) throw err("the engine studio is closed. Call engine with open: true first");
+					if (!S.studio) throw err("the studio is not showing. Call engine with open: true first");
 					studioSet(rest);
 				}
 				// let the engine finish the render the change started
@@ -509,8 +530,8 @@ async function callTool(name, a = {}) {
 					await cur.hooks.render();
 				}
 				if (sv) {
-					const path = await studioSave(sv);
-					if (!exp) return json({ saved: path, ...studioState() });
+					const ok = await studioSave();
+					if (!exp) return json({ saved: !!ok, ...studioState() });
 				}
 				if (exp) {
 					Object.assign(STUDIO.exp, exp);

@@ -296,6 +296,9 @@ fn save_reopen_and_export_keep_the_edit() {
     folder::open_project(&root).unwrap();
     let list = folder::list_assets(&root);
     assert_eq!(list.iter().map(|a| a.rel.as_str()).collect::<Vec<_>>(), vec!["characters/frog"]);
+    // the overview card: the last version and the model, read without opening the asset
+    let c = &list[0].card;
+    assert_eq!((c.version, c.versions, c.model), (Some(2), 2, true));
     let back = folder::read_asset(&dir).unwrap();
     assert_eq!((back.doc, back.images), (doc, images));
     let mut again = back.engine;

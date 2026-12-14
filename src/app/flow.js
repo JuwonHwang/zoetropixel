@@ -9,7 +9,7 @@ import KIT_MJS from "../engine/kit.mjs?raw";
 import AUTHORING_MD from "../../docs/engine/authoring.md?raw";
 import * as proj from "./project.js";
 import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
-import { activate, claimBlank, evenAngles, fileName, touch } from "./files.js";
+import { activate, evenAngles, fileName, touch } from "./files.js";
 import { renderAll } from "./view.js";
 import { toast } from "./main.js";
 import { t, lang, everyLang } from "../i18n/i18n.js";
@@ -155,7 +155,7 @@ export const viewName = (e) => (Math.abs(e) <= 5 ? t("Side view") : e >= 80 ? t(
 export function startStepFeedback(d) {
 	const text = d.draft.trim();
 	const marks = d.marks.splice(0);
-	say(d, { who: "user", text, marks, stage: d.phase === "pick" ? "image" : "voxel" });
+	say(d, { who: "user", text, marks, stage: d.phase === "pick" ? "image" : "model" });
 	d.draft = "";
 	if (d.phase === "pick") realCands(d, text || markText(marks));
 	else engineFix(d, text, marks);
@@ -363,7 +363,6 @@ export function realSuggestAnims(d) {
 // A random subject: the app combines subject · setting · mood drawn from the lists in suggest.js (no agent call)
 export function realSuggestBrief(d) {
 	if (d.created || d.job) return;
-	claimBlank(d);
 	d.brief = randomBrief(lang);
 	touch(d);
 	renderAll();
@@ -377,13 +376,11 @@ export function tempTitle(text) {
 }
 export function setBrief(d, text) {
 	if (d.voxel || d.job) return;
-	claimBlank(d);
 	d.brief = text;
 	touch(d);
 }
 export function startFromForm(d) {
 	if (d.created || d.job || !d.brief.trim()) return;
-	claimBlank(d);
 	d.brief = d.brief.trim();
 	// The description is what the user typed, so it stays in the history
 	say(d, { who: "user", text: d.brief, stage: "image" });
@@ -518,7 +515,6 @@ async function planSteps(d, x) {
 const hasInput = (d) => !!(d.brief.trim() || d.refs?.length || d.mine?.length);
 // A temporary title from the prompt until the file is saved (the plan gives a shorter one)
 function firstWords(d) {
-	claimBlank(d);
 	d.brief = d.brief.trim();
 	if (!d.plan && !d.created && d.brief) say(d, { who: "user", text: d.brief, stage: "image" });
 	if (d.brief && !d.plan && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
@@ -572,7 +568,6 @@ const imageKey = (d, tag) => `${d.workId}:${tag}${Date.now().toString(36)}${Math
 // The user's own image: one more candidate, marked as theirs and chosen at once
 export async function addOwnImage(d, url) {
 	if (d.job || d.voxel) return;
-	claimBlank(d);
 	const key = imageKey(d, "m");
 	addAsset(key, await toPng(url));
 	const i = d.cands.length ? Math.max(...d.cands) + 1 : 0;
@@ -588,7 +583,6 @@ export async function addOwnImage(d, url) {
 // Reference images that go with the prompt
 export async function addRefs(d, urls) {
 	if (d.job || d.voxel) return;
-	claimBlank(d);
 	for (const u of urls) {
 		const key = imageKey(d, "r");
 		addAsset(key, await toPng(u));
@@ -666,7 +660,7 @@ async function engineStage(d, x, job, st, ask = {}) {
 async function drawSheet(d, x, note) {
 	x.job.part = "draw";
 	x.job.at = "render";
-	x.step(t("Draw sprites"), "anim");
+	x.step(t("Draw sprites"), "sheet");
 	const v = await proj.renderSheet(d, note);
 	if (!d.anims.length || !d.anims.includes(d.view.anim)) d.view.anim = d.anims[0] ?? "idle";
 	if (!d.angles.some((a) => slotOf(a) === d.view.dir)) d.view.dir = slotOf(d.angles[0] ?? 0);
@@ -686,7 +680,7 @@ export function engineBuild(d, i = null) {
 		firstWords(d);
 		say(d, { who: "user", text: t("Use candidate {n} as the reference image.", { n: i + 1 }), stage: "image", auto: true });
 	} else say(d, { who: "user", text: t("Make the sprite at {h}px · {dirs} directions · {anims}.", { h: d.height, dirs: d.angles.length, anims: !d.anims.length ? t("Still image") : animList(d) }), stage: "anim", auto: true });
-	realJob(d, "build", first ? "voxel" : "anim", async (x) => {
+	realJob(d, "build", first ? "model" : "motion", async (x) => {
 		const out = [];
 		x.job.withPlan = first && !d.plan;
 		if (x.job.withPlan) out.push(await planSteps(d, x));
@@ -704,7 +698,7 @@ export function engineBuild(d, i = null) {
 		for (const st of job.stages.filter((s) => s.id !== "render")) {
 			const model = st.id === "model";
 			x.job.part = model ? "model" : "poses";
-			x.step(model ? t("{agent}: build 3D model", { agent: agentName(d) }) : t("{agent}: make animations ({anims})", { agent: agentName(d), anims: animLabel(d, st.id.slice(5)) }), model ? "voxel" : "anim");
+			x.step(model ? t("{agent}: build 3D model", { agent: agentName(d) }) : t("{agent}: make animations ({anims})", { agent: agentName(d), anims: animLabel(d, st.id.slice(5)) }), model ? "model" : "motion");
 			out.push((await engineStage(d, x, job, st)).text);
 			if (model) {
 				// From here a stop or a failure returns to the sprite settings with the model kept
@@ -759,7 +753,7 @@ export function engineFix(d, text, marks) {
 export function engineRender(d, note = null) {
 	if (d.job || !d.eng?.has_asset || !d.anims.every((a) => d.model?.anims?.[a])) return false;
 	const phase = d.phase;
-	realJob(d, "render", "anim", async (x) => {
+	realJob(d, "render", "sheet", async (x) => {
 		await proj.configure(d);
 		x.step();
 		x.job.eng = await proj.startJob(d, { kind: "render" });

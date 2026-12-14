@@ -841,23 +841,10 @@ const InspectorBody: FC = () => {
 	const n = d.node;
 	const anim = n.startsWith("anim:") ? n.slice(5) : null;
 	let body: ReactNode;
-	if (n === "prompt") body = <PromptNode />;
-	else if (n === "style") body = (["palette", "view", "size"] as PanelKind[]).map(section);
-	else if (n === "cands") body = section("cands");
-	else if (n === "model")
-		body = d.has3d ? (
-			<InspSection id="engine-model" title={t("3D model")} icon={BoxIcon}>
-				<StudioButton clip={null} />
-				<Findings items={d.eng?.modelReport} />
-			</InspSection>
-		) : null;
+	// The right panel shows the settings of the stage: the request (prompt, plan, style, candidates) or the sheet
+	// (sprite settings, motions). The model and animation stages use the studio's own panels
+	if (d.stage === "image") body = [<PromptNode key="prompt" />, ...(["palette", "view", "size"] as PanelKind[]).map(section), ...(d.cands.length || d.generating ? [section("cands")] : [])];
 	else if (anim) body = <AnimNode a={anim} />;
-	else if (n === "anims")
-		body = (
-			<InspSection id="pick-anims" title={t("Motions")} icon={FilmIcon}>
-				<AnimPicker disabled={busy} />
-			</InspSection>
-		);
 	else if (d.has3d)
 		body = (
 			<div className="px-3 pt-3 pb-3.5 text-[13px]">

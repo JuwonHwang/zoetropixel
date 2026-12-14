@@ -1,41 +1,16 @@
-// Left panel: the asset browser (thumbnails, search, filter) and the list of what the current workspace works on:
-// the bone / shape hierarchy, materials, animations, lights or the clips to export.
+// Left panel: the list of what the current workspace works on: the bone / shape hierarchy, materials, animations,
+// lights or the clips to export. (The project's assets are in the app's asset tree.)
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
 import { ST, bus, cur, savePrefs, edit, resetLights, expClips } from "./core.js";
-import { thumb, invalidate } from "./engine.js";
-import { ibtn, icon, popup, contextMenu, check, splitter, seg } from "./widgets.js";
+import { invalidate } from "./engine.js";
+import { ibtn, icon, popup, contextMenu, check } from "./widgets.js";
 import { PRIM_NAME } from "./schema.js";
 import * as ops from "./ops.js";
 
 let root = null, A = {};
 export const setLeftActions = (a) => (A = a);
 const treeClosed = new Set();
-
-// ---------- Assets ----------
-function assetTile(a) {
-	const url = thumb(a);
-	const n = a.doc;
-	const tip = [n.name, n.desc, `${n.bones?.length ?? 0} ${t("bones")} · ${n.shapes?.length ?? 0} ${t("shapes")} · ${Object.keys(n.materials ?? {}).length} ${t("materials")} · ${Object.keys(n.clips ?? {}).length} ${t("animations")}`, a.path ?? t(a.project ? "Project" : "Built-in")].filter(Boolean).join("\n");
-	const el = h("button", { type: "button", className: `zs-asset${a.id === ST.cur ? " on" : ""}`, "aria-pressed": String(a.id === ST.cur), title: tip, onclick: () => A.pickAsset(a.id) },
-		h("span", { className: "th" }, url ? h("img", { src: url, alt: "", draggable: "false" }) : h("i", { className: "ph" })),
-		h("span", { className: "nm" }, n.name),
-		a.dirty ? h("i", { className: "dot", title: t("Unsaved changes") }) : null,
-		a.project ? h("em", {}, t("Project")) : null,
-		a.builtin ? h("i", { className: "bi", title: t("Built-in") }, icon("pin", 9)) : null,
-	);
-	el.addEventListener("contextmenu", (e) => contextMenu(e, A.assetMenu(a, true)));
-	return el;
-}
-function paintAssets() {
-	const box = root.querySelector(".zs-assets");
-	if (!box) return;
-	const q = ST.assetQuery.trim().toLowerCase();
-	const list = ST.assets.filter((a) => (ST.assetFilter === "all" || (ST.assetFilter === "builtin") === !!a.builtin) && (!q || a.doc.name.toLowerCase().includes(q) || (a.doc.desc ?? "").toLowerCase().includes(q) || Object.keys(a.doc.clips ?? {}).some((c) => c.toLowerCase().includes(q))));
-	put(box, list.length ? list.map(assetTile) : h("div", { className: "zs-empty" }, h("span", {}, q ? t("No asset matches") : t("No assets here yet")), ST.assetFilter === "user" && !q ? h("button", { type: "button", className: "small", onclick: () => A.newAsset() }, t("New asset")) : null));
-	const cnt = root.querySelector(".zs-assets-count");
-	if (cnt) cnt.textContent = String(list.length);
-}
 
 // ---------- Workspace lists ----------
 const listRow = (o, ...kids) => {
@@ -161,29 +136,17 @@ export function expandTo(boneName) {
 
 function paintLeft() {
 	if (!root) return;
-	root.querySelector(".zs-assets-wrap").hidden = !ST.panel.assetsOpen;
-	root.querySelector(".zs-assets-wrap").style.height = `${ST.panel.assetsH}px`;
-	root.querySelector(".zs-asset-tg").classList.toggle("open", ST.panel.assetsOpen);
-	root.querySelector(".zs-asset-split").hidden = !ST.panel.assetsOpen;
-	put(root.querySelector(".zs-asset-filter"), seg(ST.assetFilter, [["all", t("All")], ["builtin", t("Built-in")], ["user", t("Mine")]], (v) => ((ST.assetFilter = v), paintLeft())));
-	paintAssets();
 	paintList();
 }
 export function leftPanel() {
 	if (root) return root;
-	const q = h("input", { type: "search", className: "zs-search", placeholder: t("Search assets"), "aria-label": t("Search assets"), value: ST.assetQuery, oninput: (e) => ((ST.assetQuery = e.target.value), paintAssets()) });
 	const tq = h("input", { type: "search", className: "zs-search", placeholder: t("Search bones and shapes"), "aria-label": t("Search bones and shapes"), value: ST.treeQuery, oninput: (e) => ((ST.treeQuery = e.target.value), paintList()) });
-	root = h("aside", { className: "zs-left", "aria-label": t("Assets") },
-		h("div", { className: "zs-ph" }, h("button", { type: "button", className: "zs-asset-tg tg", onclick: () => ((ST.panel.assetsOpen = !ST.panel.assetsOpen), savePrefs(), paintLeft()) }, icon("chevDown", 12), h("b", {}, t("Assets")), h("em", { className: "zs-assets-count" })), h("span", { className: "grow" }), ibtn("plus", t("New asset"), (e) => popup(e.currentTarget, A.newMenu())), ibtn("open", `${t("Open asset file")} (⌘O)`, () => A.openFile())),
-		h("div", { className: "zs-assets-wrap" }, h("div", { className: "zs-asset-tools" }, q, h("span", { className: "zs-asset-filter" })), h("div", { className: "zs-assets", role: "listbox", "aria-label": t("Assets") })),
-		splitter("y", (dy) => ((ST.panel.assetsH = Math.max(96, Math.min(root.clientHeight - 160, ST.panel.assetsH + dy))), (root.querySelector(".zs-assets-wrap").style.height = `${ST.panel.assetsH}px`)), savePrefs),
+	root = h("aside", { className: "zs-left", "aria-label": t("Lists") },
 		h("div", { className: "zs-ph zs-list-head" }),
 		h("div", { className: "zs-list-search" }, tq),
 		h("div", { className: "zs-list", role: "listbox" }),
 	);
-	root.querySelector(".zs-split").classList.add("zs-asset-split");
 	bus.register("left", paintLeft);
-	bus.register("thumbs", paintAssets);
 	paintLeft();
 	return root;
 }

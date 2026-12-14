@@ -14,7 +14,7 @@ export const isTalk = (e: Entry) => !e.auto && (e.who === "user" || e.who === "a
 // Agent replies are markdown; the bar and history show them as plain text
 export const plain = (s: string) => s.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^#+\s*/gm, "").trim();
 
-const JOB_NAME: Record<Stage, string> = { image: "Drawing image candidates", voxel: "Making the 3D model", anim: "Making the sprite" };
+const JOB_NAME: Record<Stage, string> = { image: "Drawing image candidates", model: "Making the 3D model", motion: "Making the animations", sheet: "Making the sprite" };
 // Answers the user closed, per file (kept while the app runs)
 const closed = new Map<number, number>();
 

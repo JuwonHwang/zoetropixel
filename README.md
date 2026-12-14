@@ -14,26 +14,30 @@ Feedback such as "make the arms longer" or "add a spin attack" edits the model i
 
 A project is a folder inside your game's repository (File → Open project folder). Every asset is a folder in it, and the app writes each change to that folder by itself: there is no Save and no project file to keep track of.
 
-1. **Prompt.** Type what you want in the prompt node. You can add reference images to it: drop them on the node, paste them, or press its + button.
+The window has one layout. On the left, the project's assets as a tree. The first tab is the project overview: a card per asset with its current sheet. Each open asset is a tab with four stages: **Request** (prompt, references, candidate images), **Model** and **Animation** (the engine studio on the asset's model), and **Sheet** (the rendered versions). The request bar under the stage sends words to the agent about what the stage shows; the right panel holds the stage's settings and the history.
+
+A new asset (File → New asset…) gets a name and a folder in the project, and starts from a request to the agent, a blank model built by hand in the studio, or one of the example models.
+
+1. **Prompt.** Type what you want in the request stage's prompt. You can add reference images to it: drop them on the prompt, paste them, or press its + button.
 2. **Plan.** "Make a plan" sends the prompt and the reference images to the agent, which fills in the palette, view angle, sprite height, directions and motions. Each value shows where it came from: ✦ the plan, ✎ changed by you. A planned value that you change stays fixed when you plan again.
-3. **Candidates.** The agent writes four image prompts, the image engine draws them in parallel, and the agent recommends one. Instead of drawing candidates, you can use your own image: press "My image", drop an image on the board, or paste it. Pick a candidate and press "Start" (⌘↵). From there the 3D model, the motion poses and the first sprite sheet are made in one job. If you skipped the plan, the job makes one first. Stopping after the 3D model keeps the model.
-4. **3D model.** The agent writes the asset (`asset.zpa.json`) and checks its own previews; the app checks the result and refuses a broken one. The 3D model stage shows the rest pose, turned in steps of 45°. "Open in studio" opens the same asset in the engine studio, where you can change it by hand.
+3. **Candidates.** The agent writes four image prompts, the image engine draws them in parallel, and the agent recommends one. Instead of drawing candidates, you can use your own image: press "My image", drop an image on the request stage, or paste it. Pick a candidate and press "Start" (⌘↵). From there the 3D model, the motion poses and the first sprite sheet are made in one job. If you skipped the plan, the job makes one first. Stopping after the 3D model keeps the model.
+4. **3D model.** The agent writes the asset (`asset.zpa.json`) and checks its own previews; the app checks the result and refuses a broken one. The model stage is the engine studio on that asset, where you can change it by hand; each change goes back to the asset and is written to its folder.
 5. **Animation.** Pick animations (idle, walk, run, attack, hit, down, or new ones you describe) and the directions to export. The agent adds one clip per animation, and the engine renders a direction × animation sheet as a new version. Clips stay in place: the game moves the sprite.
 6. **Export.** Export to a game folder.
 
-The window shows these steps on one board of nodes: prompt and style, candidates, 3D model, one node per motion, and the sprite sheet. A new file starts on the board with only the prompt and style nodes. Each other node appears when the job that makes it starts. Click a node to show its settings in the right panel, and requests in the bar below go to that node. Double-click a node (or press Enter) to open it over the whole board; press Esc or click "Overview" to go back. The board scrolls when it is wider or taller than the window.
+While a job runs, the stage tabs follow it (keys 1–4 switch stages outside the studio).
 
 ## Engine studio (pixel-art asset engine)
 
-View → Engine studio opens a second workspace built on `engine/`, a modeling, animation and rendering engine
+The model and animation stages are the engine studio, built on `engine/`, a modeling, animation and rendering engine
 written in Rust for this app (crate `zpx_engine`, no general-purpose 3D engine underneath). An asset is a
 document (`*.zpa.json`) of bones, implicit-surface shapes, materials and animation clips. The engine renders it
 directly at the sprite's pixel size (16 to 256 px) and writes every channel from the same 3D source: baked,
 albedo, normal, geometric normal, depth, AO, emission, material, motion, packed data and the ramp lookup.
 
-- **Studio**: asset library, model / material / animation parameters, 60 fps timeline, camera direction,
+- **Studio**: model / material / animation parameters, 60 fps timeline, camera direction,
   elevation and projection, size, outline, palette, tones, light, a view per channel, and a live-light view that
-  relights the sprite in WebGL from the 2D textures only. Save, open, export.
+  relights the sprite in WebGL from the 2D textures only. The example models in `assets/` are what a new asset can start from.
 - **Command line**: `engine/target/release/zpx still|sizes|clip|export|relight|flicker|bench <asset.zpa.json>`
   (`cargo build --release` in `engine/`). The app binary runs the same commands with `--zpx` as its first argument.
 - **Authoring**: assets are written with `src/engine/kit.mjs` (`assets/src/*.mjs` → `node assets/build.mjs`).
@@ -149,7 +153,7 @@ claude mcp add --transport http zoetropixel http://127.0.0.1:7319/mcp
 url = "http://127.0.0.1:7319/mcp"
 ```
 
-Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `dialog`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions; it can first select or open a node of the board (`node`, `open`), switch the stage, or switch the right tab. The `act` actions `plan`, `refs.add` and `image.add` make a plan, add reference images, and add the user's own image as a candidate. `dialog` reads the open dialog and presses one of its buttons. `docs` opens a project folder (`op: "project"`), lists and opens its assets, and starts new ones. The `act` action `sprite.redraw` draws a new version from the current model without the agent; `sprite.make` runs the agent when animations are missing. An action that isn't possible in the current step is rejected with the reason.
+Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `dialog`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions; it can first switch the stage (`stage`: image · model · motion · sheet), select what requests go to (`node`), or switch the right tab. The `act` actions `plan`, `refs.add` and `image.add` make a plan, add reference images, and add the user's own image as a candidate. `dialog` reads the open dialog and presses one of its buttons. `docs` opens a project folder (`op: "project"`), lists and opens its assets, shows the overview, and starts new ones (from a request, a blank model or an example). `engine` reads and drives the studio of the open asset's model and animation stages. The `act` action `sprite.redraw` draws a new version from the current model without the agent; `sprite.make` runs the agent when animations are missing. An action that isn't possible in the current step is rejected with the reason.
 
 ## Project folders
 

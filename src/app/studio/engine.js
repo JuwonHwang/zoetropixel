@@ -291,40 +291,6 @@ export async function shapeAt(where, frame, x, y) {
 }
 const free_ = free;
 
-// ---------- Thumbnails ----------
-const thumbs = new Map(); // asset id → { sig, url }
-const thumbQueue = [];
-let thumbBusy = false;
-export function thumb(a) {
-	const sig = a.saved?.length + ":" + (a.rev ?? 0);
-	const hit = thumbs.get(a.id);
-	if (hit?.sig === sig) return hit.url;
-	if (!thumbQueue.includes(a)) thumbQueue.push(a);
-	pumpThumbs();
-	return hit?.url ?? null;
-}
-async function pumpThumbs() {
-	if (thumbBusy) return;
-	thumbBusy = true;
-	while (thumbQueue.length) {
-		const a = thumbQueue.shift();
-		const sig = a.saved?.length + ":" + (a.rev ?? 0);
-		try {
-			const buf = new Uint8Array(await invoke("engine_render", { asset: JSON.stringify(a.doc), style: { res: 32 }, clip: null }));
-			const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0, true);
-			const meta = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + n)));
-			const [off, len] = meta.images.baked;
-			const old = thumbs.get(a.id)?.url;
-			thumbs.set(a.id, { sig, url: URL.createObjectURL(new Blob([buf.subarray(4 + n + off, 4 + n + off + len)], { type: "image/png" })) });
-			if (old) URL.revokeObjectURL(old);
-		} catch {
-			thumbs.set(a.id, { sig, url: thumbs.get(a.id)?.url ?? null });
-		}
-		bus.paint("thumbs");
-	}
-	thumbBusy = false;
-}
-
 // ---------- Drawing ----------
 export const hex3 = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16) / 255);
 export let pointer = null; // pointer position in frame pixels of the main pane (for "follow pointer" lights)

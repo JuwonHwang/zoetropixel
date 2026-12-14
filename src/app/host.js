@@ -3,12 +3,12 @@ import * as io from "./io.js";
 import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
 import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, EXT, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
-import { claimBlank, curVer, prevVer, touch } from "./files.js";
+import { curVer, prevVer, touch } from "./files.js";
 import { rerender } from "./render-panel.js";
 import { anglesChanged, framesKey, loopsKey, nextVer, specAnims, specOf, verLabel } from "./flow.js";
 import { AGENT_LABEL, isAuto, redoList, reachedPanels, redrawCands, askedPanel, effAgent, effEngine, exportDirs, openPanel, say, settings, startFeedback, startStepFeedback, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, pickRefs, engineBuild, engineRender } from "./flow.js";
-import { renderAll, setStage, toggleTool } from "./view.js";
-import { nodeName, selectNode, validNode } from "./graph.js";
+import { renderAll, toggleTool } from "./view.js";
+import { nodeName, selectNode, setStage, validNode } from "./nodes.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
 import { MAX_FRAMES, timingOf } from "./timing.js";
@@ -87,7 +87,7 @@ export const chatHost = {
 		const d = doc();
 		if (!d.versions.some((v) => v.n === n)) return toast(t("v{n} was deleted.", { n }));
 		d.viewing = n === d.current ? null : n;
-		d.stage = "anim";
+		d.stage = "sheet";
 		renderAll();
 	},
 	removeMark: (i) => (doc().marks.splice(i, 1), renderAll()),
@@ -192,15 +192,17 @@ export const chatHost = {
 		touch(d);
 		renderAll();
 	},
-	// The project's asset in the engine studio, with a clip selected. The studio edits the same asset Rust holds:
-	// its Save saves this project file, and its sheet button draws a new version here
+	// The model stage, or the animation stage with a clip selected: the studio on the asset Rust holds
 	openStudio: async (clip = null) => {
 		const d = doc();
 		if (!d || !d.eng?.has_asset) return false;
-		const ok = await openProjectAsset({ id: d.workId, name: d.name, clip, hooks: { committed: () => touch(d), save: () => save(d), render: async () => void (engineRender(d, t("Edited in the studio")) || toast(t("The sheet cannot be drawn now: a task is running or a chosen motion is not made yet."))) } });
-		renderAll();
+		const ok = await chatHost.loadStudio(d, clip);
+		if (ok) setStage(d, clip ? "motion" : "model");
 		return ok;
 	},
+	// Loads the asset's model into the studio. Its edits go back to Rust and mark the asset changed (so it is
+	// written); its sheet button draws a new version here
+	loadStudio: (d, clip = null) => openProjectAsset({ id: d.workId, name: d.name, clip, hooks: { committed: () => touch(d), save: () => save(d), render: async () => void (engineRender(d, t("Edited in the studio")) || toast(t("The sheet cannot be drawn now: a task is running or a chosen motion is not made yet."))) } }),
 	setStill: () => {
 		const d = doc();
 		if (!d || d.job) return;
@@ -215,7 +217,6 @@ export const chatHost = {
 	makePalette: (text) => {
 		const d = doc();
 		if (!d || d.job || !text.trim()) return;
-		claimBlank(d);
 		realPalette(d, text.trim());
 	},
 	// Engine override for this doc only (null = app default)
@@ -313,7 +314,6 @@ export const chatHost = {
 	usePalette: (p) => {
 		const d = doc();
 		if (!d || d.job) return;
-		claimBlank(d);
 		// Free (null): the agent picks the colors
 		if (!p) d.palette = null;
 		else {
@@ -408,7 +408,6 @@ export function docVM(d) {
 		created: !!d.created,
 		node,
 		nodeName: nodeName(d, node),
-		focus: d.focus ?? null,
 		setupStep: d.setupStep ?? null,
 		brief: d.brief ?? "",
 		refs: (d.refs ?? []).map((k) => ({ key: k, url: ASSETS.get(k)?.url ?? "" })),
@@ -480,7 +479,6 @@ export const canSend = (d) => !!d.draft.trim() || ((d.versions.length > 0 || d.p
 export function send(d) {
 	if (!canSend(d)) return;
 	if (d.job) return toast(t("The agent is working. Send after it finishes."));
-	claimBlank(d);
 	const text = d.draft.trim();
 	// Before creating: the message becomes the brief, and the agent opens creation settings
 	if (!d.created) {

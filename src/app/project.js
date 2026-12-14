@@ -54,6 +54,11 @@ export async function openProject(d) {
 	d.workId ??= crypto.randomUUID();
 	return take(d, await call("project_open", { id: d.workId }));
 }
+// Sets the engine asset (a new asset started from a model, not from a request)
+export async function editAsset(d, asset) {
+	await call("project_edit", { id: d.workId, asset: JSON.stringify(asset), base: null, source: "board" });
+	return syncProject(d);
+}
 export const closeProject = (d) => (d.workId ? invoke("project_close", { id: d.workId }).catch(() => {}) : null);
 export async function syncProject(d) {
 	if (!d.eng) return null;

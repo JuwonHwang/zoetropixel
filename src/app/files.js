@@ -5,7 +5,7 @@ import * as io from "./io.js";
 import { invoke } from "@tauri-apps/api/core";
 import { $, ASSETS, S, addAsset, assetKeys, doc } from "./state.js";
 import { adoptVersions, stopJob, bytesToUrl } from "./flow.js";
-import { closeProject, deriveModel, openProject, sheetAgain, watchProjects } from "./project.js";
+import { closeProject, deriveModel, editAsset, openProject, sheetAgain, watchProjects } from "./project.js";
 import { closeProjectAsset, flushProjectEdits } from "./studio.js";
 import { renderAll } from "./view.js";
 import { GLIGHT } from "./render-panel.js";
@@ -29,7 +29,8 @@ function pushRecent(dir) {
 	recentProjects.length = Math.min(recentProjects.length, 8);
 	localStorage.setItem(RECENT_KEY, JSON.stringify(recentProjects));
 }
-// S.project: { dir, data (zpx.project.json), assets: [{ rel, name, modified }] } or null
+// S.project: { dir, data (zpx.project.json), assets: [{ rel, name, modified, card }] } or null. card: what the
+// overview shows of an asset that is not open (engine/src/folder.rs Card)
 export async function openProjectFolder(dir) {
 	dir = io.normPath(dir);
 	closeMenu();
@@ -96,7 +97,7 @@ export function newDocState(base) {
 	base.elev ??= 30;
 	return {
 		id: ++docSeq, dirty: 0, savedAt: null, marks: [], draft: "", target: null, job: null, follow: true, node: null, focus: null, viewing: null, candSel: null, ex: null, created: false, refs: [], mine: [], plan: null, src: {},
-		stage: base.versions?.length ? "anim" : "image",
+		stage: base.versions?.length ? "sheet" : base.voxel ? "model" : "image",
 		view: { anim: "idle", dir: "s", frame: 0, playing: true, compare: false, all: false, byStage: {}, bg: "check", turn: 0, glight: { ...GLIGHT } },
 		...base,
 	};
@@ -138,40 +139,47 @@ export async function openAsset(rel) {
 		.then(() => adoptVersions(d))
 		.then(renderAll)
 		.catch((err) => toast(t("Could not read the engine asset of the project: {err}", { err: err.message ?? err })));
-	// An untouched blank new asset is replaced by the opened one
-	const cur = doc();
-	if (cur && pristine(cur)) S.docs.splice(S.docs.indexOf(cur), 1);
 	S.docs.push(d);
 	activate(d.id);
 	return d;
 }
 // Does Rust hold version n (its asset snapshot and sheet settings)?
 export const hasSnapshot = (d, n) => !!d.eng?.versions?.some((v) => v.n === n);
-export const pristine = (d) => !d.created && !d.thread.length && !d.path && !d.refs?.length;
-// blank: hidden empty asset kept when all tabs are closed. Only the input box shows; sending a message makes it a normal asset via claimBlank
-export function newDoc({ blank = false } = {}) {
+export const pristine = (d) => !d.created && !d.thread.length && !d.path && !d.refs?.length && !d.wantRel;
+// A new asset. name and dir (a folder of the project, "" for its top): the folder is made at once; without a name the
+// asset gets its folder when the agent names it or something is made. model: an engine asset to start from (a blank
+// model or an example), edited by hand in the studio; without it the asset starts from a request to the agent
+export async function newDoc({ name = "", dir = "", model = null } = {}) {
 	closeMenu();
-	for (const x of S.docs.filter((x) => x.blank)) S.docs.splice(S.docs.indexOf(x), 1);
-	if (!blank) untitled++;
-	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
-	d.blank = blank;
+	if (!S.project) return null;
+	untitled++;
+	const d = newDocState({ workId: crypto.randomUUID(), name: name || t("Untitled {n}", { n: untitled }), path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
+	if (name) d.wantRel = [dir, folderName(name)].filter(Boolean).join("/");
 	d._files = {};
 	watchProjects();
-	openProject(d).catch((err) => console.error("Could not register the project", err));
 	S.docs.push(d);
 	S.sideTab = "agent";
+	const opened = openProject(d).catch((err) => console.error("Could not register the project", err));
+	if (model) {
+		await opened;
+		try {
+			await editAsset(d, { ...structuredClone(model), name: name || model.name });
+		} catch (err) {
+			toast(t("Could not start from the model: {err}", { err: err.message ?? err }));
+		}
+		Object.assign(d, { created: true, phase: "sprite", brief: model.desc ?? "", anims: Object.keys(model.clips ?? {}), stage: "model" });
+	}
 	activate(d.id);
-	requestAnimationFrame(() => $("#composer-text")?.focus());
+	if (d.wantRel) await saveDoc(d, { force: true }).catch(() => {});
+	if (!model) requestAnimationFrame(() => $("#req-prompt")?.focus());
+	return d;
 }
-export function claimBlank(d) {
-	if (!d?.blank) return;
-	d.blank = false;
-	d.name = t("Untitled {n}", { n: ++untitled });
-}
+// S.active: the open asset shown, or null for the project overview
 export function activate(id) {
 	S.active = id;
 	renderAll();
 }
+export const showOverview = () => activate(null);
 // A closed tab: its project leaves Rust and the studio, so opening the asset again reads its folder
 export function dropProject(d) {
 	if (!d.workId) return;
@@ -197,16 +205,17 @@ export function touch(d) {
 }
 // An asset gets its folder once it has a name of its own (the agent titles it from the request) or something was made
 // (`force`: closing or quitting, when whatever was made must not be lost)
-const ready = (d, force = false) => !!S.project && !d.blank && !pristine(d) && (force || d.path || d.autoName || d.versions.length);
+const ready = (d, force = false) => !!S.project && !pristine(d) && (force || d.path || d.wantRel || d.autoName || d.versions.length);
 const folderName = (s) => s.replace(/[\\/:*?"<>|\r\n.]+/g, " ").trim().replace(/\s+/g, "_") || "asset";
 async function claimFolder(d) {
 	const taken = new Set([...S.project.assets.map((a) => a.rel.toLowerCase()), ...S.docs.filter((x) => x.rel).map((x) => x.rel.toLowerCase())]);
-	const base = folderName(d.autoName && d.name === d.autoName ? d.name : d.name || "asset");
+	const base = d.wantRel ?? folderName(d.name || "asset");
 	let rel = base;
 	for (let n = 2; taken.has(rel.toLowerCase()) || (await io.exists(absDir(rel))); n++) rel = `${base}-${n}`;
 	d.rel = rel;
 	d.path = io.normPath(absDir(rel));
-	d.name = rel;
+	d.name = rel.split("/").pop();
+	delete d.wantRel;
 }
 // Writes the asset now (one write at a time per asset; a change made meanwhile writes again after it)
 export function saveDoc(d, { force = false } = {}) {
@@ -236,7 +245,6 @@ export function saveDoc(d, { force = false } = {}) {
 			await call("asset_write", { id: d.workId, dir: d.path, doc: docOf(d), images });
 			d.dirty = Math.max(0, d.dirty - was);
 			if (fresh) refreshAssets();
-			renderAll();
 			return true;
 		} catch (err) {
 			toast(t("Could not save {file}: {err}", { file: fileName(d), err: err.message ?? err }));
@@ -244,6 +252,7 @@ export function saveDoc(d, { force = false } = {}) {
 		} finally {
 			d._saving = null;
 			if (d._again) (d._again = false), saveDoc(d).catch(() => {});
+			renderAll();
 		}
 	})();
 	return d._saving;
@@ -264,11 +273,6 @@ export async function closeAll() {
 	S.closingAll = true;
 	try {
 		for (const d of [...S.docs]) {
-			if (d.blank) {
-				S.docs.splice(S.docs.indexOf(d), 1);
-				dropProject(d);
-				continue;
-			}
 			const before = S.docs.length;
 			await closeDoc(d);
 			if (S.docs.length === before) return false;
