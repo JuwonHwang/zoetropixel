@@ -4,6 +4,7 @@ pub mod cli;
 pub mod color;
 pub mod diagnose;
 pub mod export;
+pub mod folder;
 pub mod math;
 pub mod preview;
 pub mod project;
@@ -12,7 +13,7 @@ pub mod render;
 pub mod sdf;
 pub mod sheet;
 pub mod spec;
-pub mod zpx;
+
 
 use rayon::prelude::*;
 use render::{Ctx, Layers, Stable};

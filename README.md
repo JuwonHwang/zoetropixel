@@ -12,6 +12,8 @@ Feedback such as "make the arms longer" or "add a spin attack" edits the model i
 
 ## How it works
 
+A project is a folder inside your game's repository (File → Open project folder). Every asset is a folder in it, and the app writes each change to that folder by itself: there is no Save and no project file to keep track of.
+
 1. **Prompt.** Type what you want in the prompt node. You can add reference images to it: drop them on the node, paste them, or press its + button.
 2. **Plan.** "Make a plan" sends the prompt and the reference images to the agent, which fills in the palette, view angle, sprite height, directions and motions. Each value shows where it came from: ✦ the plan, ✎ changed by you. A planned value that you change stays fixed when you plan again.
 3. **Candidates.** The agent writes four image prompts, the image engine draws them in parallel, and the agent recommends one. Instead of drawing candidates, you can use your own image: press "My image", drop an image on the board, or paste it. Pick a candidate and press "Start" (⌘↵). From there the 3D model, the motion poses and the first sprite sheet are made in one job. If you skipped the plan, the job makes one first. Stopping after the 3D model keeps the model.
@@ -20,10 +22,6 @@ Feedback such as "make the arms longer" or "add a spin attack" edits the model i
 6. **Export.** Export to a game folder.
 
 The window shows these steps on one board of nodes: prompt and style, candidates, 3D model, one node per motion, and the sprite sheet. A new file starts on the board with only the prompt and style nodes. Each other node appears when the job that makes it starts. Click a node to show its settings in the right panel, and requests in the bar below go to that node. Double-click a node (or press Enter) to open it over the whole board; press Esc or click "Overview" to go back. The board scrolls when it is wider or taller than the window.
-
-## Files from earlier 3D methods
-
-Earlier versions of the app built the model from voxels or from a triangle mesh (`model.mjs`). Those two methods were removed. A project file made with one of them still opens: its prompt, images, chosen candidate, settings and versions are kept, the old model is dropped, and "Start" builds the model again with the engine. The kept versions can be played, compared, exported and deleted, but not set as the current version, because they have no engine asset.
 
 ## Engine studio (pixel-art asset engine)
 
@@ -62,7 +60,7 @@ First install an agent CLI and log in (see [Requirements](#requirements)). Then 
 ### Windows
 
 1. Download `ZoetroPixel_<version>_x64-setup.exe` and run it. If SmartScreen says it protected your PC, choose **More info → Run anyway**.
-2. It installs for the current user only (no admin rights needed) into `%LOCALAPPDATA%\ZoetroPixel`, adds a Start menu shortcut, and opens `.zpx` files on double-click.
+2. It installs for the current user only (no admin rights needed) into `%LOCALAPPDATA%\ZoetroPixel` and adds a Start menu shortcut.
 3. Start **ZoetroPixel** from the Start menu.
 
 To update, run the newer installer over the old one. To uninstall, use **Settings → Apps → Installed apps → ZoetroPixel**.
@@ -71,7 +69,7 @@ To update, run the newer installer over the old one. To uninstall, use **Setting
 
 1. Download `ZoetroPixel_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel), open it, and drag **ZoetroPixel** to **Applications**.
 2. Open it from Applications. macOS refuses the first time because the developer is not verified. Go to **System Settings → Privacy & Security**, scroll to the message about ZoetroPixel, and choose **Open Anyway**. Alternatively, run `xattr -dr com.apple.quarantine /Applications/ZoetroPixel.app` in Terminal once.
-3. Allow access to the Documents folder when asked: projects are saved there.
+3. Allow access to your project folders when asked.
 
 The app finds `claude` and `codex` through your login shell's `PATH` (as Terminal does), so CLIs installed with Homebrew, npm, or the Claude installer work when the app is opened from Finder or the Dock.
 
@@ -79,14 +77,14 @@ To update, replace the app in Applications. To uninstall, move it to the Trash.
 
 ### What stays on your computer
 
-Updating or uninstalling never touches your projects in `Documents/ZoetroPixel`. The app also keeps:
+Updating or uninstalling never touches your project folders. The app also keeps:
 
 | | Windows | macOS |
 |---|---|---|
-| Work folders, crash-recovery copies, window position | `%APPDATA%\io.github.juwonhwang.zoetropixel` | `~/Library/Application Support/io.github.juwonhwang.zoetropixel` |
+| Work folders, window position | `%APPDATA%\io.github.juwonhwang.zoetropixel` | `~/Library/Application Support/io.github.juwonhwang.zoetropixel` |
 | Logs (**Help → Open log folder**) | `%LOCALAPPDATA%\io.github.juwonhwang.zoetropixel\logs` | `~/Library/Logs/io.github.juwonhwang.zoetropixel` |
 
-Work folders that no project uses are deleted after 30 days. If the app ends without quitting (a crash or power loss), unsaved files are offered for recovery on the next start; they are copied every 30 seconds while they have unsaved changes. Only one copy of the app runs at a time: opening a `.zpx` file while it is running opens it in the existing window.
+Work folders of assets that are not open are deleted after 30 days; opening the asset makes its folder again. Only one copy of the app runs at a time: starting it again with a folder (`zoetropixel <folder>`) opens that folder in the existing window.
 
 ## Requirements
 
@@ -116,11 +114,11 @@ The dev window and the installed app keep separate data (folders above, settings
 | | Installed app | Dev window (`npm run app`) |
 |---|---|---|
 | App identifier | `io.github.juwonhwang.zoetropixel` | `io.github.juwonhwang.zoetropixel.dev` |
-| Default project folder | `Documents/ZoetroPixel` | `Documents/ZoetroPixel Dev` |
+| Studio asset library | `Documents/ZoetroPixel` | `Documents/ZoetroPixel Dev` |
 
 The dev identity comes from `src-tauri/tauri.dev.conf.json`, which `npm run app` passes to `tauri dev`. Both serve MCP from port 7319 upward, so whichever starts second takes the next free port; check the **MCP** button for the actual URL.
 
-Project files carry a format version (`FORMAT_VERSION` in `src/app/files.js`). When the saved shape changes, bump it and add a step to `migrate()`; the app refuses files from a newer version instead of dropping what it doesn't understand.
+Project and asset files carry a format version (`VERSION` in `engine/src/folder.rs`). The app has not been released, so a changed shape bumps the version and older files are refused, not converted.
 
 ## Choosing the agent and image engine
 
@@ -151,17 +149,25 @@ claude mcp add --transport http zoetropixel http://127.0.0.1:7319/mcp
 url = "http://127.0.0.1:7319/mcp"
 ```
 
-Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `dialog`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions; it can first select or open a node of the board (`node`, `open`), switch the stage, or switch the right tab. The `act` actions `plan`, `refs.add` and `image.add` make a plan, add reference images, and add the user's own image as a candidate. `dialog` reads the open dialog (such as the crash-recovery question) and presses one of its buttons. The `act` action `sprite.redraw` draws a new version from the current model without the agent; `sprite.make` runs the agent when animations are missing. An action that isn't possible in the current step is rejected with the reason.
+Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `dialog`. `window` returns a screenshot of the app window (macOS only for now) with the size and position of the main layout regions; it can first select or open a node of the board (`node`, `open`), switch the stage, or switch the right tab. The `act` actions `plan`, `refs.add` and `image.add` make a plan, add reference images, and add the user's own image as a candidate. `dialog` reads the open dialog and presses one of its buttons. `docs` opens a project folder (`op: "project"`), lists and opens its assets, and starts new ones. The `act` action `sprite.redraw` draws a new version from the current model without the agent; `sprite.make` runs the agent when animations are missing. An action that isn't possible in the current step is rejected with the reason.
 
-## Project files (`.zpx`)
+## Project folders
 
-A `.zpx` file is a single JSON document with these fields:
+```
+<project>/
+  zpx.project.json           { format: "zoetropixel-project", version, name, defaults, export }
+  <any folders>/<asset>/     an asset is a folder that holds pipeline.json
+    pipeline.json            { format: "zoetropixel-asset", version, doc, images, engine }
+    <asset>.zpa.json         the engine asset (absent before the model stage)
+    refs/                    reference images, candidates, your own images
+    versions/v<n>/           asset.zpa.json the version was rendered from, sheet.png, sheet.albedo.png, sheet.normal.png
+```
 
-- `format: "zoetropixel"`, `version`, `savedAt`
-- `doc`: brief, palette, camera, height, directions, animations, candidates, concept, model source, versions, and chat
-- `assets`: the images the document uses, stored as PNG data URLs with sheet metadata
+- `doc`: the request, settings, plan, chat and version list of the asset.
+- `images`: image key → `{ file, meta }` (sheet metadata: frame size, tags, frame times).
+- `engine`: the engine pipeline (request, sheet settings, checks, versions) without the asset and its snapshots, which have their own files.
 
-The default folder is `Documents/ZoetroPixel`. Saving writes a temporary file next to the target and then swaps it in.
+Files are written next to their target and swapped in. Version folders that no version uses any more are removed. The layout is implemented in `engine/src/folder.rs`.
 
 ## Credits
 

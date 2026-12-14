@@ -1,129 +1,96 @@
-// Project files: doc state, opening, recent files, file list
+// Project folder and its assets: opening a folder as the project, opening an asset as a tab, writing every asset
+// to its folder shortly after it changes. The folder layout is engine/src/folder.rs; an asset folder holds
+// pipeline.json (the doc below, the image list and the engine pipeline), the engine asset and plain image files.
 import * as io from "./io.js";
-import { $, ASSETS, HOME_DIR, S, addAsset, doc } from "./state.js";
-import { adoptVersions, stopJob } from "./flow.js";
-import { closeProject, openProject, sheetAgain, watchProjects } from "./project.js";
-import { closeProjectAsset } from "./studio.js";
+import { invoke } from "@tauri-apps/api/core";
+import { $, ASSETS, S, addAsset, assetKeys, doc } from "./state.js";
+import { adoptVersions, stopJob, bytesToUrl } from "./flow.js";
+import { closeProject, deriveModel, openProject, sheetAgain, watchProjects } from "./project.js";
+import { closeProjectAsset, flushProjectEdits } from "./studio.js";
 import { renderAll } from "./view.js";
 import { GLIGHT } from "./render-panel.js";
 import { closeMenu, confirmBox, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
-// ---------- Files · docs ----------
-// .zpx: a single JSON holding doc (brief, settings, versions, chat) and the images it uses (data URLs)
-export const FORMAT = "zoetropixel";
-// Bump when the saved shape changes, and add a step to migrate() so older files still open.
-// A file from a newer app is refused instead of opened, so saving it here can't drop fields this version doesn't know
-// 2: version sheets wrap into rows (meta.cols, see sheet.js). Version 1 sheets are one row, which no cols already means
-// 5: the engine pipeline. doc.method may be "engine", and the top-level `engine` section (written and read by Rust,
-// engine/src/zpx.rs) holds the asset, the request, the sheet settings and the versions' asset snapshots
-// 6: the engine is the only 3D method. Files made with the voxel or mesh method become engine projects (engine/src/zpx.rs
-// migrate does the same conversion)
-export const FORMAT_VERSION = 6;
-// Settings of the earlier methods that the engine does not use
-const OLD_FIELDS = ["modelSrc", "model", "fitHeight", "fitCells", "renderer", "renderOpt", "light", "cell"];
-export function migrate(x) {
-	// 3: the 3D method. Earlier files all hold a voxel model. An older app must not open a mesh file, whose model.mjs
-	// it would build as voxels, so files saved from 3 on are refused there
-	if ((x.version ?? 1) < 3) {
-		x.doc.method ??= "voxel";
-		x.version = 3;
-	}
-	// 4: reference images (refs), the user's own images among the candidates (mine), the plan and where settings came from (src).
-	// Nothing to convert; an older app would drop these fields on save, so it must not open these files
-	if (x.version < 4) x.version = 4;
-	// 5: nothing to convert
-	if (x.version < 5) x.version = 5;
-	// 6: a voxel or mesh project becomes an engine project that stands before the model step. The prompt, the images,
-	// the chosen candidate, the settings and every version with its sheet images stay; the model source is dropped.
-	// Start then builds the engine asset from the chosen candidate
-	if (x.version < 6) {
-		const d = x.doc;
-		const old = d.method !== "engine";
-		for (const k of OLD_FIELDS) delete d[k];
-		if (old) {
-			d.method = "engine";
-			d.voxel = false;
-			d.loops ??= {};
-			// The agent session followed the instructions of the earlier method
-			delete d.agentSession;
-			if (d.src) delete d.src.method;
-			const cands = d.cands ?? [];
-			d.phase = cands.length ? "pick" : null;
-			d.candSel = cands.includes(d.concept) ? d.concept : (cands[0] ?? null);
-			// The settings of the file are kept as they are: Start does not run a plan over them
-			d.plan ??= { at: x.savedAt ?? Date.now(), quotes: [] };
-			// The versions of the file have no record in Rust. New versions are numbered after them, so no sheet key is used twice
-			const last = Math.max(d.verSeq ?? 0, ...(d.versions ?? []).map((v) => v.n ?? 0));
-			x.engine = { ver_seq: last };
-			const thread = (d.thread ??= []);
-			thread.push({ id: (thread.at(-1)?.id ?? 0) + 1, at: Date.now(), who: "system", text: t(METHOD_REMOVED) });
-			// For the tab that opens this file (not saved)
-			x.methodRemoved = true;
-		}
-		x.version = 6;
-	}
-	return x;
-}
-const METHOD_REMOVED = "This project was made with an earlier 3D method that was removed. Its versions are kept. Press Start to build the model again with the engine.";
-export const RECENT_KEY = "zoetropixel-recent";
-export const recent = [...new Set(JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]").map(io.normPath))]; // recent file paths
-export const files = new Map(); // path → { modified, brief, savedAt, nver, src } (for the file explorer)
-export let untitled = 0;
-export let docSeq = 0;
 
-export function pushRecent(p) {
-	p = io.normPath(p);
-	const i = recent.indexOf(p);
-	if (i >= 0) recent.splice(i, 1);
-	recent.unshift(p);
-	recent.length = Math.min(recent.length, 12);
-	localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+const call = (cmd, args) => invoke(cmd, args).catch((e) => Promise.reject(e instanceof Error ? e : new Error(typeof e === "string" ? e : (e?.message ?? String(e)))));
+
+// The doc fields written to pipeline.json (everything else is state of the open tab)
+const DOC_KEEP = ["workId", "autoName", "method", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "spriteSpec", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "refs", "mine", "plan", "src", "loops", "savedAt"];
+export const docOf = (d) => Object.fromEntries(DOC_KEEP.map((k) => [k, d[k]]));
+
+// ---------- Project ----------
+export const LAST_PROJECT_KEY = "zoetropixel-project";
+export const RECENT_KEY = "zoetropixel-recent-projects";
+export const recentProjects = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]").map(io.normPath);
+function pushRecent(dir) {
+	const i = recentProjects.indexOf(dir);
+	if (i >= 0) recentProjects.splice(i, 1);
+	recentProjects.unshift(dir);
+	recentProjects.length = Math.min(recentProjects.length, 8);
+	localStorage.setItem(RECENT_KEY, JSON.stringify(recentProjects));
 }
-export function parseSprite(text, p) {
+// S.project: { dir, data (zpx.project.json), assets: [{ rel, name, modified }] } or null
+export async function openProjectFolder(dir) {
+	dir = io.normPath(dir);
+	closeMenu();
+	if (S.project?.dir === dir) return await refreshAssets(), true;
 	let x;
 	try {
-		x = JSON.parse(text);
-	} catch {
-		throw new Error(t("{path}: Not a project file (.zpx).", { path: p }));
+		x = await call("project_folder_open", { dir });
+	} catch (err) {
+		toast(t("Could not open the project: {err}", { err: err.message }));
+		return false;
 	}
-	if (x?.format !== FORMAT || !x.doc) throw new Error(t("{path}: Not a project file (.zpx).", { path: p }));
-	if ((x.version ?? 1) > FORMAT_VERSION) throw new Error(t("{path} was saved by a newer version of ZoetroPixel. Update the app to open it.", { path: p }));
-	migrate(x);
-	for (const [k, a] of Object.entries(x.assets ?? {})) addAsset(k, a.url, a.meta ?? null);
-	return x;
+	// The assets of the project that was open are written and closed first
+	if (S.project && !(await closeAll())) return false;
+	S.project = { dir, data: x.project, assets: x.assets };
+	localStorage.setItem(LAST_PROJECT_KEY, dir);
+	pushRecent(dir);
+	renderAll();
+	return true;
 }
-export function summarize(x, modified) {
-	const v = x.doc.versions?.find((k) => k.n === x.doc.current);
-	return { modified, workId: x.doc.workId ?? null, brief: x.doc.brief ?? "", savedAt: x.savedAt ?? modified, nver: x.doc.versions?.length ?? 0, src: v && ASSETS.has(v.src) ? v.src : null };
+export async function pickProjectFolder() {
+	closeMenu();
+	const dir = await io.pickFolder(S.project?.dir ?? recentProjects[0] ?? null, t("Open a project folder"));
+	if (dir) await openProjectFolder(dir);
 }
-// Re-read the project folder + recent files (changed files only)
-export let refreshing = null;
-export function refreshFiles() {
-	refreshing ??= (async () => {
-		const seen = new Set();
-		const list = HOME_DIR ? await io.listSprites(HOME_DIR).catch(() => []) : [];
-		for (const r of recent) if (!list.some((e) => e.path === r) && (await io.exists(r))) list.push({ path: r, modified: -1 });
-		for (const e of list) {
-			seen.add(e.path);
-			const old = files.get(e.path);
-			if (old && (e.modified === -1 || old.modified === e.modified)) continue;
-			try {
-				files.set(e.path, summarize(parseSprite(await io.readText(e.path), e.path), e.modified));
-			} catch {
-				files.delete(e.path);
-			}
-		}
-		for (const p of [...files.keys()]) if (!seen.has(p)) files.delete(p);
-	})().finally(() => {
-		refreshing = null;
-		renderAll();
-	});
-	return refreshing;
+export const projectName = () => S.project?.data?.name ?? "";
+let listing = null;
+export function refreshAssets() {
+	if (!S.project) return Promise.resolve();
+	const dir = S.project.dir;
+	listing ??= call("project_folder_list", { dir })
+		.then((assets) => S.project?.dir === dir && ((S.project.assets = assets), renderAll()))
+		.catch((err) => console.warn("Could not list the assets", err))
+		.finally(() => (listing = null));
+	return listing;
 }
+const absDir = (rel) => `${S.project.dir}/${rel}`;
 
+// ---------- Images ----------
+// Image key → file in the asset folder. Sheets go with their version; everything else (references, candidates,
+// own images) to refs/
+const SHEET = /:v(\d+)(:alb|:nm)?$/;
+function imageFile(key, url) {
+	const m = SHEET.exec(key);
+	if (m) return `versions/v${m[1]}/sheet${m[2] === ":alb" ? ".albedo" : m[2] === ":nm" ? ".normal" : ""}.png`;
+	const ext = /^data:image\/(jpeg|webp|gif)/.exec(url ?? "")?.[1]?.replace("jpeg", "jpg") ?? "png";
+	// keys start with the asset's work id ("<work id>:<name>"); the folder already says whose they are
+	return `refs/${key.split(":").pop().replace(/[^A-Za-z0-9_-]+/g, "_") || "image"}.${ext}`;
+}
+function urlBytes(url) {
+	const b = atob(url.slice(url.indexOf(",") + 1));
+	const out = new Uint8Array(b.length);
+	for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+	return out;
+}
+const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 
+// ---------- Assets ----------
 // Directions are a list of angles (degrees, 0 = front (down), clockwise on screen — 45 = lower left)
 export const evenAngles = (n, offset = 0) => Array.from({ length: n }, (_, i) => +(((offset + (360 / n) * i) % 360)).toFixed(1));
+export let docSeq = 0;
+let untitled = 0;
 export function newDocState(base) {
 	if (!base.angles) base.angles = evenAngles(base.dirs ?? 8, 0);
 	base.elev ??= 30;
@@ -134,62 +101,61 @@ export function newDocState(base) {
 		...base,
 	};
 }
-export async function openPath(p, { remember = true } = {}) {
-	p = io.normPath(p);
+// Opens the asset at `rel` (path from the project folder) as a tab
+export async function openAsset(rel) {
 	closeMenu();
-	const open = S.docs.find((d) => d.path === p);
-	if (open) return activate(open.id);
+	if (!S.project) return null;
+	const path = io.normPath(absDir(rel));
+	const open = S.docs.find((d) => d.path === path);
+	if (open) return activate(open.id), open;
 	let x;
 	try {
-		x = parseSprite(await io.readText(p), p);
+		x = await call("asset_open", { dir: path });
 	} catch (err) {
-		return toast(t("Could not open: {err}", { err: err.message ?? err }));
+		toast(t("Could not open: {err}", { err: err.message }));
+		return null;
 	}
-	addDoc(x, p, p.split(/[\\/]/).pop().replace(/\.zpx$/, ""));
-	if (remember) pushRecent(p);
-}
-// A parsed project file becomes an open tab
-function addDoc(x, path, name) {
-	const d = newDocState({ ...x.doc, path, name });
-	d.savedAt = x.savedAt ?? null;
-	d.workId ??= crypto.randomUUID();
-	// A copy of a file that is open has the same work id: the copy gets its own, so the two projects stay apart in Rust
-	if (S.docs.some((o) => o.workId === d.workId)) d.workId = crypto.randomUUID();
+	// The images the folder names; one that is missing is drawn again below (sheets) or left out
+	const files = {};
+	for (const [key, im] of Object.entries(x.images ?? {})) {
+		files[key] = im.file;
+		if (ASSETS.has(key)) continue;
+		try {
+			const ext = im.file.split(".").pop().toLowerCase();
+			addAsset(key, await bytesToUrl(await io.readBytes(`${path}/${im.file}`), MIME[ext] ?? "image/png"), im.meta ?? x.images[key.replace(/:(alb|nm)$/, "")]?.meta ?? null);
+		} catch {
+			delete files[key];
+		}
+	}
+	const d = newDocState({ ...x.doc, workId: x.id, path, rel, name: rel.split("/").pop() });
 	d.loops ??= {};
+	d._files = files;
+	d.eng = x.summary;
+	deriveModel(d);
 	watchProjects();
-	openProject(d, x.engine ?? null)
-		// A version whose sheet image is not in the file is drawn again from its asset snapshot. A version made with an
-		// earlier 3D method has no snapshot: it is left as it is
-		.then(() => Promise.all(d.versions.filter((v) => !ASSETS.has(v.src) && hasSnapshot(d, v.n)).map((v) => sheetAgain(d, v.n).catch(() => {}))))
+	// A version whose sheet image is missing is drawn again from its asset snapshot
+	Promise.all(d.versions.filter((v) => !ASSETS.has(v.src) && hasSnapshot(d, v.n)).map((v) => sheetAgain(d, v.n).catch(() => {})))
 		.then(() => adoptVersions(d))
 		.then(renderAll)
 		.catch((err) => toast(t("Could not read the engine asset of the project: {err}", { err: err.message ?? err })));
-	if (x.methodRemoved) toast(t(METHOD_REMOVED));
-	// An untouched blank new file is replaced by the opened file
+	// An untouched blank new asset is replaced by the opened one
 	const cur = doc();
 	if (cur && pristine(cur)) S.docs.splice(S.docs.indexOf(cur), 1);
 	S.docs.push(d);
 	activate(d.id);
 	return d;
 }
-// Does Rust hold version n (its asset snapshot and sheet settings)? False for a version made with an earlier 3D method
+// Does Rust hold version n (its asset snapshot and sheet settings)?
 export const hasSnapshot = (d, n) => !!d.eng?.versions?.some((v) => v.n === n);
-// An autosaved copy from a session that ended without quitting: open it as unsaved changes to its file (or as a new file)
-export function openRecovered(x) {
-	const r = x.recovery ?? {};
-	if (!r.path) untitled++;
-	const d = addDoc(x, r.path ?? null, r.path ? r.path.split("/").pop().replace(/\.zpx$/, "") : r.name || t("Untitled {n}", { n: untitled }));
-	touch(d);
-	return d;
-}
 export const pristine = (d) => !d.created && !d.thread.length && !d.path && !d.refs?.length;
-// blank: hidden empty file kept when all tabs are closed. Only the input box shows; sending a message makes it a normal file via claimBlank
+// blank: hidden empty asset kept when all tabs are closed. Only the input box shows; sending a message makes it a normal asset via claimBlank
 export function newDoc({ blank = false } = {}) {
 	closeMenu();
 	for (const x of S.docs.filter((x) => x.blank)) S.docs.splice(S.docs.indexOf(x), 1);
 	if (!blank) untitled++;
 	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
 	d.blank = blank;
+	d._files = {};
 	watchProjects();
 	openProject(d).catch((err) => console.error("Could not register the project", err));
 	S.docs.push(d);
@@ -206,45 +172,134 @@ export function activate(id) {
 	S.active = id;
 	renderAll();
 }
-// A closed tab: its project leaves Rust and the studio, so opening the file again reads the file
+// A closed tab: its project leaves Rust and the studio, so opening the asset again reads its folder
 export function dropProject(d) {
 	if (!d.workId) return;
 	closeProjectAsset(d.workId);
 	closeProject(d);
 }
-export const fileName = (d) => (d.path ? d.path.split("/").pop() : d.name);
+export const fileName = (d) => d.name;
 export const curVer = (d) => d.versions.find((v) => v.n === (d.viewing ?? d.current)) ?? null;
 export const prevVer = (d) => {
 	const c = curVer(d);
 	return c ? d.versions.filter((v) => v.n < c.n).at(-1) ?? null : null;
 };
-// Every change: dirty counts unsaved changes (saving subtracts), rev only goes up (autosave compares it)
+
+// ---------- Writing ----------
+// Every change: dirty counts changes not yet written (writing subtracts), rev only goes up. The asset is written
+// shortly after its last change
+const WRITE_DELAY_MS = 800;
 export function touch(d) {
 	d.dirty++;
 	d.rev = (d.rev ?? 0) + 1;
+	clearTimeout(d._saveTimer);
+	d._saveTimer = setTimeout(() => saveDoc(d).catch(() => {}), WRITE_DELAY_MS);
+}
+// An asset gets its folder once it has a name of its own (the agent titles it from the request) or something was made
+// (`force`: closing or quitting, when whatever was made must not be lost)
+const ready = (d, force = false) => !!S.project && !d.blank && !pristine(d) && (force || d.path || d.autoName || d.versions.length);
+const folderName = (s) => s.replace(/[\\/:*?"<>|\r\n.]+/g, " ").trim().replace(/\s+/g, "_") || "asset";
+async function claimFolder(d) {
+	const taken = new Set([...S.project.assets.map((a) => a.rel.toLowerCase()), ...S.docs.filter((x) => x.rel).map((x) => x.rel.toLowerCase())]);
+	const base = folderName(d.autoName && d.name === d.autoName ? d.name : d.name || "asset");
+	let rel = base;
+	for (let n = 2; taken.has(rel.toLowerCase()) || (await io.exists(absDir(rel))); n++) rel = `${base}-${n}`;
+	d.rel = rel;
+	d.path = io.normPath(absDir(rel));
+	d.name = rel;
+}
+// Writes the asset now (one write at a time per asset; a change made meanwhile writes again after it)
+export function saveDoc(d, { force = false } = {}) {
+	clearTimeout(d._saveTimer);
+	if (!ready(d, force)) return Promise.resolve(false);
+	if (d._saving) return (d._again = true), d._saving;
+	d._saving = (async () => {
+		try {
+			// Edits still pending in the studio are part of the asset
+			if (!(await flushProjectEdits(d.workId))) throw new Error(t("The asset has an edit in the studio that is not valid yet. Correct it in the studio."));
+			const fresh = !d.path;
+			if (fresh) await claimFolder(d);
+			const was = d.dirty;
+			const images = {};
+			const files = (d._files ??= {});
+			for (const key of assetKeys(d)) {
+				const a = ASSETS.get(key);
+				if (!a) continue;
+				const file = files[key] ?? imageFile(key, a.url);
+				if (!files[key]) await io.writeBytes(`${d.path}/${file}`, urlBytes(a.url)), (files[key] = file);
+				// the albedo and normal sheets have the layout of the color sheet: their meta is not repeated
+				const base = /:(alb|nm)$/.test(key) ? ASSETS.get(key.replace(/:(alb|nm)$/, ""))?.meta : null;
+				const same = !!base && (base === a.meta || JSON.stringify(base) === JSON.stringify(a.meta));
+				images[key] = { file, ...(a.meta && !same ? { meta: a.meta } : {}) };
+			}
+			d.savedAt = Date.now();
+			await call("asset_write", { id: d.workId, dir: d.path, doc: docOf(d), images });
+			d.dirty = Math.max(0, d.dirty - was);
+			if (fresh) refreshAssets();
+			renderAll();
+			return true;
+		} catch (err) {
+			toast(t("Could not save {file}: {err}", { file: fileName(d), err: err.message ?? err }));
+			throw err;
+		} finally {
+			d._saving = null;
+			if (d._again) (d._again = false), saveDoc(d).catch(() => {});
+		}
+	})();
+	return d._saving;
+}
+// Writes every open asset that has changes; false when one could not be written
+export async function saveAll({ force = false } = {}) {
+	let ok = true;
+	for (const d of [...S.docs]) {
+		if (!d.dirty && !d._saving) continue;
+		await saveDoc(d, { force }).catch(() => (ok = false));
+		await d._saving?.catch(() => (ok = false));
+	}
+	return ok;
+}
+// Closes every tab (writing them first). False when the user kept a tab open
+export async function closeAll() {
+	const { closeDoc } = await import("./main.js");
+	S.closingAll = true;
+	try {
+		for (const d of [...S.docs]) {
+			if (d.blank) {
+				S.docs.splice(S.docs.indexOf(d), 1);
+				dropProject(d);
+				continue;
+			}
+			const before = S.docs.length;
+			await closeDoc(d);
+			if (S.docs.length === before) return false;
+		}
+		S.active = null;
+		return true;
+	} finally {
+		S.closingAll = false;
+	}
 }
 
-// Move a saved project file to Trash. Closes its tab if open (stopping any running job)
-export async function trashSprite(p) {
-	const d = S.docs.find((x) => x.path === p);
-	const name = p.split("/").pop();
-	const sub = d?.job ? t("The agent is working on this file. Moving it to Trash stops the job and closes the tab.") : d ? t("The open tab also closes. Unsaved changes are lost. You can restore the file from Trash.") : t("You can restore the file from Trash.");
-	if (!(await confirmBox(t("Move {file} to Trash?", { file: name }), sub, t("Move to Trash"), true))) return;
-	try {
-		await io.trashFile(p);
-	} catch (err) {
-		return toast(t("Could not move to Trash: {err}", { err: err.message ?? err }));
-	}
+// Move an asset folder to Trash. Closes its tab if open (stopping any running job)
+export async function trashAsset(rel) {
+	const path = io.normPath(absDir(rel));
+	const d = S.docs.find((x) => x.path === path);
+	const sub = d?.job ? t("The agent is working on this asset. Moving it to Trash stops the job and closes the tab.") : t("The whole folder goes, with its images and versions. You can restore it from Trash.");
+	if (!(await confirmBox(t("Move {file} to Trash?", { file: rel }), sub, t("Move to Trash"), true))) return;
 	if (d) {
 		if (d.job) stopJob(d);
+		clearTimeout(d._saveTimer);
+		await d._saving?.catch(() => {});
 		dropProject(d);
 		const i = S.docs.indexOf(d);
 		S.docs.splice(i, 1);
 		if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;
 	}
-	const i = recent.indexOf(p);
-	if (i >= 0) recent.splice(i, 1), localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-	files.delete(p);
-	toast(t("Moved to Trash: {file}", { file: name }));
-	refreshFiles();
+	try {
+		await io.trashFile(path);
+	} catch (err) {
+		return toast(t("Could not move to Trash: {err}", { err: err.message ?? err }));
+	}
+	toast(t("Moved to Trash: {file}", { file: rel }));
+	refreshAssets();
 }

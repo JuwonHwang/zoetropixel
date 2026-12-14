@@ -1,4 +1,4 @@
-// Sprite-making app — starts with a chat; you work through tool panels the agent opens in it. Save and export files work like Photoshop.
+// Sprite-making app — starts with a chat; you work through tool panels the agent opens in it. A project is a folder; each asset is a folder in it, written as it changes.
 // This file: dialogs · menus · toasts · keys · playback · startup
 import "./log.js";
 import "./app.css";
@@ -11,17 +11,15 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
-import { FORMAT, FORMAT_VERSION, curVer, dropProject, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
-import { saveProject } from "./project.js";
+import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, STAGES, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
+import { LAST_PROJECT_KEY, curVer, dropProject, pristine, fileName, newDoc, openProjectFolder, pickProjectFolder, recentProjects, refreshAssets, saveAll, saveDoc, touch } from "./files.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } from "./flow.js";
 import { gameLight } from "./render-panel.js";
-import { forgetRecovery, recoverSession, recoveryIdle, startAutosave } from "./recovery.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
 import { closeNode, initBoardDrop } from "./graph.js";
 import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
-import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll, flushProjectEdits } from "./studio.js";
+import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll } from "./studio.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -66,66 +64,15 @@ export function dialog({ title, sub, body = [], buttons, wide = false, onEnter }
 }
 export const confirmBox = (title, sub, ok, danger = false) => dialog({ title, sub, buttons: [{ label: t("Cancel"), value: false }, { label: ok, value: true, primary: true, danger }] });
 
-// Open: native file dialog
-export async function openFile() {
-	closeMenu();
-	const p = await io.pickOpen(HOME_DIR);
-	if (p) openPath(p);
-}
-
-// Save
-// extra: more top-level fields (recovery copies note which file they belong to)
-export function snapshot(d, extra = {}) {
-	const keep = ["workId", "autoName", "method", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "spriteSpec", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "refs", "mine", "plan", "src", "loops"];
-	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
-	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
-}
-// Writes a project file: edits still pending in the studio are committed first, then Rust writes the board's
-// snapshot together with the project's engine section. Every save goes through here (menu, autosave copy, MCP)
-export async function writeProject(d, path, text) {
-	if (!(await flushProjectEdits(d.workId))) throw new Error(t("The asset has an edit in the studio that is not valid yet. Correct it in the studio, then save."));
-	await saveProject(d, path, text);
-}
-export async function save(d, as = false) {
-	closeMenu();
-	if (!d || pristine(d)) return false;
-	let path = d.path;
-	if (!path || as) {
-		path = await io.pickSave(`${d.path ? d.path.slice(0, d.path.lastIndexOf("/")) : HOME_DIR}/${d.path ? d.name : suggestName(d)}.zpx`, as ? t("Save as") : t("Save"));
-		if (!path) return false;
-		const other = S.docs.find((x) => x !== d && x.path === path);
-		if (other) return toast(t("{path} is open in another tab. Close that tab, then save.", { path })), false;
-	}
-	const at = Date.now();
-	const was = d.dirty;
-	try {
-		await writeProject(d, path, snapshot({ ...d, savedAt: at }));
-	} catch (err) {
-		toast(t("Could not save: {err}", { err: err.message ?? err }));
-		return false;
-	}
-	d.path = path;
-	d.name = path.split("/").pop().replace(/\.zpx$/, "");
-	d.savedAt = at;
-	// Changes made while saving stay marked unsaved
-	d.dirty = Math.max(0, d.dirty - was);
-	if (!d.dirty) forgetRecovery(d);
-	pushRecent(path);
-	refreshFiles();
-	renderAll();
-	toast(t("Saved: {path}", { path }));
-	return true;
-}
-// Example buttons send text in the UI language, so match translated briefs too
-// Unsaved files suggest their temporary title (from the description); untouched ones "untitled"
-export const suggestName = (d) => (d.autoName && d.name === d.autoName ? d.name : "untitled");
+// Save: assets are written shortly after every change; this writes the asset now
+export const save = (d) => (closeMenu(), d ? saveDoc(d, { force: true }).catch(() => false) : Promise.resolve(false));
 // Suggested export names: file name · version · version name · single anim. Godot convention is snake_case file names, so lowercase
 const fileSafe = (s, engine) => {
 	const x = s.trim().replace(/[\\/:*?"<>|.]+/g, "").replace(/\s+/g, "_");
 	return engine === "godot" ? x.toLowerCase().replace(/-+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") : x;
 };
 export function exportNames(d, e) {
-	const base = d.path ? d.name : suggestName(d);
+	const base = d.name;
 	const v = d.versions.find((x) => x.n === e.ver);
 	const list = [base, `${base}_v${e.ver}`];
 	if (v?.name) list.push(`${base}_${v.name}`);
@@ -242,17 +189,14 @@ export async function closeDoc(d) {
 		if (!ok) return;
 		stopJob(d);
 	}
-	// Edits still pending in the studio belong to this file: they are committed before the unsaved check
-	await flushProjectEdits(d.workId);
-	if (d.dirty) {
-		const v = await dialog({ title: t("Save {file}?", { file: fileName(d) }), sub: d.path ? t("If you do not save, changes since the last save (versions and chat) are lost.") : t("If you do not save, all image candidates, versions, and chat are lost. Files exported to the game folder are kept."), buttons: [{ label: t("Don't save"), value: "drop", danger: true, left: true }, { label: t("Cancel"), value: null }, { label: t("Save…"), value: "save", primary: true }] });
-		if (!v) return;
-		if (v === "save" && !(await save(d))) return;
+	// Whatever was made is written to the asset's folder before the tab goes
+	if (!pristine(d) && !(await save(d)) && d.dirty) {
+		const ok = await confirmBox(t("{file} could not be saved", { file: fileName(d) }), S.project ? t("Closing the tab loses the changes that were not written.") : t("No project folder is open, so this asset has nowhere to be saved."), t("Close without saving"), true);
+		if (!ok) return;
 	}
 	const i = S.docs.indexOf(d);
 	S.docs.splice(i, 1);
 	dropProject(d);
-	await forgetRecovery(d);
 	if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;
 	renderAll();
 }
@@ -286,8 +230,6 @@ export async function quit() {
 		if (v === "save" && !(await studioSaveAll())) return renderAll();
 	}
 	S.quit = true;
-	// An autosave pass that was writing a closed file's copy removes it when it ends (see recovery.js)
-	await recoveryIdle();
 	await io.win.destroy();
 }
 
@@ -298,7 +240,7 @@ export function MENUS() {
 function boardMenus() {
 	const d = doc();
 	return [
-		{ name: t("File"), items: [[t("New"), `${MOD}N`, newDoc], [t("Open…"), `${MOD}O`, openFile], ...(recent.length ? [["-"], ...recent.slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split(/[\\/]/).pop() }), "", () => openPath(p)])] : []), ["-"], [t("Save"), `${MOD}S`, () => save(d), !d || d.blank], [t("Save as…"), `⇧${MOD}S`, () => save(d, true), !d || d.blank], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
+		{ name: t("File"), items: [[t("New asset"), `${MOD}N`, newDoc, !S.project], [t("Open project folder…"), `${MOD}O`, pickProjectFolder], ...(recentProjects.filter((p) => p !== S.project?.dir).length ? [["-"], ...recentProjects.filter((p) => p !== S.project?.dir).slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split("/").pop() }), "", () => openProjectFolder(p)])] : []), ["-"], [t("Save now"), `${MOD}S`, () => save(d), !d || d.blank || !S.project], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
 		{ name: t("Edit"), edit: true, items: [[t("Clear all marks"), "", () => d && ((d.marks = []), renderAll()), !d?.marks.length], [t("Stop agent task"), "", () => stopJob(d), !d?.job]] },
 		{ name: t("View"), items: [[t("Engine studio"), "", openStudio], ["-"], [S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
@@ -326,7 +268,7 @@ export function closeMenu(redraw = true) {
 	if (redraw) for (const b of document.querySelectorAll(".menu-btn")) b.setAttribute("aria-expanded", "false");
 }
 export function showKeys() {
-	const rows = [[`${MOD}N`, t("New")], [`${MOD}O`, t("Open")], [`${MOD}S`, t("Save")], [`⇧${MOD}S`, t("Save as")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · 3D model · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
+	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · 3D model · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
 	dialog({ title: t("Keyboard shortcuts"), body: [h("table", { className: "keys" }, ...rows.map(([k, what]) => h("tr", {}, h("td", {}, kbd(k)), h("td", {}, what))))], buttons: [{ label: t("Close"), value: null, primary: true }] });
 }
 
@@ -352,10 +294,10 @@ addEventListener("keydown", (e) => {
 	if (IS_MAC && mod && "seonwqb0=+-".includes(k)) return;
 	// In the studio the board's own shortcuts (close file, explorer, board zoom) do nothing; quitting still works
 	if (S.studio && mod && k !== "q") return;
-	if (mod && k === "s") return e.preventDefault(), save(d, e.shiftKey);
+	if (mod && k === "s") return e.preventDefault(), save(d);
 	if (mod && k === "e") return e.preventDefault(), openExport(d);
-	if (mod && k === "o") return e.preventDefault(), openFile();
-	if (mod && k === "n") return e.preventDefault(), newDoc();
+	if (mod && k === "o") return e.preventDefault(), pickProjectFolder();
+	if (mod && k === "n") return e.preventDefault(), S.project && newDoc();
 	if (mod && k === "w") return e.preventDefault(), closeDoc(d);
 	if (mod && k === "q") return e.preventDefault(), quit();
 	if (mod && k === "b" && d) return e.preventDefault(), toggleExplorer();
@@ -417,7 +359,7 @@ onLang(() => (closeMenu(), staticLabels(), renderAll()));
 // Install check: at startup and when the window regains focus (picks up installs done outside the app)
 const recheck = () => checkInstalled().then((changed) => changed && renderAll());
 recheck();
-addEventListener("focus", () => (refreshFiles(), recheck()));
+addEventListener("focus", () => (refreshAssets(), recheck()));
 
 // ---------- Playback ----------
 export let last = 0;
@@ -452,49 +394,44 @@ addEventListener("dragstart", (e) => {
 });
 addEventListener("contextmenu", (e) => !e.target.closest("input, textarea") && e.preventDefault());
 // Work folders (<app data>/work/<id>) pile up: one per file the agent ever ran on, saved or not.
-// Keep those of open files and of files in the project folder · recent files; delete the rest after 30 days untouched.
-// A project file opened later from elsewhere gets its folder back: workDir rewrites the tools and restores images from the file
+// Keep those of open assets; delete the rest after 30 days untouched. An asset opened later gets its folder back:
+// workDir rewrites the tools and restores images from the asset
 const WORK_MAX_AGE_DAYS = 30;
 async function pruneWork(alsoKeep = []) {
-	const keep = [...S.docs.map((d) => d.workId), ...[...files.values()].map((f) => f.workId), ...alsoKeep].filter(Boolean);
+	const keep = [...S.docs.map((d) => d.workId), ...alsoKeep].filter(Boolean);
 	try {
 		await io.pruneWork(keep, WORK_MAX_AGE_DAYS);
 	} catch (err) {
 		console.error("Could not clean up work folders", err);
 	}
 }
-// Startup: read the project folder, then open a blank new file
+// Startup: open the project folder that was open last
 (async () => {
 	info(`UI started (${navigator.userAgent})`);
 	// The app opens where it was left: the engine studio (also on the first run) or the pipeline board
 	S.studio = localStorage.getItem("zoetropixel-mode") !== "board";
-	setHomeDir(await io.homeDir());
 	renderAll();
-	// Files from double-click · Open With · a second launch: those that came before the page was ready, then each new batch
+	const last = localStorage.getItem(LAST_PROJECT_KEY);
+	if (last && (await io.exists(`${last}/zpx.project.json`))) await openProjectFolder(last);
+	// A project folder from the command line, the Dock or a second launch: those that came before the page was ready, then each new batch
 	const openAsked = async () => {
-		for (const p of await io.takeOpens()) await openPath(p);
+		for (const p of await io.takeOpens()) await openProjectFolder(p);
 	};
 	listen("open-files", openAsked);
 	openAsked();
-	// Clean up work folders only once every file that may need one is known (including copies the user chose to restore later)
-	Promise.all([refreshFiles(), recoverSession().catch((err) => (console.error("Crash recovery failed", err), []))]).then(([, kept]) => pruneWork(kept));
-	startAutosave();
+	pruneWork();
 	initBoardDrop();
 	await startMcp();
 	renderAll();
 })();
 
-// Dev-only test helpers: save/open without dialogs (editing main.js reloads the page and loses the doc)
+// Dev-only test helpers: open a project and an asset without dialogs
 if (import.meta.env.DEV)
 	window.__studio = {
 		engine: () => import("./studio.js"),
-		saveTo: async (p) => {
-			const d = doc();
-			await writeProject(d, p, snapshot({ ...d, savedAt: Date.now() }));
-			return p;
-		},
-		// Not added to recent files (keeps test files out of the file list)
-		open: (p) => openPath(p, { remember: false }),
+		project: (dir) => openProjectFolder(dir),
+		open: (rel) => import("./files.js").then((f) => f.openAsset(rel)),
+		save: () => saveAll({ force: true }),
 	};
 for (const k of Object.keys(SIZES)) if (sizeOf(k)) setSize(k, sizeOf(k), false);
 mountChat(chatEl, chatHost);

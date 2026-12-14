@@ -535,3 +535,13 @@ button.gn-add.sel { border-color: var(--accent); color: var(--text); }
 
 /* ---------- Engine studio ---------- */
 /* The engine studio has its own stylesheet: src/app/studio/studio.css */
+
+/* ---- No project folder open ---- */
+.welcome { display: grid; place-items: center; min-height: 0; height: 100%; background: var(--bg); }
+.welcome-box { width: min(560px, 90vw); display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.welcome-box h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.welcome-box p { margin: 0 0 6px; line-height: 1.6; }
+.welcome-recent { width: 100%; display: flex; flex-direction: column; gap: 2px; margin-top: 14px; }
+.welcome-recent h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.welcome-recent button { justify-content: flex-start; height: auto; padding: 6px 8px; gap: 8px; }
+.welcome-recent button small { margin-left: auto; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }

@@ -2,7 +2,7 @@
 // The asset documents in tests/fixtures/engine stand for what the agent writes after each stage.
 use serde_json::{json, Value};
 use zpx_engine::project::*;
-use zpx_engine::{sheet, zpx};
+use zpx_engine::{folder, sheet};
 
 fn fx(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(format!("{}/../tests/fixtures/engine/{name}.zpa.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()
@@ -266,6 +266,12 @@ fn bad_input_is_refused_before_any_work() {
     assert!(e.start(&Ask::Fix { scope: None }).is_err());
 }
 
+fn temp(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("zpx-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
 #[test]
 fn save_reopen_and_export_keep_the_edit() {
     let mut e = built();
@@ -276,17 +282,27 @@ fn save_reopen_and_export_keep_the_edit() {
     e.edit(&edited, Some(&base)).unwrap();
     assert_eq!(e.summary()["pending"]["asset"], json!(true));
     let (v2, sh2) = render(&mut e, "studio edit");
-    // the board's part of the file, as the app writes it
-    let board = json!({ "format": "zoetropixel", "version": 4, "savedAt": 5, "doc": { "method": "engine", "brief": e.request.prompt, "versions": [{ "n": 1 }, { "n": 2 }] }, "assets": { "w:c1-1": { "url": "data:image/png;base64,AAAA" } } }).to_string();
-    let text = zpx::compose(&board, Some(&e)).unwrap();
-    // the file is self-contained: opening the text from any path gives the same project
-    let x = zpx::parse(&text, "/elsewhere/frog.zpx").unwrap();
-    assert_eq!(x["version"], 6);
-    let mut again = zpx::engine(&x).unwrap().unwrap();
+    // the asset folder, as the app writes it: the board's doc and images, the engine asset, the versions' assets
+    let root = temp("reopen");
+    let dir = root.join("characters").join("frog");
+    let doc = json!({ "brief": e.request.prompt, "versions": [{ "n": 1 }, { "n": 2 }] });
+    let images = json!({ "w:c1-1": { "file": "refs/w_c1-1.png" } });
+    folder::write_asset(&dir, &doc, &images, &e).unwrap();
+    assert!(dir.join("frog.zpa.json").is_file());
+    assert!(dir.join("versions/v1/asset.zpa.json").is_file() && dir.join("versions/v2/asset.zpa.json").is_file());
+    let pipeline: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(folder::ASSET_FILE)).unwrap()).unwrap();
+    assert!(pipeline["engine"].get("asset").is_none() && pipeline["engine"].get("snapshots").is_none(), "the asset and the snapshots have their own files");
+    // the folder is found as an asset of the project, wherever the project is
+    folder::open_project(&root).unwrap();
+    let list = folder::list_assets(&root);
+    assert_eq!(list.iter().map(|a| a.rel.as_str()).collect::<Vec<_>>(), vec!["characters/frog"]);
+    let back = folder::read_asset(&dir).unwrap();
+    assert_eq!((back.doc, back.images), (doc, images));
+    let mut again = back.engine;
     assert_eq!(again.asset, e.asset);
     assert_eq!(again.versions, e.versions);
+    assert_eq!(again.snapshots, e.snapshots);
     assert_eq!(again.request.concept.as_deref(), Some("w:c1-1"));
-    assert!(x["assets"].get(again.request.concept.as_ref().unwrap()).is_some());
     assert_eq!(again.asset.as_ref().unwrap()["clips"]["jump"]["keys"][4]["pose"]["root"]["stretch"], json!(0.6));
     // the reopened project renders the same sheet for the version
     let (asset, s, v) = again.version_input(2).unwrap();
@@ -308,70 +324,52 @@ fn save_reopen_and_export_keep_the_edit() {
     // dropping a version frees its snapshot
     again.drop_version(1);
     assert_eq!(again.snapshots.len(), 1);
+    // a dropped version leaves the folder with its images
+    folder::write_asset(&dir, &json!({ "versions": [{ "n": 2 }] }), &json!({}), &again).unwrap();
+    assert!(!dir.join("versions/v1").exists() && dir.join("versions/v2").exists());
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn older_project_files_become_engine_projects() {
-    // a mesh project of format 5: it becomes an engine project that stands before the model step
-    let v5 = json!({ "format": "zoetropixel", "version": 5, "savedAt": 7, "doc": {
-        "method": "mesh", "modelSrc": "export default function build(k) {}", "model": { "parts": [] }, "fitHeight": 32, "fitCells": 64, "cell": { "w": 40, "h": 40 }, "renderer": "app", "renderOpt": {}, "light": [0, 0, 1],
-        "voxel": true, "phase": "sprite", "agentSession": "s1", "src": { "method": "plan", "height": "user" },
-        "prompt": "a slime", "style": "pixel", "height": 32, "elev": 30, "angles": [0, 90], "anims": ["walk"], "frames": { "fps": 8, "per": {} }, "palette": { "id": "p", "colors": ["#000000"] },
-        "cands": [0, 1, 2], "concept": 1, "mine": [2], "verSeq": 3, "versions": [{ "n": 1, "src": "w:v1" }, { "n": 3, "src": "w:v3" }], "current": 3 },
-        "assets": { "w:v1": { "url": "data:x", "meta": { "w": 8, "h": 8, "frames": 1 } }, "w:v3": { "url": "data:y", "meta": { "w": 8, "h": 8, "frames": 1 } } } });
-    let x = zpx::parse(&v5.to_string(), "a.zpx").unwrap();
-    assert_eq!(x["version"], 6);
-    let d = &x["doc"];
-    assert_eq!(d["method"], "engine");
-    for k in ["modelSrc", "model", "fitHeight", "fitCells", "cell", "renderer", "renderOpt", "light", "agentSession"] {
-        assert!(d.get(k).is_none(), "{k} is dropped");
+fn project_folders_and_their_files() {
+    let root = temp("project");
+    std::fs::create_dir_all(&root).unwrap();
+    // a folder without a project file becomes a project named after it
+    let p = folder::open_project(&root).unwrap();
+    assert_eq!(p["format"], folder::PROJECT_FORMAT);
+    assert_eq!(p["name"], json!(root.file_name().unwrap().to_string_lossy()));
+    let mut p2 = p.clone();
+    p2["defaults"] = json!({ "height": 48 });
+    folder::write_project(&root, &p2).unwrap();
+    assert_eq!(folder::open_project(&root).unwrap()["defaults"]["height"], 48);
+    // assets anywhere below, but not inside another asset, hidden folders or build folders
+    for (rel, e) in [("a", project()), ("m/b", Engine::new()), ("m/b/inner", Engine::new()), (".git/c", Engine::new()), ("node_modules/d", Engine::new())] {
+        folder::write_asset(&root.join(rel), &json!({}), &json!({}), &e).unwrap();
     }
-    assert!(d["src"].get("method").is_none());
-    assert_eq!(d["src"]["height"], "user");
-    assert_eq!(d["voxel"], false);
-    assert_eq!(d["phase"], "pick");
-    assert_eq!(d["candSel"], 1, "the chosen candidate is selected for Start");
-    assert_eq!(d["plan"], json!({ "at": 7, "quotes": [] }));
-    // what the user made stays
-    for k in ["prompt", "style", "height", "elev", "angles", "anims", "frames", "palette", "cands", "concept", "mine", "versions", "current"] {
-        assert_eq!(d[k], v5["doc"][k], "{k} is kept");
-    }
-    assert_eq!(x["assets"], v5["assets"]);
-    // the engine section has no asset and no versions; the next version is numbered after the kept ones
-    let mut e = zpx::engine(&x).unwrap().unwrap();
-    assert!(e.asset.is_none() && e.versions.is_empty());
-    assert_eq!(e.ver_seq, 3);
-    let (rev, s) = (e.rev, e.settings.clone());
-    let v = e.add_version(rev, &json!({}), &s, vec![], "", 0, "w").unwrap();
-    assert_eq!((v.n, v.sheet.as_str()), (4, "w:v4"));
-    // a file from before the method field, with no candidates
-    let v1 = json!({ "format": "zoetropixel", "doc": { "modelSrc": "x" } });
-    let y = zpx::parse(&v1.to_string(), "b.zpx").unwrap();
-    assert_eq!(y["doc"]["method"], "engine");
-    assert!(y["doc"]["phase"].is_null() && y["doc"]["candSel"].is_null());
-    assert!(y["doc"].get("modelSrc").is_none());
-    // an engine project of format 5 keeps its doc and its engine section
-    let mut e5 = project();
-    e5.ver_seq = 2;
-    let text5 = zpx::compose(&json!({ "doc": { "method": "engine", "voxel": true, "phase": "sprite" } }).to_string(), Some(&e5)).unwrap();
-    let mut old: Value = serde_json::from_str(&text5).unwrap();
-    old["version"] = json!(5);
-    let z = zpx::parse(&old.to_string(), "h.zpx").unwrap();
-    assert_eq!(z["version"], 6);
-    assert_eq!(z["doc"], old["doc"]);
-    assert_eq!(z["engine"], old["engine"]);
-    // refused: a newer format, another kind of file, a broken engine section
-    assert!(zpx::parse(&json!({ "format": "zoetropixel", "version": 7, "doc": {} }).to_string(), "c.zpx").unwrap_err().contains("newer"));
-    assert!(zpx::parse("{\"name\":\"slime\"}", "d.zpx").is_err());
-    assert!(zpx::parse("not json", "e.zpx").is_err());
-    assert!(zpx::parse(&json!({ "format": "zoetropixel", "version": 6, "doc": {}, "engine": { "versions": 3 } }).to_string(), "f.zpx").is_err());
-    // a job that was running when the file was written reads as cancelled
+    let rels: Vec<String> = folder::list_assets(&root).into_iter().map(|a| a.rel).collect();
+    assert_eq!(rels, vec!["a", "m/b"]);
+    // an asset with no model has no asset file, and loses it when the model goes
+    assert!(!root.join("a/a.zpa.json").exists());
+    let mut e = built();
+    folder::write_asset(&root.join("a"), &json!({}), &json!({}), &e).unwrap();
+    assert!(root.join("a/a.zpa.json").exists());
+    e.asset = None;
+    folder::write_asset(&root.join("a"), &json!({}), &json!({}), &e).unwrap();
+    assert!(!root.join("a/a.zpa.json").exists());
+    // a job that was running when the folder was written reads as cancelled
     let mut e = project();
     let job = e.start(&Ask::Build).unwrap();
     e.begin(job.id, "model").unwrap();
-    let text = zpx::compose(&json!({ "doc": { "method": "engine" } }).to_string(), Some(&e)).unwrap();
-    let back = zpx::engine(&zpx::parse(&text, "g.zpx").unwrap()).unwrap().unwrap();
-    assert!(back.running().is_none());
+    folder::write_asset(&root.join("a"), &json!({}), &json!({}), &e).unwrap();
+    assert!(folder::read_asset(&root.join("a")).unwrap().engine.running().is_none());
+    // refused: other files and other format versions
+    std::fs::write(root.join("a").join(folder::ASSET_FILE), r#"{"format":"zoetropixel-asset","version":99,"doc":{}}"#).unwrap();
+    assert!(folder::read_asset(&root.join("a")).is_err());
+    std::fs::write(root.join("a").join(folder::ASSET_FILE), "not json").unwrap();
+    assert!(folder::read_asset(&root.join("a")).is_err());
+    std::fs::write(root.join(folder::PROJECT_FILE), r#"{"format":"zoetropixel","version":6,"doc":{}}"#).unwrap();
+    assert!(folder::open_project(&root).is_err());
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

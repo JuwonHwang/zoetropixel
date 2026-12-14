@@ -2,7 +2,7 @@
 import * as io from "./io.js";
 import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
+import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, EXT, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
 import { claimBlank, curVer, prevVer, touch } from "./files.js";
 import { rerender } from "./render-panel.js";
 import { anglesChanged, framesKey, loopsKey, nextVer, specAnims, specOf, verLabel } from "./flow.js";
@@ -379,7 +379,7 @@ export const chatHost = {
 	},
 	parseHex: (text) => parseHexList(text),
 	exportPalette: async (p) => {
-		const path = await io.pickPaletteSave(`${HOME_DIR}/${p.name.replace(/[\\/:*?"<>|]/g, "_")}.gpl`);
+		const path = await io.pickPaletteSave(`${S.project?.dir ?? await io.homeDir()}/${p.name.replace(/[\\/:*?"<>|]/g, "_")}.gpl`);
 		if (!path) return;
 		try {
 			await io.writeText(path, /\.hex$/i.test(path) ? toHexFile(p.colors) : toGpl(p.name, p.colors));

@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>ZoetroPixel 시안 · 폴더 프로젝트 + 단일 화면 틀</title>
+<style>
+:root {
+	--bg: #141519; --surface: #1c1d22; --surface-2: #23252b; --surface-3: #2b2d34; --well: #111215; --stage: #0e0f12;
+	--line: #2c2e35; --line-strong: #3b3e47;
+	--text: #ebe8e1; --text-2: #a8aab2; --text-3: #6f727c;
+	--accent: #2d7ff0; --accent-text: #7ab2ff; --accent-soft: rgb(45 127 240 / 0.16); --accent-line: rgb(45 127 240 / 0.55);
+	--agent: #f0a23a; --agent-text: #ffc47a; --agent-soft: rgb(240 162 58 / 0.12); --agent-line: rgb(240 162 58 / 0.4);
+	--ok: #7bd88f; --ok-soft: rgb(123 216 143 / 0.12); --warn: #ff7d66; --warn-soft: rgb(255 125 102 / 0.12); --pin: #ff4f9a;
+	--key: #f0a23a;
+	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--r: 4px;
+	/* density (권장): rows and controls from the studio, text one step larger for Hangul */
+	--h: 24px; --row: 24px; --fs: 13px; --fs-s: 12px; --fs-xs: 11px; --ph: 30px;
+	font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", system-ui, sans-serif;
+	color: var(--text); color-scheme: dark; -webkit-font-smoothing: antialiased;
+}
+:root.dense-studio { --h: 22px; --row: 22px; --fs: 12px; --fs-s: 11.5px; --fs-xs: 10.5px; --ph: 28px; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0b0c0e; overflow: hidden; font-size: var(--fs); }
+button { font: inherit; color: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: var(--h); padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface-3); cursor: pointer; font-size: var(--fs-s); font-weight: 500; white-space: nowrap; }
+button:hover { background: #343741; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.agent { background: var(--agent-soft); border-color: var(--agent-line); color: var(--agent-text); }
+button.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+button.ghost:hover { background: var(--surface-3); color: var(--text); }
+button.ib { width: var(--h); padding: 0; background: transparent; border-color: transparent; color: var(--text-2); }
+button.ib:hover { background: var(--surface-3); color: var(--text); }
+button.ib.on { background: var(--accent-soft); color: var(--accent-text); }
+input, select, textarea { font: inherit; color: inherit; font-size: var(--fs-s); }
+input[type=text], select, textarea { height: var(--h); padding: 0 7px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--well); width: 100%; min-width: 0; }
+textarea { height: auto; padding: 6px 8px; resize: none; line-height: 1.5; }
+img.px { image-rendering: pixelated; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--text-3); }
+.grow { flex: 1; min-width: 0; }
+svg.i { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- mock navigation (not part of the app) ---------- */
+.mock { height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #26170a; border-bottom: 1px solid #5a3a12; color: #ffd9a8; font-size: 12px; }
+.mock b { font-weight: 700; margin-right: 6px; }
+.mock button { height: 26px; background: transparent; border-color: #5a3a12; color: #ffd9a8; font-size: 12px; }
+.mock button.on { background: #5a3a12; color: #fff; }
+.mock .sep { width: 1px; height: 18px; background: #5a3a12; margin: 0 4px; }
+.note { display: none; position: absolute; z-index: 50; right: 12px; bottom: 34px; width: 360px; max-height: 60%; overflow: auto; padding: 12px 14px; background: #2a1c0c; border: 1px solid #8a5a1c; border-radius: 6px; color: #ffe3bf; font-size: 12.5px; line-height: 1.6; box-shadow: 0 12px 40px rgb(0 0 0 / 0.6); }
+.notes-on .note.cur { display: block; }
+.note h4 { margin: 0 0 6px; font-size: 13px; color: #fff; }
+.note ul { margin: 0; padding-left: 18px; }
+.note li { margin: 2px 0; }
+
+/* ---------- app shell ---------- */
+.app { position: relative; height: calc(100% - 40px); display: grid; grid-template-rows: 34px minmax(0, 1fr) 24px; background: var(--bg); }
+.title { display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #17181c; border-bottom: 1px solid var(--line); }
+.logo { width: 18px; height: 18px; border-radius: 4px; background: conic-gradient(from 45deg, #f0a23a, #ff4f9a, #2d7ff0, #7bd88f, #f0a23a); flex: none; }
+.crumb { display: flex; align-items: center; gap: 4px; font-size: var(--fs-s); color: var(--text-2); }
+.crumb b { color: var(--text); font-weight: 600; }
+.crumb .path { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-3); margin-left: 6px; }
+.jobpill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--agent-soft); border: 1px solid var(--agent-line); color: var(--agent-text); font-size: var(--fs-xs); }
+.jobpill i { width: 6px; height: 6px; border-radius: 50%; background: var(--agent); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+.status { display: flex; align-items: center; gap: 14px; padding: 0 10px; background: #17181c; border-top: 1px solid var(--line); color: var(--text-3); font-size: var(--fs-xs); font-family: var(--mono); }
+
+.body { display: grid; grid-template-columns: 256px 1px minmax(0, 1fr) 1px 312px; min-height: 0; }
+.body.no-right { grid-template-columns: 256px 1px minmax(0, 1fr); }
+.vline { background: var(--line); }
+.left, .right { display: flex; flex-direction: column; min-height: 0; background: var(--surface); overflow: hidden; }
+.ph { display: flex; align-items: center; gap: 4px; height: var(--ph); padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); flex: none; }
+.ph b { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-2); }
+.ph em { font-style: normal; color: var(--text-3); font-size: var(--fs-xs); }
+.tools { display: flex; gap: 4px; padding: 6px; flex: none; }
+
+/* asset tree */
+.tree { flex: 1; overflow: auto; padding: 2px 4px 10px; }
+.li { display: flex; align-items: center; gap: 6px; height: var(--row); padding: 0 6px; border-radius: 3px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.li:hover { background: var(--surface-2); color: var(--text); }
+.li.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.li .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.li .th { width: 18px; height: 18px; border-radius: 2px; background: var(--stage); flex: none; display: grid; place-items: center; overflow: hidden; }
+.li .th img { width: 18px; height: 18px; }
+.li.folder { color: var(--text); font-weight: 500; }
+.li.folder .chev { transform: rotate(90deg); }
+.li em { font-style: normal; font-size: var(--fs-xs); color: var(--text-3); font-family: var(--mono); }
+.ind1 { padding-left: 22px; }
+.ind2 { padding-left: 38px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.d-ok { background: var(--ok); } .d-edit { background: var(--accent-text); } .d-warn { background: var(--warn); } .d-run { background: var(--agent); animation: pulse 1.2s infinite; } .d-none { background: transparent; box-shadow: inset 0 0 0 1px var(--text-3); }
+.sec-sep { padding: 10px 10px 4px; font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+
+/* center */
+.center { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.stagebar { display: flex; align-items: stretch; height: 36px; padding: 0 8px; gap: 0; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.stg { position: relative; display: flex; align-items: center; gap: 7px; padding: 0 14px 0 12px; color: var(--text-3); font-size: var(--fs-s); cursor: pointer; }
+.stg:hover { color: var(--text); }
+.stg.on { color: var(--text); }
+.stg.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--accent); }
+.stg .n { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: var(--surface-3); color: var(--text-2); }
+.stg.done .n { background: var(--ok-soft); color: var(--ok); }
+.stg.run .n { background: var(--agent-soft); color: var(--agent-text); }
+.stg.warn .n { background: var(--warn-soft); color: var(--warn); }
+.stg small { font-size: var(--fs-xs); color: var(--text-3); }
+.stg + .stg::before { content: ""; position: absolute; left: -4px; top: 50%; width: 8px; height: 1px; background: var(--line-strong); }
+.vpbar { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; white-space: nowrap; overflow: hidden; }
+.vsep { width: 1px; height: 14px; background: var(--line-strong); margin: 0 4px; flex: none; }
+.seg { display: inline-flex; padding: 2px; border-radius: 5px; background: var(--well); border: 1px solid var(--line); }
+.seg button { height: calc(var(--h) - 4px); border: 0; background: transparent; color: var(--text-3); padding: 0 8px; }
+.seg button.on { background: var(--surface-3); color: var(--text); }
+.chan { display: flex; }
+.chan button { height: 31px; border: 0; border-radius: 0; background: transparent; color: var(--text-3); padding: 0 8px; border-bottom: 2px solid transparent; font-size: var(--fs-xs); }
+.chan button.on { color: var(--text); border-bottom-color: var(--accent); }
+
+.stage { flex: 1; display: grid; gap: 1px; background: var(--line); min-height: 0; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.pane { position: relative; display: grid; grid-template-rows: 26px minmax(0, 1fr); background: var(--stage); min-width: 0; min-height: 0; }
+.pane-h { display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #131418; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: var(--fs-xs); }
+.pane-h b { color: var(--text-2); font-weight: 600; }
+.pane-b { position: relative; display: grid; place-items: center; overflow: hidden; }
+.frame { position: relative; background: repeating-conic-gradient(#1b1c21 0% 25%, #222329 0% 50%) 0 0 / 16px 16px; box-shadow: 0 0 0 1px rgb(128 128 128 / 0.3); }
+.frame img { display: block; }
+.mpin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--pin); box-shadow: 0 0 0 2px #000; }
+.mpin span { display: block; transform: rotate(45deg); color: #fff; font-size: 10px; font-weight: 700; text-align: center; line-height: 18px; }
+.sel-box { position: absolute; border: 1px dashed var(--accent-text); background: rgb(45 127 240 / 0.08); }
+.axes { position: absolute; left: 10px; bottom: 10px; font: 10px var(--mono); color: var(--text-3); }
+.axes i { font-style: normal; } .ax-x { color: #e0626a; } .ax-y { color: #6fbf73; } .ax-z { color: #5b9cf5; }
+
+.dirs { display: flex; gap: 1px; background: var(--line); border-top: 1px solid var(--line); flex: none; }
+.dir { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 4px 0 3px; background: var(--surface); cursor: pointer; font-size: var(--fs-xs); color: var(--text-3); font-family: var(--mono); }
+.dir img { width: 64px; height: 64px; }
+.dir.on { background: var(--accent-soft); color: var(--accent-text); }
+
+/* request bar (agent), under the work area in every screen */
+.req { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--surface); border-top: 1px solid var(--line); }
+.req-row { display: flex; align-items: center; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: var(--fs-xs); background: var(--surface-3); color: var(--text-2); border: 1px solid var(--line-strong); white-space: nowrap; }
+.chip.scope { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.chip.pin { background: rgb(255 79 154 / 0.14); border-color: rgb(255 79 154 / 0.5); color: #ff9cc6; }
+.chip.ok { background: var(--ok-soft); border-color: rgb(123 216 143 / 0.4); color: var(--ok); }
+.chip.warn { background: var(--warn-soft); border-color: rgb(255 125 102 / 0.4); color: var(--warn); }
+.chip.run { background: var(--agent-soft); border-color: var(--agent-line); color: var(--agent-text); }
+.chip x { cursor: pointer; opacity: 0.7; }
+.req textarea { flex: 1; height: 34px; }
+
+/* timeline */
+.tl { flex: none; height: 188px; display: grid; grid-template-rows: 32px minmax(0, 1fr); background: var(--surface); border-top: 1px solid var(--line); }
+.transport { display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.tracks { display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 0; overflow: hidden; }
+.tl-labels { border-right: 1px solid var(--line); }
+.tl-label { display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; font-size: var(--fs-xs); color: var(--text-3); border-bottom: 1px solid rgb(255 255 255 / 0.03); }
+.tl-label.head { height: 22px; background: #17181c; color: var(--text); font-weight: 600; }
+.tl-label.on { color: var(--accent-text); background: var(--accent-soft); }
+.lanes { position: relative; background: var(--well); overflow: hidden; }
+.lane { position: relative; height: 20px; border-bottom: 1px solid rgb(255 255 255 / 0.035); }
+.lane.ruler { height: 22px; background: #17181c; border-bottom: 1px solid var(--line); }
+.lane.on { background: rgb(45 127 240 / 0.07); }
+.tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+.tick span { position: absolute; left: 4px; top: 4px; font: 10px var(--mono); color: var(--text-3); }
+.k { position: absolute; top: 5px; width: 9px; height: 9px; margin-left: -4.5px; transform: rotate(45deg); background: #8f939e; border: 1px solid #000; }
+.lane.main .k { background: var(--key); width: 11px; height: 11px; top: 4px; margin-left: -5.5px; }
+.k.on { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.span { position: absolute; top: 5px; height: 10px; border-radius: 2px; background: rgb(240 82 79 / 0.45); border: 1px solid rgb(240 82 79 / 0.85); }
+.playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent); }
+.playhead::before { content: ""; position: absolute; top: 0; left: -4px; border: 4.5px solid transparent; border-top: 6px solid var(--accent); }
+
+/* right panel: tabs + sections */
+.rtabs { display: flex; height: var(--ph); border-bottom: 1px solid var(--line); flex: none; padding: 0 4px; }
+.rtabs button { height: 100%; border: 0; border-radius: 0; background: transparent; color: var(--text-3); padding: 0 10px; border-bottom: 2px solid transparent; font-size: var(--fs-s); }
+.rtabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.rtabs button .badge { min-width: 16px; height: 16px; border-radius: 8px; padding: 0 4px; background: var(--agent-soft); color: var(--agent-text); font-size: 10px; display: inline-grid; place-items: center; }
+.rbody { flex: 1; overflow: auto; }
+.sec { border-bottom: 1px solid var(--line); }
+.sec-h { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); letter-spacing: 0.03em; text-transform: uppercase; }
+.sec-h .src { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.sec-b { padding: 2px 10px 10px; display: grid; gap: 4px; }
+.f { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; min-height: var(--row); }
+.f > label { color: var(--text-3); font-size: var(--fs-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f .v { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.num { height: var(--h); display: flex; align-items: center; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--well); font: var(--fs-xs) var(--mono); color: var(--text); flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.num i { position: absolute; left: 0; top: 0; bottom: 0; background: rgb(45 127 240 / 0.18); }
+.num span { position: relative; }
+.num.ax::before { content: attr(data-ax); color: var(--text-3); margin-right: 5px; position: relative; }
+.inh { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+.inh.ovr { color: var(--accent-text); }
+.sw { width: 16px; height: 16px; border-radius: 3px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), inset 0 0 0 1px rgb(255 255 255 / 0.1); flex: none; }
+.pal { display: flex; flex-wrap: wrap; gap: 3px; }
+.diag { display: flex; gap: 6px; align-items: flex-start; padding: 5px 0; font-size: var(--fs-s); line-height: 1.45; color: var(--text-2); }
+.diag .dot { margin-top: 5px; }
+
+/* agent thread */
+.msg { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-s); line-height: 1.55; color: var(--text-2); }
+.msg .who { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-3); margin-bottom: 3px; }
+.msg.user { background: var(--surface-2); color: var(--text); }
+.msg.agent .who b { color: var(--agent-text); }
+.steps { display: grid; gap: 3px; margin-top: 6px; }
+.step { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-3); }
+
+/* overview grid */
+.ov-bar { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.ov { flex: 1; overflow: auto; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 10px; align-content: start; }
+.ov-group { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 6px 2px 0; color: var(--text-2); font-size: var(--fs-s); font-weight: 600; }
+.ov-group em { font-style: normal; font-weight: 400; color: var(--text-3); font-family: var(--mono); font-size: var(--fs-xs); }
+.card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); overflow: hidden; cursor: pointer; }
+.card:hover { border-color: var(--line-strong); }
+.card.on { border-color: var(--accent-line); box-shadow: 0 0 0 1px var(--accent-line); }
+.card .th { height: 132px; display: grid; place-items: center; background: repeating-conic-gradient(#17181c 0% 25%, #1c1d22 0% 50%) 0 0 / 12px 12px; position: relative; }
+.card .th img { width: 128px; height: 128px; }
+.card .th .badge { position: absolute; top: 6px; left: 6px; }
+.card .th .ver { position: absolute; top: 6px; right: 6px; font: 10.5px var(--mono); color: var(--text-3); }
+.card .meta { padding: 7px 9px 8px; display: grid; gap: 4px; }
+.card .nm { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--fs); }
+.card .sub { font-size: var(--fs-xs); color: var(--text-3); font-family: var(--mono); }
+.card .clips { display: flex; gap: 3px; flex-wrap: wrap; }
+.card .clips span { font-size: 10.5px; padding: 0 5px; height: 17px; line-height: 17px; border-radius: 3px; background: var(--surface-3); color: var(--text-2); }
+.card .clips span.w { background: var(--warn-soft); color: var(--warn); }
+.card .clips span.r { background: var(--agent-soft); color: var(--agent-text); }
+.card.new .th { background: transparent; border-bottom: 1px dashed var(--line-strong); color: var(--text-3); }
+.card.new { border-style: dashed; }
+.ph-img { width: 96px; height: 96px; border-radius: 4px; background: repeating-linear-gradient(45deg, #23252b 0 6px, #1c1d22 6px 12px); display: grid; place-items: center; color: var(--text-3); font-size: 11px; position: relative; overflow: hidden; }
+.ph-img.shimmer::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(240 162 58 / 0.18) 50%, transparent 70%); animation: sh 1.4s infinite; }
+@keyframes sh { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+/* welcome */
+.welcome { flex: 1; display: grid; place-items: center; }
+.wbox { width: 760px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.wbox h2 { grid-column: 1 / -1; margin: 0; font-size: 18px; font-weight: 650; }
+.wbox p.lead { grid-column: 1 / -1; margin: -10px 0 0; color: var(--text-2); font-size: var(--fs); line-height: 1.6; }
+.wcol { display: flex; flex-direction: column; gap: 8px; }
+.act { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
+.act:hover { border-color: var(--accent-line); }
+.act b { display: block; font-size: var(--fs); margin-bottom: 2px; }
+.act span { font-size: var(--fs-s); color: var(--text-3); line-height: 1.5; }
+.recent { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 4px; cursor: pointer; }
+.recent:hover { background: var(--surface-2); }
+.recent .p { font: var(--fs-xs) var(--mono); color: var(--text-3); }
+pre.tree-txt { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--well); font: 11.5px/1.65 var(--mono); color: var(--text-2); }
+pre.tree-txt b { color: var(--text); font-weight: 600; }
+pre.tree-txt i { color: var(--text-3); font-style: normal; }
+
+/* new asset (request stage) */
+.form { flex: 1; overflow: auto; padding: 16px 20px; display: grid; gap: 16px; align-content: start; max-width: 980px; }
+.form h3 { margin: 0 0 6px; font-size: var(--fs-s); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
+.refs { display: flex; gap: 8px; }
+.cands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.cand { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.cand .ph-img { width: 100%; height: 150px; border-radius: 0; }
+.cand .cap { padding: 6px 8px; font-size: var(--fs-xs); color: var(--text-3); display: flex; gap: 6px; }
+.cliptable { display: grid; grid-template-columns: 22px 120px 1fr 80px 70px 60px; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; font-size: var(--fs-s); }
+.cliptable > div { background: var(--surface); padding: 0 8px; height: 28px; display: flex; align-items: center; min-width: 0; }
+.cliptable > div.h { background: #17181c; color: var(--text-3); font-size: var(--fs-xs); }
+
+/* sheet */
+.sheet { flex: 1; overflow: auto; padding: 14px; display: flex; gap: 14px; }
+.sheetimg { display: grid; grid-template-columns: 74px repeat(8, 64px); gap: 0; background: #1c1d22; border: 1px solid var(--line); align-self: start; }
+.sheetimg .lab { font: 10px var(--mono); color: var(--text-3); display: flex; align-items: center; justify-content: flex-end; padding-right: 6px; background: var(--bg); }
+.sheetimg .hd { height: 18px; font: 10px var(--mono); color: var(--text-3); display: grid; place-items: center; background: var(--bg); }
+.sheetimg img, .sheetimg .runf { width: 64px; height: 64px; }
+.runf { background-repeat: no-repeat; image-rendering: pixelated; }
+.ver { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-s); cursor: pointer; }
+.ver.on { background: var(--accent-soft); }
+.ver b { font-family: var(--mono); }
+
+.anim-run { width: 128px; height: 128px; background-image: url(img/run_45.png); background-size: 1024px 128px; image-rendering: pixelated; animation: run 0.6s steps(8) infinite; }
+@keyframes run { to { background-position: -1024px 0; } }
+.strip { display: flex; gap: 1px; background: var(--line); }
+.strip div { width: 58px; height: 58px; background: #1c1d22 url(img/run_45.png) no-repeat; background-size: 464px 58px; image-rendering: pixelated; position: relative; }
+.strip div.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.strip div span { position: absolute; left: 3px; top: 2px; font: 9.5px var(--mono); color: var(--text-3); }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="mock">
+	<b>시안</b>
+	<button data-go="welcome">① 프로젝트 열기</button>
+	<button data-go="overview" class="on">② 프로젝트 개요</button>
+	<button data-go="new">③ 새 에셋 · 요청</button>
+	<button data-go="model">④ 에셋 · 모델</button>
+	<button data-go="anim">⑤ 에셋 · 애니메이션</button>
+	<button data-go="sheet">⑥ 에셋 · 시트/내보내기</button>
+	<span class="sep"></span>
+	<span>밀도</span>
+	<button data-dense="rec" class="on">권장 13px · 24px</button>
+	<button data-dense="studio">스튜디오 12px · 22px</button>
+	<span class="sep"></span>
+	<button id="noteBtn" class="on">설명 보기</button>
+</div>
+
+<div class="app notes-on" id="app">
+	<!-- title bar -->
+	<div class="title">
+		<span class="logo"></span>
+		<div class="crumb" id="crumb"><b>Ember Quest</b><span class="path">D:\games\ember-quest\art\zpx</span></div>
+		<span class="grow"></span>
+		<span class="jobpill" id="jobpill"><i></i>goblin_archer · 후보 이미지 생성 중</span>
+		<button class="ib" title="되돌리기"><svg class="i" viewBox="0 0 16 16"><path d="M4 6h6a3 3 0 010 6H7M4 6l3-3M4 6l3 3"/></svg></button>
+		<button class="ib" title="다시 실행"><svg class="i" viewBox="0 0 16 16"><path d="M12 6H6a3 3 0 000 6h3M12 6L9 3M12 6L9 9"/></svg></button>
+		<button class="ghost">자동 저장됨</button>
+		<button class="ib" title="설정"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg></button>
+	</div>
+
+	<div class="body" id="body">
+		<!-- LEFT: the project folder -->
+		<div class="left" id="left">
+			<div class="ph"><b>에셋</b><em>9</em><span class="grow"></span>
+				<button class="ib" title="새 에셋" data-go="new"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+				<button class="ib" title="새 폴더"><svg class="i" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg></button>
+			</div>
+			<div class="tools"><input type="text" placeholder="에셋 검색"><button class="ib" title="상태로 거르기"><svg class="i" viewBox="0 0 16 16"><path d="M2.5 3.5h11l-4.2 5v4l-2.6 1.2V8.5z"/></svg></button></div>
+			<div class="tree" id="tree"></div>
+			<div class="sec-sep">프로젝트</div>
+			<div style="padding:0 4px 8px">
+				<div class="li" data-go="overview"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5"/><rect x="9" y="2" width="5" height="5"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/></svg><span class="nm">개요 · 공통 설정</span></div>
+				<div class="li"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="6" r="1.5"/><circle cx="10" cy="5" r="1.5"/><circle cx="11" cy="10" r="1.5"/><path d="M8 14A6 6 0 118 2c3.3 0 6 2.2 6 5s-2 2-3.5 2S9 10.5 9 12s-.5 2-1 2z"/></svg><span class="nm">팔레트</span><em>3</em></div>
+				<div class="li"><svg class="i" viewBox="0 0 16 16"><path d="M8 2v8M5 7l3 3 3-3M3 12.5h10"/></svg><span class="nm">내보내기 대상</span><em class="mono">Assets/Sprites</em></div>
+			</div>
+		</div>
+		<div class="vline"></div>
+
+		<!-- CENTER -->
+		<div class="center" id="center"></div>
+		<div class="vline" id="rline"></div>
+
+		<!-- RIGHT -->
+		<div class="right" id="right"></div>
+	</div>
+
+	<div class="status" id="status"><span>rev 41</span><span>엔진 4.2 ms/frame</span><span class="grow"></span><span>git: 2 changed</span></div>
+
+	<!-- notes per screen -->
+	<div class="note" data-for="welcome"><h4>① 프로젝트 = 게임 폴더</h4><ul>
+		<li>파일이 아니라 <b>폴더</b>를 연다. 게임 저장소 안의 아무 폴더나 고를 수 있다.</li>
+		<li>처음 열면 <code>zpx.project.json</code> 하나만 만든다. 나머지는 에셋을 만들 때 생긴다.</li>
+		<li>모든 내용이 보통 파일(JSON, PNG)이라 git으로 바뀐 점을 볼 수 있다.</li></ul></div>
+	<div class="note" data-for="overview"><h4>② 프로젝트 개요 (지금의 노드 보드 자리)</h4><ul>
+		<li>노드 그래프 대신 <b>에셋 격자</b>. 카드마다 썸네일, 클립, 상태(검사 통과 / 수정됨 / 경고 / 진행 중), 최신 버전.</li>
+		<li>위의 거르기 칩으로 "다시 렌더가 필요한 것"만 모아서 한 번에 렌더·내보내기.</li>
+		<li>오른쪽은 <b>프로젝트 공통값</b>: 팔레트, 높이, 시점, 방향, fps, 내보낼 경로. 에셋은 이 값을 물려받고 필요한 것만 덮어쓴다.</li>
+		<li>에이전트 작업은 제목 표시줄의 알약(●)에서 어느 화면에서든 보인다.</li></ul></div>
+	<div class="note" data-for="new"><h4>③ 새 에셋 · 요청 단계</h4><ul>
+		<li>에셋 화면 맨 위의 <b>단계 탭</b>(요청 → 모델 → 애니메이션 → 시트)이 보드의 노드 흐름을 대신한다.</li>
+		<li>설정 값 옆의 "프로젝트" 표시는 공통값을 물려받는 중이라는 뜻. 누르면 이 에셋만 덮어쓴다.</li>
+		<li>후보 이미지는 에셋 폴더의 <code>refs/</code>에 실제 파일로 저장된다.</li>
+		<li>아래 요청 바는 모든 단계에서 같은 자리에 있다.</li></ul></div>
+	<div class="note" data-for="model"><h4>④ 모델 단계 = 스튜디오의 모델 화면</h4><ul>
+		<li>모드 전환 없이, 스튜디오 뷰포트와 계층 목록이 에셋의 한 단계로 들어왔다.</li>
+		<li>왼쪽 위는 프로젝트 에셋 목록(접힘), 아래는 이 에셋의 <b>계층</b>(뼈대·도형).</li>
+		<li>뷰포트에서 고른 뼈대와 찍은 마크(●1)가 <b>요청 바의 범위 칩</b>이 된다. 에이전트는 그 범위만 고칠 수 있다 (Rust <code>Fix {scope}</code>).</li>
+		<li>오른쪽은 속성 / 에이전트 / 검사 탭. 손으로 고친 것과 에이전트가 고친 것이 같은 되돌리기 기록에 쌓인다.</li></ul></div>
+	<div class="note" data-for="anim"><h4>⑤ 애니메이션 단계</h4><ul>
+		<li>왼쪽에 요청한 클립 목록과 상태. 없는 클립은 "만들기"로 에이전트에게 맡긴다.</li>
+		<li>가운데는 재생 + 출력 프레임 띠(12fps 기준). 아래 타임라인은 스튜디오 그대로.</li>
+		<li>범위 칩이 <code>clip:run</code>이면 에이전트는 이 클립만 바꾼다.</li></ul></div>
+	<div class="note" data-for="sheet"><h4>⑥ 시트 · 버전 · 내보내기</h4><ul>
+		<li>렌더할 때마다 버전이 쌓이고, 이전 버전과 비교·복원할 수 있다.</li>
+		<li>내보내기 대상은 프로젝트 공통값(게임의 <code>Assets/Sprites</code>)이고, 에셋별로 바꿀 수 있다.</li>
+		<li>개요에서 여러 에셋을 골라 한꺼번에 내보낼 수도 있다.</li></ul></div>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const ICON = {
+	chev: '<svg class="i chev" viewBox="0 0 16 16" style="width:10px;height:10px"><path d="M6 4l4 4-4 4"/></svg>',
+	folder: '<svg class="i" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg>',
+	bone: '<svg class="i" viewBox="0 0 16 16"><path d="M4 12l8-8M3 11a1.5 1.5 0 102 2M11 3a1.5 1.5 0 112 2"/></svg>',
+	shape: '<svg class="i" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="5" ry="3.5"/></svg>',
+	play: '<svg class="i" viewBox="0 0 16 16" style="fill:currentColor;stroke:none"><path d="M5 3.5v9l7-4.5z"/></svg>',
+	sel: '<svg class="i" viewBox="0 0 16 16"><path d="M4 2.5l8 5-3.5 1 2 4-1.5.7-2-4L4 12z"/></svg>',
+	orbit: '<svg class="i" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="6" ry="2.6"/><circle cx="8" cy="8" r="1.4"/></svg>',
+	pan: '<svg class="i" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12M8 2L6.5 3.5M8 2l1.5 1.5M8 14l-1.5-1.5M8 14l1.5-1.5M2 8l1.5-1.5M2 8l1.5 1.5M14 8l-1.5-1.5M14 8l-1.5 1.5"/></svg>',
+	mark: '<svg class="i" viewBox="0 0 16 16"><path d="M8 14s-4.5-4.3-4.5-7.5a4.5 4.5 0 019 0C12.5 9.7 8 14 8 14z"/><circle cx="8" cy="6.5" r="1.5"/></svg>',
+	send: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 8h10M9 4.5L12.5 8 9 11.5"/></svg>',
+};
+// The project folder
+const TREE = [
+	{ folder: "characters", items: [
+		{ id: "swordsman", st: "ok", clips: ["idle", "run", "attack"], ver: 3 },
+		{ id: "beast", st: "edit", clips: ["idle", "gallop", "leap", "bite"], ver: 2 },
+		{ id: "wyvern", st: "ok", clips: ["flap", "glide", "dive"], ver: 4 },
+		{ id: "goblin_archer", st: "run", clips: [], ver: 0, img: null },
+	] },
+	{ folder: "monsters", items: [
+		{ id: "slime", st: "ok", clips: ["idle", "jump", "attack"], ver: 5 },
+		{ id: "crustacean", st: "warn", clips: ["walk", "guard", "attack"], warn: "attack", ver: 1 },
+		{ id: "thornbloom", st: "ok", clips: ["idle", "grow", "whip"], ver: 2 },
+		{ id: "wisp", st: "edit", clips: ["float", "cast", "burst"], ver: 2 },
+	] },
+	{ folder: "bosses", items: [{ id: "mech", st: "ok", clips: ["walk", "fire", "powerup"], ver: 6 }] },
+];
+const ST_LABEL = { ok: "검사 통과", edit: "다시 렌더 필요", warn: "경고 1", run: "진행 중", none: "모델 없음" };
+const ST_CHIP = { ok: "ok", edit: "scope", warn: "warn", run: "run" };
+let screen = /^#(welcome|overview|new|model|anim|sheet)$/.test(location.hash) ? location.hash.slice(1) : "overview", selected = "swordsman";
+
+function thumb(a, size) { return a.img === null ? `<span class="dot d-run"></span>` : `<img class="px" src="img/${a.id}.png" style="width:${size}px;height:${size}px">`; }
+function drawTree(compact) {
+	let html = "";
+	for (const g of TREE) {
+		html += `<div class="li folder">${ICON.chev}${ICON.folder}<span class="nm">${g.folder}</span><em>${g.items.length}</em></div>`;
+		for (const a of g.items) {
+			const on = (screen !== "overview" && screen !== "welcome") && a.id === (screen === "new" ? "goblin_archer" : selected);
+			html += `<div class="li ind1 ${on ? "on" : ""}" data-asset="${a.id}"><span class="th">${thumb(a, 18)}</span><span class="nm">${a.id}</span><span class="dot d-${a.st}" title="${ST_LABEL[a.st]}"></span></div>`;
+		}
+	}
+	$("#tree").innerHTML = html;
+	$("#tree").style.flex = compact ? "none" : "1";
+	$("#tree").style.maxHeight = compact ? "34%" : "";
+}
+
+function stagebar(active, name) {
+	const S = name === "goblin_archer"
+		? [["req", "요청 · 컨셉", "run", "후보 생성 중"], ["model", "모델", "", ""], ["anim", "애니메이션", "", "0/3"], ["sheet", "시트", "", ""]]
+		: [["req", "요청 · 컨셉", "done", ""], ["model", "모델", "done", "검사 통과"], ["anim", "애니메이션", "done", "3/3"], ["sheet", "시트", "done", "v3"]];
+	const go = { req: "new", model: "model", anim: "anim", sheet: "sheet" };
+	return `<div class="stagebar">${S.map(([k, l, st, sm], i) => `<div class="stg ${st} ${k === active ? "on" : ""}" data-go="${go[k]}"><span class="n">${st === "done" ? "✓" : i + 1}</span>${l}${sm ? `<small>${sm}</small>` : ""}</div>`).join("")}
+		<span class="grow"></span>
+		<div style="display:flex;align-items:center;gap:6px"><span class="chip">64px · 8방향 · 30°</span><button class="primary" style="height:24px" ${name === "goblin_archer" ? "disabled style=\"opacity:.4\"" : ""}>시트 렌더</button></div></div>`;
+}
+function reqbar(chips, ph) {
+	return `<div class="req"><div class="req-row">${chips}<span class="grow"></span><span class="muted" style="font-size:var(--fs-xs)">에이전트는 범위 안만 바꾼다 · 바뀐 부분은 검사 후 반영</span></div>
+	<div class="req-row"><textarea placeholder="${ph}"></textarea><button class="agent" style="height:34px">${ICON.send}요청</button></div></div>`;
+}
+function f(label, val, inh) { return `<div class="f"><label>${label}</label><div class="v">${val}${inh ? `<span class="inh ${inh === "ovr" ? "ovr" : ""}">${inh === "ovr" ? "이 에셋" : "프로젝트"}</span>` : ""}</div></div>`; }
+function num(v, pct, ax) { return `<span class="num ${ax ? "ax" : ""}" ${ax ? `data-ax="${ax}"` : ""}>${pct != null ? `<i style="width:${pct}%"></i>` : ""}<span>${v}</span></span>`; }
+const PAL = ["#1a1c2c", "#5d275d", "#b13e53", "#ef7d57", "#ffcd75", "#a7f070", "#38b764", "#257179", "#29366f", "#3b5dc9", "#41a6f6", "#73eff7", "#f4f4f4", "#94b0c2", "#566c86", "#333c57"];
+const pal = () => `<div class="pal">${PAL.map((c) => `<span class="sw" style="background:${c}"></span>`).join("")}</div>`;
+
+const R = {};
+// ---------- ① welcome ----------
+R.welcome = () => ({
+	noRight: true, crumb: `<b>ZoetroPixel</b>`, status: `<span>프로젝트 없음</span>`,
+	center: `<div class="welcome"><div class="wbox">
+		<h2>게임 프로젝트의 스프라이트 폴더를 연다</h2>
+		<p class="lead">폴더 하나가 프로젝트다. 그 안에 에셋을 만들고, 공통 팔레트·크기·시점으로 맞추고, 게임 폴더로 내보낸다.</p>
+		<div class="wcol">
+			<div class="act"><svg class="i" viewBox="0 0 16 16" style="width:20px;height:20px"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg><div><b>폴더 열기…</b><span>zpx.project.json이 있으면 그대로 열고, 없으면 새 프로젝트로 만든다.</span></div></div>
+			<div class="sec-sep" style="padding-left:2px">최근 프로젝트</div>
+			<div class="recent"><span class="logo" style="width:14px;height:14px"></span><div><div>Ember Quest</div><div class="p">D:\\games\\ember-quest\\art\\zpx</div></div><span class="grow"></span><span class="muted" style="font-size:11px">에셋 9</span></div>
+			<div class="recent"><span class="logo" style="width:14px;height:14px;filter:grayscale(1)"></span><div><div>jam-2026</div><div class="p">D:\\jam\\tiny-knight\\sprites</div></div><span class="grow"></span><span class="muted" style="font-size:11px">에셋 3</span></div>
+		</div>
+		<div class="wcol"><div class="sec-sep" style="padding-left:2px">폴더 안에 생기는 것</div>
+<pre class="tree-txt"><b>ember-quest/art/zpx/</b>
+├─ <b>zpx.project.json</b>     <i>공통값: 팔레트, 높이, 시점, 방향, 내보낼 곳</i>
+├─ <b>palettes/</b>             <i>프로젝트 팔레트 .gpl</i>
+├─ <b>characters/</b>           <i>폴더는 자유롭게</i>
+│  └─ <b>swordsman/</b>
+│     ├─ swordsman.zpa.json  <i>엔진 에셋 (모델·클립)</i>
+│     ├─ pipeline.json       <i>요청, 단계, 검사, 버전</i>
+│     ├─ refs/               <i>참고·후보 이미지</i>
+│     └─ versions/v3/        <i>시트 PNG + 메타</i>
+└─ <b>monsters/</b> …
+
+<i>내보내기 →</i> <b>ember-quest/Assets/Sprites/</b></pre></div>
+	</div></div>`,
+	right: "",
+});
+
+// ---------- ② overview ----------
+R.overview = () => {
+	let cards = "";
+	for (const g of TREE) {
+		cards += `<div class="ov-group">${ICON.folder}${g.folder}<em>${g.items.length}</em></div>`;
+		for (const a of g.items) {
+			const th = a.img === null ? `<div class="ph-img shimmer">후보 생성 중</div>` : `<img class="px" src="img/${a.id}.png">`;
+			cards += `<div class="card ${a.id === selected ? "on" : ""}" data-asset="${a.id}"><div class="th">${th}<span class="chip ${ST_CHIP[a.st]} badge">${ST_LABEL[a.st]}</span>${a.ver ? `<span class="ver">v${a.ver}</span>` : ""}</div>
+			<div class="meta"><div class="nm">${a.id}</div><div class="sub">64px · 8방향${a.id === "mech" ? " · 96px ✎" : ""}</div>
+			<div class="clips">${a.clips.length ? a.clips.map((c) => `<span class="${c === a.warn ? "w" : ""}">${c}</span>`).join("") : `<span class="r">요청: idle · run · shoot</span>`}</div></div></div>`;
+		}
+	}
+	cards += `<div class="card new" data-go="new"><div class="th">+ 새 에셋</div><div class="meta"><div class="sub">설명이나 이미지로 시작</div></div></div>`;
+	return {
+		crumb: `<b>Ember Quest</b><span class="path">D:\\games\\ember-quest\\art\\zpx</span>`,
+		center: `<div class="ov-bar"><span class="chip scope">전체 9</span><span class="chip">진행 중 1</span><span class="chip">다시 렌더 필요 2</span><span class="chip">경고 1</span><span class="grow"></span>
+			<div class="seg"><button class="on">격자</button><button>목록</button></div><span class="vsep"></span>
+			<button>필요한 것 모두 렌더 (2)</button><button class="primary">모두 내보내기</button></div><div class="ov">${cards}</div>`,
+		right: `<div class="rtabs"><button class="on">프로젝트 설정</button><button>에이전트 <span class="badge">1</span></button></div><div class="rbody">
+			<div class="sec"><div class="sec-h">출력 공통값<span class="src muted">모든 에셋이 물려받음</span></div><div class="sec-b">
+				${f("스프라이트 높이", num("64 px", 25))}${f("시점 각도", num("30°", 58))}${f("방향", `<select><option>8방향 (45°)</option></select>`)}${f("출력 fps", num("12", 20))}${f("투영", `<div class="seg"><button class="on">정사영</button><button>경사</button></div>`)}
+			</div></div>
+			<div class="sec"><div class="sec-h">팔레트<span class="src muted">ember-16</span></div><div class="sec-b">${pal()}<div style="display:flex;gap:4px;margin-top:4px"><button>바꾸기</button><button class="ghost">.gpl 내보내기</button></div></div></div>
+			<div class="sec"><div class="sec-h">스타일</div><div class="sec-b">${f("외곽선", `<select><option>바깥 · 선택적</option></select>`)}${f("명암 단계", num("3", 30))}${f("빛 방향", `<select><option>왼쪽 위</option></select>`)}${f("Normal 맵", `<div class="seg"><button class="on">포함</button><button>빼기</button></div>`)}</div></div>
+			<div class="sec"><div class="sec-h">내보내기</div><div class="sec-b">${f("대상 폴더", `<input type="text" class="mono" value="../../Assets/Sprites">`)}${f("형식", `<select><option>PNG 시트 + JSON</option></select>`)}${f("이름 규칙", `<input type="text" class="mono" value="{folder}/{asset}_{clip}">`)}</div></div>
+			<div class="sec"><div class="sec-h">덮어쓴 에셋</div><div class="sec-b"><div class="diag"><span class="dot d-edit"></span><span><b>mech</b> · 높이 96px</span></div><div class="diag"><span class="dot d-edit"></span><span><b>wisp</b> · 외곽선 없음</span></div></div></div>
+		</div>`,
+	};
+};
+
+// ---------- ③ new asset (request) ----------
+R.new = () => ({
+	crumb: `<b>Ember Quest</b><span class="muted">/ characters /</span><b>goblin_archer</b>`,
+	center: stagebar("req", "goblin_archer") + `<div class="form">
+		<div><h3>무엇을 만들까</h3><textarea style="height:64px">녹색 피부의 고블린 궁수. 큰 귀, 가죽 두건, 짧은 활. 등에 화살통. 비굴하고 날렵한 느낌.</textarea></div>
+		<div><h3>참고 이미지</h3><div class="refs"><div class="ph-img" style="width:72px;height:72px">ref_01</div><div class="ph-img" style="width:72px;height:72px">ref_02</div><div class="ph-img" style="width:72px;height:72px;background:transparent;border:1px dashed var(--line-strong)">+ 추가</div></div></div>
+		<div><h3>후보 <span class="chip run" style="margin-left:6px;text-transform:none;letter-spacing:0">4장 중 2장 완료</span></h3><div class="cands">
+			<div class="cand"><div class="ph-img">후보 1</div><div class="cap">refs/cand_1.png<span class="grow"></span>추천</div></div>
+			<div class="cand"><div class="ph-img">후보 2</div><div class="cap">refs/cand_2.png</div></div>
+			<div class="cand"><div class="ph-img shimmer"></div><div class="cap">생성 중…</div></div>
+			<div class="cand"><div class="ph-img shimmer"></div><div class="cap">생성 중…</div></div></div></div>
+		<div><h3>클립</h3><div class="cliptable">
+			<div class="h"></div><div class="h">이름</div><div class="h">설명</div><div class="h">길이</div><div class="h">반복</div><div class="h">fps</div>
+			<div><input type="checkbox" checked></div><div class="mono">idle</div><div class="muted">숨 쉬며 두리번</div><div class="mono">1.0 s</div><div>반복</div><div class="mono muted">12</div>
+			<div><input type="checkbox" checked></div><div class="mono">run</div><div class="muted">몸을 낮추고 종종걸음</div><div class="mono muted">자동</div><div>반복</div><div class="mono muted">12</div>
+			<div><input type="checkbox" checked></div><div class="mono">shoot</div><div class="muted">활시위를 당겨 쏘기</div><div class="mono">0.8 s</div><div>한 번</div><div class="mono">15</div></div></div>
+	</div>` + reqbar(`<span class="chip scope">범위: 요청 · 컨셉</span>`, "후보에 대해 말하기 (예: 2번처럼 하되 두건을 빨간색으로)"),
+	right: `<div class="rtabs"><button class="on">에셋 설정</button><button>에이전트 <span class="badge">1</span></button></div><div class="rbody">
+		<div class="sec"><div class="sec-h">위치</div><div class="sec-b">${f("폴더", `<select><option>characters/</option></select>`)}${f("이름", `<input type="text" class="mono" value="goblin_archer">`)}</div></div>
+		<div class="sec"><div class="sec-h">출력<span class="src muted">프로젝트에서 물려받음</span></div><div class="sec-b">${f("높이", num("64 px", 25), "inh")}${f("시점 각도", num("30°", 58), "inh")}${f("방향", `<select><option>8방향</option></select>`, "inh")}${f("팔레트", `<select><option>ember-16</option></select>`, "inh")}</div></div>
+		<div class="sec"><div class="sec-h">진행</div><div class="sec-b">
+			<div class="step"><span class="dot d-ok"></span>요청 정리</div><div class="step"><span class="dot d-run"></span>후보 이미지 4장 (2/4)</div><div class="step"><span class="dot d-none"></span>모델 만들기</div><div class="step"><span class="dot d-none"></span>클립 3개</div><div class="step"><span class="dot d-none"></span>시트 렌더</div>
+			<div style="display:flex;gap:4px;margin-top:6px"><button>멈추기</button><button class="primary" disabled style="opacity:.4">이 후보로 시작</button></div></div></div>
+	</div>`,
+});
+
+// ---------- ④ model ----------
+const HIER = [["bone", "root", 0], ["bone", "hips", 1], ["bone", "spine", 2], ["bone", "head", 3], ["shape", "hat", 4], ["shape", "face", 4], ["bone", "arm_l", 3], ["bone", "arm_r", 3, true], ["shape", "sleeve_r", 4], ["shape", "sword", 4, false, true], ["bone", "leg_l", 2], ["bone", "leg_r", 2], ["shape", "scarf", 2]];
+function hier() {
+	return `<div class="ph"><b>계층</b><em>뼈대 30 · 도형 46</em><span class="grow"></span><button class="ib" title="추가"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button></div><div class="tree">${HIER.map(([t, n, d, on, ed]) => `<div class="li ${on ? "on" : ""}" style="padding-left:${8 + d * 12}px">${t === "bone" ? ICON.bone : ICON.shape}<span class="nm" style="${t === "bone" ? "color:var(--text)" : ""}">${n}</span>${ed ? `<span class="dot d-edit" title="수정됨"></span>` : ""}</div>`).join("")}</div>`;
+}
+function vpbar(extra) {
+	return `<div class="vpbar"><div class="seg"><button class="on" title="선택">${ICON.sel}</button><button title="회전">${ICON.orbit}</button><button title="이동">${ICON.pan}</button><button title="마크">${ICON.mark}</button></div><span class="vsep"></span>
+	<div class="chan"><button class="on">Baked</button><button>Albedo</button><button>Normal</button><button>Depth</button><button>AO</button><button>재질 ID</button></div><span class="grow"></span>${extra ?? ""}
+	<div class="seg"><button>1뷰</button><button class="on">2뷰</button><button>크기 비교</button><button>맵</button></div><span class="mono muted" style="font-size:11px;margin-left:6px">300%</span></div>`;
+}
+R.model = () => ({
+	leftExtra: hier(),
+	crumb: `<b>Ember Quest</b><span class="muted">/ characters /</span><b>swordsman</b><span class="dot d-edit" style="margin-left:4px"></span>`,
+	center: stagebar("model", "swordsman") + vpbar() + `<div class="stage">
+		<div class="pane"><div class="pane-h"><b>모델</b><span>뼈대 표시 · 자유 회전</span><span class="grow"></span><span class="mono">32° / 18°</span></div><div class="pane-b">
+			<div class="frame" style="width:384px;height:384px"><img class="px" src="img/big.png" style="width:384px;height:384px">
+				<svg viewBox="0 0 128 128" style="position:absolute;inset:0;width:100%;height:100%"><g stroke="#7ab2ff" stroke-width=".7" fill="none" opacity=".85"><path d="M64 104L63 82L62 62L60 46"/><path d="M62 62L48 70L38 78"/><circle cx="64" cy="104" r="1.5" fill="#7ab2ff"/><circle cx="62" cy="62" r="1.3" fill="#7ab2ff"/><circle cx="60" cy="46" r="1.3" fill="#7ab2ff"/></g><path d="M62 62L48 70L38 78" stroke="#fff" stroke-width="1.6" fill="none"/><circle cx="48" cy="70" r="1.6" fill="#fff"/></svg>
+				<div class="mpin" style="left:93px;top:225px"><span>1</span></div></div>
+			<div class="axes"><i class="ax-x">X</i> <i class="ax-y">Y</i> <i class="ax-z">Z</i></div></div></div>
+		<div class="pane"><div class="pane-h"><b>스프라이트</b><span>64px · Normal</span><span class="grow"></span><span class="mono">3.9 ms</span></div><div class="pane-b"><div class="frame" style="width:256px;height:256px"><img class="px" src="img/normal.png" style="width:256px;height:256px"></div></div></div>
+	</div>
+	<div class="dirs">${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<div class="dir ${a === 45 ? "on" : ""}"><img class="px" src="img/dir_${a}.png">${a}°</div>`).join("")}</div>` +
+		reqbar(`<span class="chip scope">범위: model</span><span class="chip scope">뼈대 arm_r <x>×</x></span><span class="chip pin">● 1 칼날 <x>×</x></span>`, "선택한 부분에 대해 요청 (예: 칼을 더 길고 넓게, 칼날 끝을 위로)"),
+	right: `<div class="rtabs"><button class="on">속성</button><button>에이전트</button><button>검사 <span class="badge" style="background:var(--ok-soft);color:var(--ok)">✓</span></button></div><div class="rbody">
+		<div class="sec"><div class="sec-h">${ICON.bone} 뼈대 · arm_r</div><div class="sec-b">${f("부모", `<select><option>spine</option></select>`)}${f("위치", `${num("-0.12", null, "X")}${num("0.31", null, "Y")}${num("0.02", null, "Z")}`)}${f("길이", num("0.22", 44))}${f("회전", `${num("0°", null, "X")}${num("12°", null, "Y")}${num("-35°", null, "Z")}`)}</div></div>
+		<div class="sec"><div class="sec-h">${ICON.shape} 이 뼈대의 도형</div><div class="sec-b"><div class="li">${ICON.shape}<span class="nm">sleeve_r</span><em>capsule</em></div><div class="li on">${ICON.shape}<span class="nm">sword</span><em>box · 수정됨</em></div></div></div>
+		<div class="sec"><div class="sec-h">재질 · steel</div><div class="sec-b">${f("색", `<span class="sw" style="background:#94b0c2"></span><span class="mono" style="font-size:11px">#94b0c2</span>`)}${f("광택", num("0.6", 60))}${f("둥글림", num("0.15", 15))}</div></div>
+		<div class="sec"><div class="sec-h">출력<span class="src muted">프로젝트</span></div><div class="sec-b">${f("높이", num("64 px", 25), "inh")}${f("시점 각도", num("30°", 58), "inh")}</div></div>
+	</div>`,
+});
+
+// ---------- ⑤ animation ----------
+const CLIPS = [["idle", "1.00 s", "반복", "ok"], ["run", "0.60 s", "반복", "ok", true], ["attack", "0.45 s", "한 번", "edit"], ["dodge", "요청됨", "", "none"]];
+R.anim = () => ({
+	leftExtra: `<div class="ph"><b>클립</b><em>요청 4 · 있음 3</em><span class="grow"></span><button class="ib" title="클립 추가"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button></div><div class="tree">${CLIPS.map(([n, s, l, st, on]) => `<div class="li ${on ? "on" : ""}"><span class="dot d-${st}"></span><span class="nm mono">${n}</span><em>${s}${l ? " · " + l : ""}</em></div>`).join("")}<div style="padding:8px 6px"><button class="agent" style="width:100%">없는 클립 만들기 (dodge)</button></div></div>`,
+	crumb: `<b>Ember Quest</b><span class="muted">/ characters /</span><b>swordsman</b><span class="muted">/ run</span>`,
+	center: stagebar("anim", "swordsman") + vpbar(`<span class="chip">출력 12 fps · 8프레임</span><span class="vsep"></span>`) + `<div class="stage">
+		<div class="pane"><div class="pane-h"><b>재생</b><span>45° · 실시간</span><span class="grow"></span><span class="mono">frame 5/8</span></div><div class="pane-b"><div class="frame" style="width:256px;height:256px;display:grid;place-items:center;background:#1c1d22"><div class="anim-run" style="transform:scale(2);transform-origin:center"></div></div></div></div>
+		<div class="pane"><div class="pane-h"><b>출력 프레임</b><span>시트에 들어갈 그대로</span></div><div class="pane-b" style="align-content:center"><div><div class="strip">${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<div class="${i === 4 ? "on" : ""}" style="background-position:-${i * 58}px 0"><span>${i + 1}</span></div>`).join("")}</div>
+		<div class="muted" style="font-size:11px;margin-top:8px">방향 8 × 8프레임 = 64칸 · 발 접지 ✓ · 루프 이음매 ✓</div></div></div></div>
+	</div>
+	<div class="tl"><div class="transport"><button class="ib">${ICON.play}</button><span class="mono muted" style="font-size:11px">0.27 / 0.60 s</span><span class="vsep"></span><span class="chip">60fps 편집</span><span class="chip">반복</span><span class="grow"></span><button class="ghost">키 추가</button><button class="ghost">히트스톱</button></div>
+	<div class="tracks"><div class="tl-labels"><div class="tl-label head">run</div><div class="tl-label">root</div><div class="tl-label">hips</div><div class="tl-label on">arm_r</div><div class="tl-label">leg_l</div><div class="tl-label">leg_r</div><div class="tl-label">효과</div></div>
+	<div class="lanes"><div class="lane ruler">${[0, 25, 50, 75].map((p, i) => `<span class="tick" style="left:${p}%"><span>${(i * 0.15).toFixed(2)}</span></span>`).join("")}</div>
+		<div class="lane main">${[2, 26, 50, 74, 98].map((p) => `<span class="k" style="left:${p}%"></span>`).join("")}</div>
+		<div class="lane">${[2, 50, 98].map((p) => `<span class="k" style="left:${p}%"></span>`).join("")}</div>
+		<div class="lane on">${[2, 26, 50, 74, 98].map((p) => `<span class="k ${p === 50 ? "on" : ""}" style="left:${p}%"></span>`).join("")}</div>
+		<div class="lane">${[2, 38, 74].map((p) => `<span class="k" style="left:${p}%"></span>`).join("")}</div>
+		<div class="lane">${[14, 50, 86].map((p) => `<span class="k" style="left:${p}%"></span>`).join("")}</div>
+		<div class="lane"><span class="span" style="left:48%;width:6%"></span></div>
+		<span class="playhead" style="left:45%"></span></div></div></div>` +
+		reqbar(`<span class="chip scope">범위: clip:run</span><span class="chip scope">뼈대 arm_r <x>×</x></span><span class="chip">프레임 5</span>`, "이 클립에 대해 요청 (예: 칼을 든 팔이 덜 흔들리게, 상체를 더 숙이게)"),
+	right: `<div class="rtabs"><button>속성</button><button class="on">에이전트</button><button>검사</button></div><div class="rbody">
+		<div class="msg user"><div class="who">나 · clip:run · 뼈대 arm_r</div>달릴 때 칼 든 팔이 너무 흔들려. 칼은 몸 쪽에 붙이고 왼팔만 크게 흔들어.</div>
+		<div class="msg agent"><div class="who"><b>에이전트</b> · 작업 #12 · fix</div>run의 arm_r 키 5개 중 3개의 회전 폭을 줄이고 칼끝을 뒤로 눕혔다. 왼팔 진폭은 1.4배.
+			<div class="steps"><div class="step"><span class="dot d-ok"></span>범위 확인: clip:run만 바뀜</div><div class="step"><span class="dot d-ok"></span>루프 이음매 · 접지 · 관절 검사 통과</div><div class="step"><span class="dot d-ok"></span>반영 (rev 41)</div></div></div>
+		<div class="msg"><div class="who">앱</div>시트가 최신 버전(v3)과 달라졌다. <button class="ghost" style="height:20px;padding:0 4px;color:var(--accent-text)">시트 렌더</button></div>
+	</div>`,
+});
+
+// ---------- ⑥ sheet ----------
+R.sheet = () => {
+	// rows = clip × direction, columns = output frames (first 8 of each clip; the engine's own strips)
+	const rowsOf = { idle: 3, run: 1, attack: 4 };
+	let g = `<div class="hd"></div>${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<div class="hd">${n}</div>`).join("")}`;
+	for (const c of ["idle", "run", "attack"]) for (const a of [0, 45, 90]) g += `<div class="lab">${c} ${a}°</div>${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<div class="runf" style="background-image:url(img/${c}_${a}.png);background-size:512px ${rowsOf[c] * 64}px;background-position:-${i * 64}px 0"></div>`).join("")}`;
+	g += `<div class="lab" style="height:22px">…</div><div class="hd" style="grid-column:span 8;height:22px">135° ~ 315° 15행 더 · 전부 24행 × 최대 8열</div>`;
+	return {
+		crumb: `<b>Ember Quest</b><span class="muted">/ characters /</span><b>swordsman</b><span class="muted">/ 시트</span>`,
+		center: stagebar("sheet", "swordsman") + `<div class="vpbar"><div class="seg"><button class="on">v3</button><button>v2와 비교</button></div><span class="vsep"></span><div class="chan"><button class="on">Baked</button><button>Albedo</button><button>Normal</button></div><span class="grow"></span><span class="chip">512 × 1536 · 192칸</span></div>
+			<div class="sheet"><div class="sheetimg">${g}</div></div>` + reqbar(`<span class="chip scope">범위: 시트 v3</span>`, "시트에 대해 말하기 (예: attack 3번 프레임 칼이 잘린다)"),
+		right: `<div class="rtabs"><button class="on">버전</button><button>내보내기</button></div><div class="rbody">
+			<div class="ver on"><b>v3</b><span>run 팔 흔들림 수정</span><span class="muted mono" style="font-size:11px">방금</span></div>
+			<div class="ver"><b>v2</b><span>attack 추가</span><span class="muted mono" style="font-size:11px">어제</span></div>
+			<div class="ver"><b>v1</b><span>첫 시트</span><span class="muted mono" style="font-size:11px">12/12</span></div>
+			<div class="sec"><div class="sec-h">내보내기<span class="src muted">프로젝트</span></div><div class="sec-b">
+				${f("대상", `<input type="text" class="mono" value="Assets/Sprites/characters">`, "inh")}${f("파일", `<span class="mono muted" style="font-size:11px">swordsman_{clip}.png + .json</span>`)}${f("채널", `<span class="chip">Baked</span><span class="chip">Normal</span>`)}
+				<div style="display:flex;gap:4px;margin-top:6px"><button class="primary">v3 내보내기</button><button class="ghost">폴더 열기</button></div>
+				<div class="muted" style="font-size:11px;line-height:1.5;margin-top:4px">마지막 내보내기: v2 · 어제 · Assets/Sprites/characters/swordsman_*.png (6개 파일)</div></div></div>
+		</div>`,
+	};
+};
+
+function render() {
+	const r = R[screen]();
+	$("#crumb").innerHTML = r.crumb;
+	$("#status").innerHTML = r.status ?? `<span>rev 41</span><span>엔진 4.2 ms/frame</span><span class="grow"></span><span>git: 2 changed</span>`;
+	$("#body > .vline").classList.toggle("hidden", screen === "welcome");
+	$("#center").innerHTML = r.center;
+	$("#right").innerHTML = r.right;
+	$("#body").classList.toggle("no-right", !!r.noRight);
+	$("#rline").classList.toggle("hidden", !!r.noRight);
+	$("#right").classList.toggle("hidden", !!r.noRight);
+	$("#left").classList.toggle("hidden", screen === "welcome");
+	$("#body").style.gridTemplateColumns = screen === "welcome" ? "minmax(0,1fr)" : "";
+	$("#jobpill").classList.toggle("hidden", screen === "welcome");
+	// the asset list folds up when an asset is open; the asset's own list goes under it
+	document.querySelectorAll(".left .extra").forEach((e) => e.remove());
+	drawTree(!!r.leftExtra);
+	if (r.leftExtra) {
+		const d = document.createElement("div");
+		d.className = "extra"; d.style.cssText = "display:flex;flex-direction:column;flex:1;min-height:0;border-top:1px solid var(--line)";
+		d.innerHTML = r.leftExtra;
+		$("#tree").after(d);
+	}
+	document.querySelectorAll(".note").forEach((n) => n.classList.toggle("cur", n.dataset.for === screen));
+	document.querySelectorAll(".mock [data-go]").forEach((b) => b.classList.toggle("on", b.dataset.go === screen));
+}
+document.addEventListener("click", (e) => {
+	const go = e.target.closest("[data-go]");
+	if (go) { screen = go.dataset.go; return render(); }
+	const a = e.target.closest("[data-asset]");
+	if (a) { if (a.dataset.asset === "goblin_archer") { screen = "new"; } else { selected = "swordsman"; if (screen === "overview" || screen === "new") screen = "model"; } return render(); }
+	const d = e.target.closest("[data-dense]");
+	if (d) { document.documentElement.classList.toggle("dense-studio", d.dataset.dense === "studio"); document.querySelectorAll("[data-dense]").forEach((b) => b.classList.toggle("on", b === d)); }
+});
+$("#noteBtn").onclick = () => { $("#app").classList.toggle("notes-on"); $("#noteBtn").classList.toggle("on"); };
+render();
+</script>
+</body>
+</html>
