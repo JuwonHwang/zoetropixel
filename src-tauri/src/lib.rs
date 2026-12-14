@@ -508,7 +508,6 @@ pub fn run() {
             engine::engine_check,
             engine::engine_export,
             engine::engine_list,
-            project::project_parse,
             project::project_open,
             project::project_close,
             project::project_save,
@@ -523,9 +522,9 @@ pub fn run() {
             project::project_edit,
             project::project_render,
             project::project_sheet,
+            project::project_still,
             project::project_restore,
             project::project_drop_version,
-            project::project_export,
             project::project_tool
         ])
         .build(tauri::generate_context!())

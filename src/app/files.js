@@ -1,7 +1,9 @@
 // Project files: doc state, opening, recent files, file list
 import * as io from "./io.js";
-import { $, ASSETS, HOME_DIR, S, addAsset, doc } from "./state.js";
+import { $, ASSETS, HOME_DIR, S, addAsset, doc, isEngine } from "./state.js";
 import { rebuildModel, stopJob } from "./flow.js";
+import { closeProject, openProject, sheetAgain, watchProjects } from "./project.js";
+import { closeProjectAsset } from "./studio.js";
 import { renderAll } from "./view.js";
 import { GLIGHT } from "./render-panel.js";
 import { closeMenu, confirmBox, toast } from "./main.js";
@@ -12,7 +14,9 @@ export const FORMAT = "zoetropixel";
 // Bump when the saved shape changes, and add a step to migrate() so older files still open.
 // A file from a newer app is refused instead of opened, so saving it here can't drop fields this version doesn't know
 // 2: version sheets wrap into rows (meta.cols, see sheet.js). Version 1 sheets are one row, which no cols already means
-export const FORMAT_VERSION = 4;
+// 5: the engine pipeline. doc.method may be "engine", and the top-level `engine` section (written and read by Rust,
+// engine/src/zpx.rs) holds the asset, the request, the sheet settings and the versions' asset snapshots
+export const FORMAT_VERSION = 5;
 export function migrate(x) {
 	// 3: the 3D method. Earlier files all hold a voxel model. An older app must not open a mesh file, whose model.mjs
 	// it would build as voxels, so files saved from 3 on are refused there
@@ -23,6 +27,8 @@ export function migrate(x) {
 	// 4: reference images (refs), the user's own images among the candidates (mine), the plan and where settings came from (src).
 	// Nothing to convert; an older app would drop these fields on save, so it must not open these files
 	if (x.version < 4) x.version = 4;
+	// 5: nothing to convert. Voxel and mesh files keep model.mjs, their versions and images, and get no engine section
+	if (x.version < 5) x.version = 5;
 	return x;
 }
 export const RECENT_KEY = "zoetropixel-recent";
@@ -113,6 +119,17 @@ function addDoc(x, path, name) {
 	const d = newDocState({ ...x.doc, path, name });
 	d.savedAt = x.savedAt ?? null;
 	d.workId ??= crypto.randomUUID();
+	// A copy of a file that is open has the same work id: the copy gets its own, so the two projects stay apart in Rust
+	if (S.docs.some((o) => o.workId === d.workId)) d.workId = crypto.randomUUID();
+	d.loops ??= {};
+	if (isEngine(d)) {
+		watchProjects();
+		openProject(d, x.engine ?? null)
+			// A version whose sheet image is not in the file is drawn again from its asset snapshot
+			.then(() => Promise.all(d.versions.filter((v) => !ASSETS.has(v.src)).map((v) => sheetAgain(d, v.n).catch(() => {}))))
+			.then(renderAll)
+			.catch((err) => toast(t("Could not read the engine asset of the project: {err}", { err: err.message ?? err })));
+	}
 	if (d.modelSrc)
 		rebuildModel(d)
 			.then((m) => ((d.model = m), (d._turn = null), renderAll()))
@@ -138,8 +155,9 @@ export function newDoc({ blank = false } = {}) {
 	closeMenu();
 	for (const x of S.docs.filter((x) => x.blank)) S.docs.splice(S.docs.indexOf(x), 1);
 	if (!blank) untitled++;
-	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, method: "voxel", brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
+	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
 	d.blank = blank;
+	watchProjects();
 	S.docs.push(d);
 	S.sideTab = "agent";
 	activate(d.id);
@@ -153,6 +171,12 @@ export function claimBlank(d) {
 export function activate(id) {
 	S.active = id;
 	renderAll();
+}
+// A closed tab: its engine project leaves Rust and the studio, so opening the file again reads the file
+export function dropProject(d) {
+	if (!isEngine(d) || !d.workId) return;
+	closeProjectAsset(d.workId);
+	closeProject(d);
 }
 export const fileName = (d) => (d.path ? d.path.split("/").pop() : d.name);
 export const curVer = (d) => d.versions.find((v) => v.n === (d.viewing ?? d.current)) ?? null;
@@ -179,6 +203,7 @@ export async function trashSprite(p) {
 	}
 	if (d) {
 		if (d.job) stopJob(d);
+		dropProject(d);
 		const i = S.docs.indexOf(d);
 		S.docs.splice(i, 1);
 		if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;

@@ -24,6 +24,10 @@ export type Entry = {
 };
 export type Palette = { id: string; name: string; colors: string[]; builtin?: boolean; origin?: string };
 export type PaletteDraft = { name: string; colors: string[] };
+// One finding of the engine's check of a model or a clip
+export type Diag = { level: "error" | "warning"; code: string; section: string; message: string };
+export type CheckState = "checked" | "edited" | "missing";
+export type Method = "engine" | "voxel" | "mesh";
 export type PlanKey = "palette" | "elev" | "height" | "method" | "angles" | "anims";
 export type DocVM = {
 	created: boolean;
@@ -52,8 +56,13 @@ export type DocVM = {
 	// Fixed frame size, or null = auto (fits the poses). frameSize: the current version's frame
 	cell: { w: number; h: number } | null;
 	frameSize: { w: number; h: number } | null;
-	// 3D method: a model made of cells or of shapes
-	method: "voxel" | "mesh";
+	// 3D method: the engine's asset (shapes on bones), a model made of cells, or one made of shapes
+	method: Method;
+	isEngine: boolean;
+	// Engine projects: the state and the check findings of the model and of each clip, and what is not handed to the engine yet
+	eng: null | { model: CheckState; modelReport: Diag[]; clips: Record<string, { state: CheckState; sec: number; loop: boolean; report: Diag[] }>; pending: { asset: boolean; settings: boolean } };
+	// Requested loop setting per motion (null or absent: the agent decides)
+	loops: Record<string, boolean | null>;
 	dirs: number;
 	anims: string[];
 	animNames: Record<string, string>;
@@ -116,6 +125,9 @@ export type Host = {
 	pipeRun(): void;
 	pipeRevert(): void;
 	setTiming(anim: string | null, key: "sec" | "fps" | "frames", v: number | null): void;
+	setLoop(anim: string, v: boolean | null): void;
+	// Opens the engine studio on this project's asset, with that clip selected
+	openStudio(clip?: string | null): void;
 	setViewPreset(k: "side" | "quarter" | "top" | "custom", turn?: number): void;
 	makeSprite(): void;
 	toggleAnim(anim: string): void;

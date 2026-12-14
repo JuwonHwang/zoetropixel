@@ -1,9 +1,9 @@
 import { cn } from "cn";
-import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
+import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, SquareArrowOutUpRightIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useHost } from "./ctx";
-import type { Dir, PanelKind, PipeStep, PlanKey, RedoKind, Stage } from "./host";
+import type { Diag, Dir, DocVM, PanelKind, PipeStep, PlanKey, RedoKind, Stage } from "./host";
 import { t } from "./i18n";
 // timing.js has no type declarations (allowJs is off), so it is typed here
 // @ts-ignore
@@ -130,6 +130,42 @@ const Dial: FC<{ value: Dir | null; onPick: (d: Dir) => void; names: Record<Dir,
 		)}
 	</div>
 );
+
+// ---------- Engine projects ----------
+// Voxels are refitted to a new height; an engine asset is drawn at any height
+const redoOf = (d: DocVM): RedoKind[] => (d.isEngine ? d.redo.filter((r) => r !== "refit") : d.redo);
+// Frame size: editable for voxel and mesh projects. The engine's frame is always height × height
+const CellField: FC = () => {
+	const { host, snap } = useHost();
+	const d = snap.doc;
+	if (d.isEngine)
+		return (
+			<span className="flex min-h-6 items-center font-mono text-[12.5px] tabular-nums">
+				{d.height}×{d.height} px
+			</span>
+		);
+	return <FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={!!snap.job} onChange={(v) => host.set("cell", v)} />;
+};
+const StudioButton: FC<{ clip: string | null }> = ({ clip }) => {
+	const { host, snap } = useHost();
+	return (
+		<Secondary onClick={() => host.openStudio(clip)} disabled={!!snap.job}>
+			<SquareArrowOutUpRightIcon className="size-3.5" />
+			{t("Open in studio")}
+		</Secondary>
+	);
+};
+// What the engine's check found in the model or in one clip
+const Findings: FC<{ items: Diag[] | undefined }> = ({ items }) =>
+	items?.length ? (
+		<ul className="flex flex-col gap-1 text-[12.5px] leading-snug">
+			{items.map((x, i) => (
+				<li key={i} className={cn("selectable break-words", x.level === "error" ? "text-[#ff9a87]" : "text-muted-foreground")}>
+					{x.message}
+				</li>
+			))}
+		</ul>
+	) : null;
 
 // ---------- Creation settings ----------
 // ---------- Per-file engine override: collapsed under panels with a pending agent task ----------
@@ -350,7 +386,7 @@ const Sprite: FC = () => {
 		frames: d.anims.length ? `${d.anims.map(frameOf).join(" · ")} ${t("Frames")}` : "–",
 		view: presetSummary(d),
 		dirs: t("{n} directions", { n: d.angles.length }),
-		cell: d.cell ? `${d.cell.w}×${d.cell.h}px` : d.frameSize ? `${t("Auto")} · ${d.frameSize.w}×${d.frameSize.h}px` : t("Auto"),
+		cell: d.isEngine ? `${d.height}×${d.height} px` : d.cell ? `${d.cell.w}×${d.cell.h}px` : d.frameSize ? `${t("Auto")} · ${d.frameSize.w}×${d.frameSize.h}px` : t("Auto"),
 		render: d.rendererName,
 		shade: t(SHADE_NAME[p.shading]),
 	};
@@ -359,11 +395,13 @@ const Sprite: FC = () => {
 		frames: <FramesField />,
 		view: <ViewPresetField disabled={busy} compact />,
 		dirs: <DirField angles={d.angles} disabled={busy} onChange={(a) => host.set("angles", a)} variant={dirV} />,
-		cell: <FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />,
+		cell: <CellField />,
 		render: d.has3d ? <AppPart part="renderer" /> : <p className="text-muted-foreground text-[12px]">{t("A 3D model is needed to change this.")}</p>,
 		shade: d.has3d ? <AppPart part="shading" /> : <p className="text-muted-foreground text-[12px]">{t("A 3D model is needed to change this.")}</p>,
 	};
-	const changed = PIPE.filter(([k]) => p.steps[k]).map(([, n]) => t(n));
+	// The engine draws with its own renderer and shading: those two steps belong to voxel and mesh projects
+	const steps = d.isEngine ? PIPE.filter(([k]) => k !== "render" && k !== "shade") : PIPE;
+	const changed = steps.filter(([k]) => p.steps[k]).map(([, n]) => t(n));
 	const plan: ReactNode[] = [];
 	if (!snap.hasVersion || p.missing.length)
 		plan.push(
@@ -384,11 +422,11 @@ const Sprite: FC = () => {
 			<div className="flex flex-col">
 				<p className="text-muted-foreground mb-2 text-[12px]">{t("Height {h}px (set in the 3D model stage)", { h: d.height })}</p>
 				<ol className="flex flex-col">
-					{PIPE.map(([k, n], i) => {
+					{steps.map(([k, n], i) => {
 						const on = p.steps[k], open = !closed.includes(k);
 						return (
 							<li key={k} className="relative pb-3.5 pl-[26px] last:pb-1">
-								{i < PIPE.length - 1 ? <span className={cn("absolute top-5 bottom-0 left-2 w-0.5", on ? "bg-work/45" : "bg-[#3b3e47]")} /> : null}
+								{i < steps.length - 1 ? <span className={cn("absolute top-5 bottom-0 left-2 w-0.5", on ? "bg-work/45" : "bg-[#3b3e47]")} /> : null}
 								<span className={cn("absolute top-0.5 left-0 grid size-[18px] place-items-center rounded-full border font-mono text-[10.5px] font-semibold", on ? "border-work/60 bg-work-soft text-work-text" : "bg-muted border-[#3b3e47] text-[#6f727c]")}>{i + 1}</span>
 								<button type="button" aria-expanded={open} onClick={() => toggle(k)} className="flex h-[22px] w-full items-center gap-1.5 text-left">
 									<b className="text-[12.5px] font-semibold">{t(n)}</b>
@@ -519,9 +557,9 @@ const Voxel: FC = () => {
 					<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
 				</Field>
 				<Field label={t("Frame size")}>
-					<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
+					<CellField />
 				</Field>
-				{d.refit ? (
+				{d.refit && !d.isEngine ? (
 					<Primary onClick={() => host.approveVoxel()} disabled={busy}>
 						<BoxIcon className="size-3.5" />
 						{t("Refit voxels to {h}px", { h: d.height })}
@@ -729,7 +767,7 @@ const RedoRow: FC = () => {
 	const label: Record<RedoKind, string> = { refit: t("Refit voxels to {h}px", { h: d.height }), sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
 	return (
 		<>
-			{d.redo.map((r) => (
+			{redoOf(d).map((r) => (
 				<Primary key={r} onClick={() => host.redo(r)} disabled={busy}>
 					{r === "refit" ? <BoxIcon className="size-3.5" /> : r === "sprite" ? <FilmIcon className="size-3.5" /> : <ImagesIcon className="size-3.5" />}
 					{label[r]}
@@ -764,7 +802,7 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 					<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
 				</Field>
 				<Field label={t("Frame size")}>
-					<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
+					<CellField />
 				</Field>
 				<RedoRow />
 			</>
@@ -883,7 +921,7 @@ const InspectorBody: FC = () => {
 	const redoLabel: Record<RedoKind, string> = { refit: t("Refit voxels to {h}px", { h: d.height }), sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
 	// Stage to rebuild due to this section's settings (earliest first if several)
 	const redoFor = (k: PanelKind): Redo | null => {
-		const r = d.redo.find((x) => REDO_FOR[x].includes(k));
+		const r = redoOf(d).find((x) => REDO_FOR[x].includes(k));
 		return r ? { label: redoLabel[r], run: () => host.redo(r), disabled: busy } : null;
 	};
 	const section = (k: PanelKind) => (
@@ -900,7 +938,14 @@ const InspectorBody: FC = () => {
 	else if (n === "model")
 		body = (
 			<>
-				{d.has3d && d.method !== "mesh" ? (
+				{d.isEngine ? (
+					d.has3d ? (
+						<InspSection id="engine-model" title={t("3D model")} icon={BoxIcon}>
+							<StudioButton clip={null} />
+							<Findings items={d.eng?.modelReport} />
+						</InspSection>
+					) : null
+				) : d.has3d && d.method !== "mesh" ? (
 					<InspSection id="voxedit" title={t("Voxel editing")} icon={BoxIcon}>
 						<AppPart part="voxedit" />
 					</InspSection>
@@ -932,7 +977,7 @@ const InspectorBody: FC = () => {
 				</InspSection>
 				<InspSection id="pick-more" title={t("Other settings")} icon={SlidersHorizontalIcon}>
 					<Field label={t("Frame size")}>
-						<FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={busy} onChange={(v) => host.set("cell", v)} />
+						<CellField />
 					</Field>
 					<Field label={t("Frames")}>
 						<FramesField />
@@ -955,11 +1000,20 @@ const AnimNode: FC<{ a: string }> = ({ a }) => {
 		o = d.frames.per[a] ?? {},
 		name = d.animNames[a] ?? a;
 	const r2 = (v: number | null) => (v == null ? t("Auto") : String(Math.round(v * 100) / 100));
+	// Engine projects: the requested loop setting, else what the clip has. Neither: no option is marked
+	const clip = d.isEngine ? d.eng?.clips[a] : undefined;
+	const loop = d.isEngine ? (d.loops[a] ?? clip?.loop ?? null) : null;
 	return (
 		<>
 			<InspSection id="anim-desc" title={t("Motion description")} icon={FileTextIcon}>
 				<p className="selectable text-[13px] leading-relaxed break-words whitespace-pre-wrap">{d.animDescs[a] || "–"}</p>
 			</InspSection>
+			{d.isEngine && d.has3d ? (
+				<InspSection id="engine-clip" title={t("Animation")} icon={BoxIcon}>
+					<StudioButton clip={a} />
+					<Findings items={clip?.report} />
+				</InspSection>
+			) : null}
 			<InspSection id="anim-timing" title={t("Timing")} icon={FilmIcon}>
 				<Field label={t("Time (s)")}>
 					<NumBox value={o.sec ?? null} step={0.05} placeholder={r2(x.sec)} label={t("{anim} cycle time (s)", { anim: name })} disabled={busy} onSet={(v) => host.setTiming(a, "sec", v)} />
@@ -970,6 +1024,11 @@ const AnimNode: FC<{ a: string }> = ({ a }) => {
 				<Field label={t("Frames")}>
 					<NumBox value={o.sec != null ? x.n : null} placeholder={x.n == null ? t("Auto") : String(x.n)} label={t("{anim} frame count", { anim: name })} disabled={busy} onSet={(v) => host.setTiming(a, "frames", v)} />
 				</Field>
+				{d.isEngine ? (
+					<Field label={t("Playback")}>
+						<Seg label={t("Playback")} items={[["loop", t("Loop")], ["once", t("Once")]] as [string, string][]} value={loop == null ? "" : loop ? "loop" : "once"} disabled={busy} onPick={(v) => host.setLoop(a, v === "loop")} />
+					</Field>
+				) : null}
 			</InspSection>
 			<div className="p-3">
 				<button type="button" disabled={busy} onClick={() => host.toggleAnim(a)} className="border-input bg-well flex h-8 w-full items-center justify-center rounded-md border text-[13px] font-medium hover:bg-white/6 disabled:opacity-40">

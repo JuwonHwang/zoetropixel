@@ -2,17 +2,21 @@
 import * as io from "./io.js";
 import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { ASSETS, METHODS, isMesh, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
+import { ASSETS, METHODS, isMesh, isEngine, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, DIRS, DIR_NAME, EXT, HOME_DIR, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
 import { claimBlank, curVer, prevVer, touch } from "./files.js";
 import { RENDER_DEFAULTS, rendererOpt } from "./voxel.js";
 import { rendererName, rendererPart, rerender, revertRender, setPreset, shadingPart } from "./render-panel.js";
-import { anglesChanged, cellKey, framesKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
+import { anglesChanged, cellKey, framesKey, loopsKey, lightOf, nextVer, shadingOf, specAnims, specOf, styleOf, verLabel } from "./flow.js";
 import { AGENT_LABEL, isAuto, rgbaUrl, outlineColor, redoList, reachedPanels, redrawCands, buildModelSrc, rebuildModel, askedPanel, effAgent, effEngine, exportDirs, openPanel, openSprite, refitNeeded, refitVoxel, say, settings, startAnim, startFeedback, startStepFeedback, startVoxel, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, pickRefs } from "./flow.js";
 import { renderAll, setStage, side, toggleTool, voxInspector } from "./view.js";
 import { nodeName, selectNode, validNode } from "./graph.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
 import { DEFAULT_FPS, MAX_FRAMES, timingOf } from "./timing.js";
+import { ENGINE_FPS, deriveModel } from "./project.js";
+import { openProjectAsset } from "./studio.js";
+import { engineRender } from "./flow.js";
+import { save } from "./main.js";
 
 const previewCache = { model: null, key: "", list: [] };
 // Only the table values (names) are in the UI language
@@ -40,13 +44,13 @@ function pipeState(d) {
 	const has = d.versions.length > 0;
 	const steps = {
 		anim: has && [...d.anims].sort().join() !== [...specAnims(d)].sort().join(),
-		frames: has && (spec.frames ?? "null") !== framesKey(d),
+		frames: has && ((spec.frames ?? "null") !== framesKey(d) || (isEngine(d) && (spec.loops ?? "null") !== loopsKey(d))),
 		view: has && spec.elev != null && spec.elev !== d.elev,
 		dirs: has && anglesChanged(d),
-		cell: has && JSON.stringify(spec.cell ?? null) !== cellKey(d),
+		cell: has && !isEngine(d) && JSON.stringify(spec.cell ?? null) !== cellKey(d),
 		// Shading bands live in renderer settings but are edited in the shading stage, so count them there
-		render: has && JSON.stringify({ ...optOf(specStyle), bands: 0 }) !== JSON.stringify({ ...optOf(styleOf(d)), bands: 0 }),
-		shade: has && (JSON.stringify(specLight ?? null) !== JSON.stringify(lightOf(d)) || optOf(specStyle).bands !== optOf(styleOf(d)).bands),
+		render: has && !isEngine(d) && JSON.stringify({ ...optOf(specStyle), bands: 0 }) !== JSON.stringify({ ...optOf(styleOf(d)), bands: 0 }),
+		shade: has && !isEngine(d) && (JSON.stringify(specLight ?? null) !== JSON.stringify(lightOf(d)) || optOf(specStyle).bands !== optOf(styleOf(d)).bands),
 	};
 	const pending = has && redoList(d).includes("sprite");
 	return { steps, other: pending && !Object.values(steps).some(Boolean), pending, next: nextVer(d), shading: shadingOf(d), missing: d.model ? d.anims.filter((a) => !d.model.anims?.[a]) : [], inModel: Object.keys(d.model?.anims ?? {}) };
@@ -58,6 +62,14 @@ function jobPlan(d) {
 	const drew = j.steps.some((s) => s.label === t("Draw sprites"));
 	const row = (id, name, state) => ({ id, name: t(name), state });
 	if (j.kind === "plan") return [row("plan", "Plan", "run")];
+	// An engine job: the stages Rust planned for it (finished parts of the project are not in the list)
+	if (isEngine(d) && ["build", "feedback", "render"].includes(j.kind)) {
+		const live = d.eng?.job?.id === j.eng?.id ? d.eng.job.stages : (j.eng?.stages ?? []);
+		const name = (id) => (id === "model" ? t("3D model") : id === "fix" ? t("Fix") : id === "render" ? t("Draw sprites") : animLabel(d, id.slice(5)));
+		const state = (s) => (s.status === "done" ? "done" : s.id === j.at || s.status === "running" ? "run" : "wait");
+		const rows = live.map((s) => ({ id: s.id, name: name(s.id), state: state(s) }));
+		return [...(j.withPlan ? [row("plan", "Plan", rows.length ? "done" : "run")] : []), ...rows];
+	}
 	if (j.kind === "build") {
 		const parts = [...(j.withPlan ? [["plan", "Plan"]] : []), ["model", "3D model"], ...(d.anims.length ? [["poses", "Motion poses"]] : []), ["draw", "Draw sprites"]];
 		const at = parts.findIndex(([id]) => id === j.part);
@@ -100,7 +112,7 @@ export const chatHost = {
 		// The 3D method is chosen before the 3D model is made
 		if (k === "method" && (d.voxel || !METHODS.includes(v))) return;
 		// Remember the height the voxels were fitted to: changing height alone doesn't refit; the button below does
-		if (k === "height" && d.voxel && d.fitHeight == null && !isMesh(d)) d.fitHeight = d.height;
+		if (k === "height" && d.voxel && d.fitHeight == null && !isMesh(d) && !isEngine(d)) d.fitHeight = d.height;
 		d[k] = v;
 		markUser(d, k);
 		if (k === "angles") d.dirs = v.length;
@@ -153,7 +165,9 @@ export const chatHost = {
 	// Works before the animation exists too: the values go to the agent when it makes the motion, and can be changed again after
 	setTiming: (anim, key, v) => {
 		const d = doc();
-		if (!d || d.job || !d.modelSrc) return;
+		if (!d || d.job || !(d.modelSrc || isEngine(d))) return;
+		// A value set here is the user's: a later plan keeps it
+		if (anim != null) d.src = { ...d.src, timing: { ...d.src?.timing, [anim]: { ...d.src?.timing?.[anim], [key === "frames" ? "sec" : key]: "user" } } };
 		const f = { fps: d.frames?.fps ?? null, per: structuredClone(d.frames?.per ?? {}) };
 		const ok = v != null && Number.isFinite(v) && v > 0;
 		const fpsVal = (x) => Math.max(1, Math.min(60, Math.round(x)));
@@ -170,7 +184,7 @@ export const chatHost = {
 			const cur = timingOf(f, animBase(d), anim);
 			if (!ok) put("sec", null);
 			else {
-				const fps = cur.fps ?? DEFAULT_FPS;
+				const fps = cur.fps ?? (isEngine(d) ? ENGINE_FPS : DEFAULT_FPS);
 				put("sec", secVal(Math.min(MAX_FRAMES, Math.round(v)) / fps));
 				if (cur.fps == null) put("fps", fps);
 			}
@@ -178,10 +192,32 @@ export const chatHost = {
 		d.frames = f.fps == null && !Object.keys(f.per).length ? null : f;
 		touch(d);
 		const want = JSON.stringify(d.frames);
+		if (isEngine(d)) return deriveModel(d), renderAll();
 		rebuildModel(d)
 			.then((m) => JSON.stringify(d.frames) === want && ((d._voxKeep = m), (d.model = m), (d._turn = null), renderAll()))
 			.catch((err) => toast(err.message ?? String(err)));
 		renderAll();
+	},
+	// Loop setting of a motion (engine projects): true repeats, false plays once, null leaves it to the agent
+	setLoop: (anim, v) => {
+		const d = doc();
+		if (!d || d.job || !isEngine(d)) return;
+		const loops = { ...d.loops };
+		if (v == null) delete loops[anim];
+		else loops[anim] = !!v;
+		d.loops = loops;
+		d.src = { ...d.src, timing: { ...d.src?.timing, [anim]: { ...d.src?.timing?.[anim], loop: "user" } } };
+		touch(d);
+		renderAll();
+	},
+	// The project's asset in the engine studio, with a clip selected. The studio edits the same asset Rust holds:
+	// its Save saves this project file, and its sheet button draws a new version here
+	openStudio: async (clip = null) => {
+		const d = doc();
+		if (!d || !isEngine(d) || !d.eng?.has_asset) return false;
+		const ok = await openProjectAsset({ id: d.workId, name: d.name, clip, hooks: { save: () => save(d), render: async () => void (engineRender(d, t("Edited in the studio")) || toast(t("The sheet cannot be drawn now: a task is running or a chosen motion is not made yet."))) } });
+		renderAll();
+		return ok;
 	},
 	setStill: () => {
 		const d = doc();
@@ -266,7 +302,8 @@ export const chatHost = {
 		const spec = specOf(d);
 		if (spec?.angles) (d.angles = [...spec.angles]), (d.dirs = d.angles.length), (d.viewPreset = spec.viewPreset ?? d.viewPreset);
 		const frames = JSON.parse(spec?.frames ?? "null");
-		if (JSON.stringify(frames) !== JSON.stringify(d.frames ?? null)) {
+		if (isEngine(d)) (d.frames = frames), (d.loops = JSON.parse(spec?.loops ?? "null") ?? {}), deriveModel(d);
+		else if (JSON.stringify(frames) !== JSON.stringify(d.frames ?? null)) {
 			d.frames = frames;
 			rebuildModel(d).then((m) => ((d._voxKeep = m), (d.model = m), renderAll()));
 		}
@@ -450,6 +487,9 @@ export function docVM(d) {
 		why: d.why,
 		voxel: !!d.voxel,
 		method: d.method ?? "voxel",
+		isEngine: isEngine(d),
+		eng: isEngine(d) && d.eng ? { model: d.eng.model.state, modelReport: d.eng.model.report ?? [], clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { state: c.state, sec: c.sec, loop: c.loop, report: c.report ?? [] }])), pending: d.eng.pending } : null,
+		loops: { ...d.loops },
 		turn: DIRS[d.view.turn],
 		has3d: !!d.model,
 		versions: d.versions.map((x) => ({ n: x.n, note: verLabel(x) })),

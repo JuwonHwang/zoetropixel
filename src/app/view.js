@@ -4,15 +4,16 @@ import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withIn
 import { cellGuide, render as renderVoxel, renderSheet, restHeight } from "./voxel.js";
 import { createViewer } from "./voxel3d.js";
 import { VOX_TOOLS, canUndoVox, editVoxel, undoVoxel, voxColor, voxColors } from "./voxel-edit.js";
-import { COMPASS, STAGES, $, isMesh, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, img, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, STAGES, $, isEngine, isMesh, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, img, put, sheetOf, verAnims } from "./state.js";
 import { APP_NAME } from "./io.js";
 import { files, activate, curVer, fileName, newDoc, openPath, prevVer, pristine, touch, trashSprite } from "./files.js";
 import { lightHandle, paintFrame, renderPending, shownSheet } from "./render-panel.js";
-import { AGENT_LABEL, effAgent, isAuto, lightOf, nextVer, outlineColor, renderKey, shadingOf, verLabel, saveSettings, say, settings, styleOf } from "./flow.js";
-import { agentPanel, chatEl, chatPublish, inspEl } from "./host.js";
+import { AGENT_LABEL, effAgent, isAuto, lightOf, nextVer, outlineColor, renderKey, shadingOf, verLabel, saveSettings, say, settings, styleOf, engineRestore } from "./flow.js";
+import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openFile, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
-import { closeNode, graphBoard, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
+import { closeNode, graphBoard, methodName, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
+import { dropVersion, engineStill } from "./project.js";
 import { t } from "../i18n/i18n.js";
 import { studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
@@ -112,7 +113,7 @@ export function renderStatus() {
 		h("span", { className: "st-file" }, d.path ? d.path : t("New unsaved file")),
 		m ? h("span", {}, t("{w}×{h} · {dirs} directions · animations: {anims} · frames: {frames}", { w: m.w, h: m.h, dirs: d.dirs, anims: d.anims.length, frames: m.frames })) : null,
 		// the 3D method, once the model is being made with it
-		d.created ? h("span", { title: t("3D method") }, isMesh(d) ? t("Mesh") : t("Voxel")) : null,
+		d.created ? h("span", { title: t("3D method") }, methodName(d)) : null,
 		h("span", { className: "grow" }),
 		d.job ? h("span", { className: "st-agent" }, h("i"), t("Agent working · {step}", { step: d.job.steps.at(-1)?.label ?? t("Starting") })) : h("span", {}, t("Agent idle")),
 		engineButtons(d),
@@ -251,12 +252,12 @@ const voxTools = () => [
 	["pick", "pipette", t("Pick color"), "I", t("Sets the paint color to the clicked voxel's color")],
 ];
 // Voxel tools only work while the voxel 3D view is visible
-export const voxEditing = (d) => !!d && d.stage === "voxel" && !!d.model && !isMesh(d) && VOX_TOOLS.includes(S.tool);
+export const voxEditing = (d) => !!d && d.stage === "voxel" && !!d.model && !isMesh(d) && !isEngine(d) && VOX_TOOLS.includes(S.tool);
 // Left toolbox: files on top, then the current stage's own tools (voxel editing in the voxel stage). The mark tool sits by the
 // request input; the view is moved with Space-drag or the middle button and zoomed with the wheel or the zoom bar
 export function toolRail(d) {
 	const btn = ([k, ic, name, key, tip], off = false) => h("button", { type: "button", className: `rail-btn${S.tool === k ? " on" : ""}`, "aria-pressed": String(S.tool === k), disabled: off, title: `${name} (${key}) — ${tip}`, "aria-label": name, onclick: () => toggleTool(k) }, icon(ic, 18));
-	const vox = !!d && !d.blank && d.stage === "voxel" && !!d.model && !isMesh(d); // cell tools: voxel models only
+	const vox = !!d && !d.blank && d.stage === "voxel" && !!d.model && !isMesh(d) && !isEngine(d); // cell tools: voxel models only
 	return h(
 		"div",
 		{ className: "rail", role: "toolbar", "aria-label": t("Tools"), "aria-orientation": "vertical" },
@@ -352,7 +353,8 @@ export const stageView = (d) => ((d.view.byStage ??= {})[d.stage] ??= { zoom: 0,
 // Image candidates zoom relative to source pixels (1 = 100%); sprite boards use screen px per pixel.
 // The voxel stage zooms its 3D view (the viewer keeps that zoom)
 const ZOOM_STEPS = { image: [0.25, 0.33, 0.5, 0.67, 1, 1.5, 2, 3, 4, 6, 8], other: [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24] };
-const view3d = (d) => (d.stage === "voxel" && d.model ? d._v3?.viewer : null);
+// An engine project has no 3D viewer: its model view is a picture that zooms like the sprite boards
+const view3d = (d) => (d.stage === "voxel" && d.model && !isEngine(d) ? d._v3?.viewer : null);
 function nextZoom(d, dir) {
 	const cur = stageView(d).zoom || d._fit || 4;
 	const steps = ZOOM_STEPS[d.stage === "image" ? "image" : "other"];
@@ -425,6 +427,8 @@ export function pinsFor(d, match, place) {
 }
 // Tools toggle on and off. With none on, clicking does nothing and dragging rotates the 3D view
 export function toggleTool(k) {
+	// Engine models are edited in the studio, not cell by cell
+	if (VOX_TOOLS.includes(k) && isEngine(doc())) return;
 	S.tool = S.tool === k ? null : k;
 	// Paint color and undo live in the inspector
 	if (VOX_TOOLS.includes(S.tool)) S.leftTab = "inspect";
@@ -613,7 +617,45 @@ export function imageStage(d, box, r) {
 
 export function voxelStage(d, box, r) {
 	if (!d.model) return put(box, placeholder(d.job ? "" : t("No 3D model yet."), !!d.job));
-	return voxel3d(d, box, r);
+	return isEngine(d) ? engineStage(d, box, r) : voxel3d(d, box, r);
+}
+
+// Engine model: the rest pose drawn by the engine at the board's height, view angle and palette, turned in steps of 45°.
+// The asset itself is edited in the studio
+function engineStage(d, box, r) {
+	const stage = $("#stage");
+	$(".eng-bar", stage)?.remove();
+	const turn = (((d.view.turn ?? 0) % 8) + 8) % 8;
+	// While the picture of a new direction or revision is being drawn, the last one stays on screen
+	const im = engineStill(d, turn * 45) ?? d._engShown ?? null;
+	d._engShown = im;
+	const barSpace = r.width <= 760 ? 110 : 62;
+	if (!im) put(box, placeholder("", true));
+	else {
+		const w = im.naturalWidth,
+			hgt = im.naturalHeight;
+		const fit = Math.max(1, Math.min(24, Math.floor(Math.min(((r.width - 48) / w) * 0.8, ((r.height - 60 - barSpace) / hgt) * 0.8))));
+		d._fit = fit;
+		const scale = stageView(d).zoom || fit;
+		const cv = h("canvas", { className: "sprite-cv", width: w * scale, height: hgt * scale, role: "img", "aria-label": `${t("3D model view")} · ${t(DIR_NAME[DIRS[turn]])}` });
+		const ctx = cv.getContext("2d");
+		ctx.imageSmoothingEnabled = false;
+		ctx.drawImage(im, 0, 0, cv.width, cv.height);
+		put(box, h("div", { className: "anim-stage", style: `padding-bottom:${barSpace}px` }, h("div", { className: "sprite-wrap", style: `width:${cv.width}px;height:${cv.height}px` }, cv)));
+	}
+	const turnBy = (k) => ((d.view.turn = (turn + k + 8) % 8), renderAll());
+	const btn = (label, ic, k) => h("button", { type: "button", className: "v3-btn", title: label, "aria-label": label, onclick: () => turnBy(k) }, icon(ic, 15));
+	stage.append(
+		h(
+			"div",
+			{ className: "v3-play eng-bar", role: "toolbar", "aria-label": t("3D model view") },
+			btn(t("Rotate left"), "rotl", -1),
+			h("span", { className: "dial-name" }, t(DIR_NAME[DIRS[turn]])),
+			btn(t("Rotate right"), "rotr", 1),
+			h("span", { className: "v3-sep" }),
+			h("button", { type: "button", className: "v3-btn", disabled: !!d.job, onclick: () => chatHost.openStudio(null) }, icon("reveal", 14), t("Open in studio")),
+		),
+	);
 }
 
 
@@ -814,10 +856,10 @@ export function v3Overlay(d) {
 export const restH = (d) => restHeight(d.model);
 
 // Canvas input: wheel (with Ctrl · Cmd · Alt) = zoom at cursor; middle button · Space + drag · hand tool = pan; zoom tool = click to zoom (Alt zooms out)
-const STAGE_UI = ".anim-bar, .v3-hud, .view-hud";
+const STAGE_UI = ".anim-bar, .v3-hud, .eng-bar, .view-hud";
 let wheelAcc = 0;
 export function bindStage(d, stage) {
-	const is3d = () => d.stage === "voxel" && !!d.model;
+	const is3d = () => d.stage === "voxel" && !!d.model && !isEngine(d);
 	stage.onwheel = (e) => {
 		if (e.target.closest(STAGE_UI)) return;
 		e.preventDefault();
@@ -1147,6 +1189,7 @@ async function deleteVersion(d, n) {
 	const sub = n === d.current ? t("This is the current version. After deleting it, the most recent remaining version becomes current. Deleted versions cannot be restored in the app.") : t("Deleted versions cannot be restored in the app.");
 	if (!(await confirmBox(t("Delete v{n} ({name})?", { n, name: verLabel(v) }), sub, t("Delete"), true))) return;
 	d.versions.splice(d.versions.indexOf(v), 1);
+	dropVersion(d, n).catch(() => {});
 	d.marks = d.marks.filter((m) => m.ver !== n);
 	if (d.viewing === n) d.viewing = null;
 	if (d.current === n) d.current = d.versions.at(-1)?.n ?? null;
@@ -1156,6 +1199,11 @@ async function deleteVersion(d, n) {
 	renderAll();
 }
 export function restore(d, n) {
+	// An engine project: the asset and the sheet settings of that version become the project's again
+	if (isEngine(d)) {
+		if (d.job) return toast(t("Versions cannot be restored while a job is running."));
+		engineRestore(d, n).then(renderAll, (err) => toast(t("Could not restore v{n}: {err}", { n, err: err.message ?? err })));
+	}
 	d.current = n;
 	d.viewing = null;
 	say(d, { who: "user", text: t("Restore version v{n}.", { n }), version: n, auto: true });

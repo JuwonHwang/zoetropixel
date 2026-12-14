@@ -4,19 +4,20 @@ import { closeNode, openNode, selectNode } from "./graph.js";
 import { t } from "../i18n/i18n.js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { S, METHODS, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
+import { S, METHODS, isEngine, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
 import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, touch } from "./files.js";
 import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
 import { renderAll, addMark, layoutStage, setStage } from "./view.js";
 import { chatHost } from "./host.js";
-import { snapshot } from "./main.js";
+import { snapshot, writeProject } from "./main.js";
+import { restore } from "./view.js";
 import { forgetRecovery } from "./recovery.js";
 import { ENGINE_NAMES, withInstall } from "./agent.js";
 import { render as renderVoxel, partMatrices, restHeight } from "./voxel.js";
 import * as io from "./io.js";
 import { rerender } from "./render-panel.js";
 import { framePos } from "./sheet.js";
-import { ST as STUDIO, runExport, studioSave, studioSet, studioState } from "./studio.js";
+import { ST as STUDIO, runExport, studioSave, studioSet, studioState, flushProjectEdits } from "./studio.js";
 
 const VERSION = "0.1.0";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -69,7 +70,14 @@ function actionsOf(d) {
 			{ act: "sprite.make", how: s === "done" ? "make a new version with the current settings (a few minutes)" : "make the sprites (a few minutes)" },
 			...(s === "done" ? [{ act: "sprite.redraw", how: "draw a new version from the current model without the agent (seconds); fails if an animation has no poses yet" }] : []),
 		);
-	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "method.set", args: { method: '"voxel" (the model is made of cells) or "mesh" (the model is made of shapes: boxes, spheres, cylinders, capsules, lathed profiles, triangles)' } });
+	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "method.set", args: { method: '"engine" (default: one editable asset of shapes on bones with keyframed clips, drawn by the Rust engine and editable in the engine studio), "voxel" (the model is made of cells) or "mesh" (the model is made of shapes)' } });
+	if (isEngine(d) && d.voxel && s !== "busy")
+		A.push(
+			{ act: "studio.open", args: { clip: "clip id to select, or omit for the model" }, how: "open this project's asset in the engine studio (then use the engine tool: edit changes the same asset, render: true draws a new sheet version, save: {} saves the project file)" },
+			{ act: "anim.loop", args: { anim: "motion id", loop: "true (repeats) | false (plays once) | null (the agent decides)" } },
+			{ act: "anim.timing", args: { anim: "motion id", sec: "length of one pass in seconds (0.05-10) or null", fps: "output frames per second (1-60) or null" }, how: "applied to the next version without the agent" },
+			...(d.versions.length ? [{ act: "version.restore", args: { n: "version number" }, how: "that version's asset and sheet settings become the project's current state" }] : []),
+		);
 	if (["setup", "voxel", "sprite", "done"].includes(s)) A.push({ act: "frame.set", args: { size: '"WxH" in px (e.g. "48x48"): every frame of every direction is exactly that size and poses outside it are cut off; "auto": each version fits its frame to the poses' } });
 	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" });
 	if (s === "busy") A.push({ act: null, how: "use wait until the job finishes" });
@@ -162,7 +170,7 @@ const ACTS = {
 	"method.set": (d, a) => {
 		need(d, ["brief", "setup", "pick"]);
 		if (d.voxel) throw err("the 3D model already exists; the method is chosen before it is made");
-		if (!METHODS.includes(a.method)) throw err('method must be "voxel" or "mesh"');
+		if (!METHODS.includes(a.method)) throw err('method must be "engine", "voxel" or "mesh"');
 		chatHost.set("method", a.method);
 	},
 	start: (d) => (need(d, ["setup"]), startCands(d)),
@@ -209,6 +217,25 @@ const ACTS = {
 		const miss = d.anims.filter((a) => !d.model.anims?.[a]);
 		if (miss.length) throw err(`the model has no poses for ${miss.join(", ")}; sprite.make asks the agent for them`);
 		if (!rerender(d, "Redraw")) throw err("cannot redraw now (a task is running)");
+	},
+	"studio.open": async (d, a) => {
+		if (!isEngine(d) || !d.voxel) throw err("this project has no engine asset yet");
+		if (a.clip != null && !d.model?.anims?.[a.clip]) throw err(`no clip ${a.clip}. Clips: ${Object.keys(d.model?.anims ?? {}).join(", ") || "none"}`);
+		if (!(await chatHost.openStudio(a.clip ?? null))) throw err("could not open the asset in the studio");
+	},
+	"anim.loop": (d, a) => {
+		if (!isEngine(d)) throw err("loop settings belong to engine projects");
+		if (!d.anims.includes(a.anim)) throw err(`unknown motion ${a.anim}. Chosen: ${d.anims.join(", ")}`);
+		chatHost.setLoop(a.anim, a.loop ?? null);
+	},
+	"anim.timing": (d, a) => {
+		if (!d.anims.includes(a.anim)) throw err(`unknown motion ${a.anim}. Chosen: ${d.anims.join(", ")}`);
+		if ("sec" in a) chatHost.setTiming(a.anim, "sec", a.sec == null ? null : Number(a.sec));
+		if ("fps" in a) chatHost.setTiming(a.anim, "fps", a.fps == null ? null : Number(a.fps));
+	},
+	"version.restore": (d, a) => {
+		if (!d.versions.some((v) => v.n === Number(a.n))) throw err(`no version v${a.n}`);
+		restore(d, Number(a.n));
 	},
 	"engine.set": (d, a) => {
 		if (d.job) throw err("cannot change while a job is running");
@@ -281,7 +308,7 @@ function canvasUrl(w, h, data, k = 1) {
 	g.drawImage(c, 0, 0, w * k, h * k);
 	return big.toDataURL("image/png");
 }
-function see(d, a) {
+async function see(d, a) {
 	const what = a.what ?? "candidates";
 	if (what === "candidates" || what === "concept") {
 		const list = what === "concept" ? (d.concept != null ? [d.concept] : []) : d.cands;
@@ -292,6 +319,20 @@ function see(d, a) {
 		if (!d.model) throw err("no voxel model yet");
 		const angles = (a.angles ?? [0, 45, 90, 180]).map(Number);
 		const elev = a.elev != null ? Number(a.elev) : d.elev;
+		// An engine project: the rest pose drawn by the Rust engine
+		if (isEngine(d)) {
+			const out = [];
+			for (const ang of angles) {
+				const png = new Uint8Array(await invoke("project_still", { id: d.workId, angle: ang, height: d.height, elev, palette: d.palette?.colors ?? [] }));
+				const im = await createImageBitmap(new Blob([png], { type: "image/png" }));
+				const cv = Object.assign(document.createElement("canvas"), { width: im.width * 8, height: im.height * 8 });
+				const g = cv.getContext("2d");
+				g.imageSmoothingEnabled = false;
+				g.drawImage(im, 0, 0, cv.width, cv.height);
+				out.push({ type: "text", text: `Engine asset · ${ang}° · view ${elev}° · ${im.width}×${im.height}px (8x zoom)` }, pngPart(cv.toDataURL("image/png")));
+			}
+			return out;
+		}
 		const scale = d.height / restHeight(d.model);
 		return angles.flatMap((ang) => {
 			const t = renderVoxel(d.model, { angle: ang, elev, scale, palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
@@ -365,7 +406,7 @@ async function docs(a) {
 		if (!p) throw err("file has never been saved. Give a path (…/name.zpx)");
 		if (!p.endsWith(".zpx")) throw err("path must end with .zpx");
 		const at = Date.now();
-		await io.writeText(p, snapshot({ ...d, savedAt: at }));
+		await writeProject(d, p, snapshot({ ...d, savedAt: at }));
 		d.path = p;
 		d.name = p.split("/").pop().replace(/\.zpx$/, "");
 		d.savedAt = at;
@@ -444,7 +485,7 @@ const TOOLS = [
 	{ name: "dialog", description: "The app's open dialog (for example the crash-recovery question at startup). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
 	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "voxel", "anim"] }, node: { type: ["string", "null"], description: "select a node of the pipeline board: prompt · style · cands · model · anim:<id> · anims · sheet. null goes back to the whole board" }, open: { type: "boolean", description: "with node: open it over the whole board (like double-clicking it)" }, side: { type: "string", enum: ["settings", "history"] } } } },
 	...(import.meta.env.DEV ? [{ name: "ui", description: "Development builds only. Drives the window with DOM events and counts them; runs no code from the request. steps: [{click: selector | {text, in, sel}}, {rclick}, {dbl}, {key, shift, meta, global}, {type: selector, value, enter}, {drag: selector, by: [dx, dy], from: [fx, fy]}, {wheel: selector, dy}, {hover}, {wait: ms}, {read: selector}, {attr: selector, name}, {count: selector}, {list: selector}]. reset: true zeroes the counters. Returns {clicks, keys, drags, out}.", inputSchema: { type: "object", properties: { steps: { type: "array" }, reset: { type: "boolean" } } } }] : []),
-	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · workspace (model, style, anim, light, export; the older tab names render, light, mats, model, anim, export still work as tab) · layout (single, split, sizes, maps, sheet) · zoom (0 = fit, else a whole scale) · undo / redo: true · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {copy: bool, name} saves the asset as a file (a built-in asset is saved as a copy). lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, workspace: { type: "string" }, layout: { type: "string" }, zoom: { type: "number" }, undo: { type: "boolean" }, redo: { type: "boolean" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
+	{ name: "engine", description: "Engine studio (the pixel-art engine workspace; View → Engine studio). Without arguments: its state (asset, clips, view, style, frame count, render time, error). open: true/false shows or leaves it. asset · clip (null = rest pose) · view (baked, lit, albedo, normal, normal_geo, depth, ao, emission, material, motion) · workspace (model, style, anim, light, export; the older tab names render, light, mats, model, anim, export still work as tab) · layout (single, split, sizes, maps, sheet) · zoom (0 = fit, else a whole scale) · undo / redo: true · style (object, e.g. {res: 64, angle: 30, outline: \"outer\"}) · frame · playing change it like the controls do. edit: [{path, value}] changes the asset document like the model, material and animation fields do (path such as materials.jelly.color, shapes.3.prim.r, clips.idle.duration; value null removes). save: {copy: bool, name} saves the asset as a file (a built-in asset is saved as a copy; a project asset opened with act studio.open saves its project file, and render: true draws a new sheet version of the project from it). lights (list) and env set the live lights; sel: {shape, bone, key} picks what the model and animation tabs show. export: {dir, sizes: [..], frames: bool} writes the sprite sets and returns their folders. Use window to see the result.", inputSchema: { type: "object", properties: { open: { type: "boolean" }, asset: { type: "string" }, clip: { type: ["string", "null"] }, view: { type: "string" }, tab: { type: "string" }, workspace: { type: "string" }, layout: { type: "string" }, zoom: { type: "number" }, undo: { type: "boolean" }, redo: { type: "boolean" }, style: { type: "object" }, frame: { type: "number" }, playing: { type: "boolean" }, edit: { type: "array" }, save: { type: "object" }, render: { type: "boolean" }, lights: { type: "array" }, env: { type: "object" }, sel: { type: "object" }, export: { type: "object" } } } },
 ];
 const json = (x) => [{ type: "text", text: JSON.stringify(x) }];
 async function callTool(name, a = {}) {
@@ -491,7 +532,7 @@ async function callTool(name, a = {}) {
 				return json(dialogTool(a));
 			case "engine": {
 				if (a.open !== undefined && !!a.open !== !!S.studio) (S.studio = !!a.open), renderAll();
-				const { open, export: exp, save: sv, ...rest } = a;
+				const { open, export: exp, save: sv, render: rn, ...rest } = a;
 				if (Object.keys(rest).length) {
 					if (!S.studio) throw err("the engine studio is closed. Call engine with open: true first");
 					studioSet(rest);
@@ -500,6 +541,13 @@ async function callTool(name, a = {}) {
 				for (let i = 0; i < 100; i++) {
 					await new Promise((r) => setTimeout(r, 100));
 					if (!studioState().busy && i > 1) break;
+				}
+				// A project asset: commit the edits, then draw a new sheet version on the board
+				if (rn) {
+					const cur = STUDIO.assets.find((x) => x.id === STUDIO.cur);
+					if (!cur?.project) throw err("render draws the sheet of a project asset; open one with act studio.open");
+					await flushProjectEdits();
+					await cur.hooks.render();
 				}
 				if (sv) {
 					const path = await studioSave(sv);

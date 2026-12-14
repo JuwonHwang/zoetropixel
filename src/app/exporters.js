@@ -10,6 +10,9 @@ const GIFEncoder = gifenc.GIFEncoder ?? gifenc.default.GIFEncoder;
 // Collects frames in chosen anim × direction (s · sw · w … names) order. Frame numbers start at 0
 // No anims means a still: one frame per direction (first frame of its first tag), tag named after the direction
 // dirs items are direction names or { key: sheet key, name: export name } (e.g. 75° as w)
+// What a sheet tag says about its animation, carried into the export: the clip, the direction (export name and angle)
+// and whether it loops. Sheets drawn before directions were recorded have no angle and carry nothing
+const about = (t, clip, dir) => (t.angle === undefined ? {} : { clip, dir, angle: t.angle, loop: clip == null ? false : (t.loop ?? true) });
 export function pickFrames(sheet, anims, dirs) {
 	const frames = [];
 	const tags = [];
@@ -18,7 +21,7 @@ export function pickFrames(sheet, anims, dirs) {
 		for (const { key, name } of dirs) {
 			const t = sheet.tags.find((x) => x.name.endsWith(`_${key}`));
 			if (!t) continue;
-			tags.push({ name, from: frames.length, to: frames.length });
+			tags.push({ name, from: frames.length, to: frames.length, ...about(t, null, name) });
 			frames.push({ src: t.from, ms: sheet.ms[t.from] ?? 100 });
 		}
 		return { frames, tags };
@@ -29,7 +32,7 @@ export function pickFrames(sheet, anims, dirs) {
 			if (!t) continue;
 			const from = frames.length;
 			for (let i = t.from; i <= t.to; i++) frames.push({ src: i, ms: sheet.ms[i] ?? 100 });
-			tags.push({ name: `${a}_${name}`, from, to: frames.length - 1 });
+			tags.push({ name: `${a}_${name}`, from, to: frames.length - 1, ...about(t, a, name) });
 		}
 	}
 	return { frames, tags };
@@ -92,6 +95,21 @@ export function stripRGBA(sheet, sel, scale = 1) {
 	return { w: W, h: H, rgba: out };
 }
 
+// Directions and animations of the exported frames: per animation its direction, frame range, frame count,
+// frames per second, length of one pass and whether it repeats. Angles: 0 = facing the camera, 90 = facing screen left
+function playback(sel) {
+	const tags = sel.tags.filter((t) => t.dir !== undefined);
+	if (!tags.length) return {};
+	const directions = [];
+	for (const t of tags) if (!directions.some((d) => d.key === t.dir)) directions.push({ key: t.dir, angle: t.angle });
+	const animations = tags.map((t) => {
+		const n = t.to - t.from + 1;
+		let ms = 0;
+		for (let i = t.from; i <= t.to; i++) ms += sel.frames[i].ms;
+		return { name: t.name, clip: t.clip, direction: t.dir, angle: t.angle, from: t.from, to: t.to, frames: n, fps: t.clip == null ? 0 : +((n * 1000) / ms).toFixed(3), durationMs: t.clip == null ? 0 : Math.round(ms), loop: t.loop };
+	});
+	return { directions, animations };
+}
 export function sheetJson(sheet, sel, image, maps = {}) {
 	return `${JSON.stringify(
 		{
@@ -102,6 +120,7 @@ export function sheetJson(sheet, sel, image, maps = {}) {
 			frameHeight: sheet.h,
 			frames: sel.frames.map((f, i) => ({ ...framePos(exportLayout(sheet, sel.frames.length, 1), i), ms: f.ms })),
 			tags: sel.tags.map((t) => ({ name: t.name, from: t.from, to: t.to })),
+			...playback(sel),
 		},
 		null,
 		"\t",
@@ -149,7 +168,7 @@ export function toSpriteFrames(sheet, sel, { image, normal = null }) {
 		const base = sel.frames[t.from].ms || 100;
 		const frames = [];
 		for (let i = t.from; i <= t.to; i++) frames.push(`{\n"duration": ${+(sel.frames[i].ms / base).toFixed(4)},\n"texture": SubResource("f${i}")\n}`);
-		return `{\n"frames": [${frames.join(", ")}],\n"loop": true,\n"name": &"${t.name}",\n"speed": ${+(1000 / base).toFixed(4)}\n}`;
+		return `{\n"frames": [${frames.join(", ")}],\n"loop": ${t.loop === false ? "false" : "true"},\n"name": &"${t.name}",\n"speed": ${+(1000 / base).toFixed(4)}\n}`;
 	});
 	return `[gd_resource type="SpriteFrames" load_steps=${ext.length + subs.length + 1} format=3]\n\n${ext.join("\n")}\n\n${subs.join("\n\n")}\n\n[resource]\nanimations = [${anims.join(", ")}]\n`;
 }

@@ -49,8 +49,11 @@ export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? (d?
 export const STAGES = [["image", "2D image"], ["voxel", "3D model"], ["anim", "2D animation"]];
 export const STAGE_NAME = Object.fromEntries(STAGES);
 // 3D method: "voxel" (cells) or "mesh" (shapes made of triangles). Both use the same stages, renderer and 3D view
-export const METHODS = ["voxel", "mesh"];
+// 3D method of a project. "engine": the asset of the Rust engine (shapes on bones, clips), the method of new projects.
+// "voxel" and "mesh": model.mjs drawn by the app's own renderer; projects made with them keep that pipeline
+export const METHODS = ["engine", "voxel", "mesh"];
 export const isMesh = (d) => d?.method === "mesh";
+export const isEngine = (d) => d?.method === "engine";
 export let HOME_DIR = ""; // Documents/ZoetroPixel (set at startup)
 export const setHomeDir = (p) => (HOME_DIR = p);
 export const GAME_DIR_KEY = "zoetropixel-game-dir";

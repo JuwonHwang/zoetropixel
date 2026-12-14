@@ -386,7 +386,19 @@ fn project_tool(args: &[String], out: &Path, bg: [u8; 3]) {
         if let Some(c) = job["task"].as_str().and_then(|t| t.strip_prefix("clip:")) {
             need.push(c.to_string());
         }
-        let found = project::check_file(&doc, &s, &need);
+        let mut found = project::check_file(&doc, &s, &need);
+        // --base: the asset as it was when the task began. What changed since must be inside the task's scope
+        if let Some(base) = arg(args, "--base").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            let scope: Vec<String> = job["scope"]["may_change"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| vec!["*".into()]);
+            let changed = project::changed_sections(Some(&base), Some(&doc));
+            let outside: Vec<&str> = changed.iter().filter(|c| !project::in_scope(&scope, c)).map(|c| c.as_str()).collect();
+            if !outside.is_empty() {
+                found.insert(0, diagnose::Diag::error("job.scope", "", format!("this task may change only {}; it also changed {}. Put those parts back as they were.", scope.join(", "), outside.join(", "))));
+            }
+            if job["task"] == "fix" && changed.is_empty() {
+                found.insert(0, diagnose::Diag::error("job.nochange", "", "the asset was not changed".into()));
+            }
+        }
         let errors = found.iter().filter(|d| d.is_error()).count();
         for d in &found {
             println!("{}: [{}] {}", d.level, d.code, d.message);

@@ -254,4 +254,5 @@ export default {
 	"Plan": "계획",
 	"Make a plan": "계획 세우기",
 	"Plan again": "다시 계획",
+	"Playback": "재생",
 };

@@ -12,7 +12,8 @@ import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
 import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameMs, h, img, kbd, put, sheetOf } from "./state.js";
-import { FORMAT, FORMAT_VERSION, curVer, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
+import { FORMAT, FORMAT_VERSION, curVer, dropProject, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
+import { saveProject } from "./project.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, shadingOf, stopJob } from "./flow.js";
 import { forgetRecovery, recoverSession, recoveryIdle, startAutosave } from "./recovery.js";
 import { info } from "./log.js";
@@ -20,7 +21,7 @@ import { listen } from "@tauri-apps/api/event";
 import { canUndoVox, undoVoxel } from "./voxel-edit.js";
 import { closeNode, initBoardDrop } from "./graph.js";
 import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
-import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll } from "./studio.js";
+import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll, flushProjectEdits } from "./studio.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -75,9 +76,15 @@ export async function openFile() {
 // Save
 // extra: more top-level fields (recovery copies note which file they belong to)
 export function snapshot(d, extra = {}) {
-	const keep = ["workId", "autoName", "method", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "fitCells", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell", "refs", "mine", "plan", "src"];
+	const keep = ["workId", "autoName", "method", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "fitCells", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell", "refs", "mine", "plan", "src", "loops"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
 	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
+}
+// Writes a project file: edits still pending in the studio are committed first, then Rust writes the board's
+// snapshot together with the project's engine section. Every save goes through here (menu, autosave copy, MCP)
+export async function writeProject(d, path, text) {
+	await flushProjectEdits();
+	await saveProject(d, path, text);
 }
 export async function save(d, as = false) {
 	closeMenu();
@@ -92,9 +99,9 @@ export async function save(d, as = false) {
 	const at = Date.now();
 	const was = d.dirty;
 	try {
-		await io.writeText(path, snapshot({ ...d, savedAt: at }));
+		await writeProject(d, path, snapshot({ ...d, savedAt: at }));
 	} catch (err) {
-		toast(t("Could not save: {err}", { err }));
+		toast(t("Could not save: {err}", { err: err.message ?? err }));
 		return false;
 	}
 	d.path = path;
@@ -242,6 +249,7 @@ export async function closeDoc(d) {
 	}
 	const i = S.docs.indexOf(d);
 	S.docs.splice(i, 1);
+	dropProject(d);
 	await forgetRecovery(d);
 	if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;
 	renderAll();
@@ -479,7 +487,7 @@ if (import.meta.env.DEV)
 		engine: () => import("./studio.js"),
 		saveTo: async (p) => {
 			const d = doc();
-			await io.writeText(p, snapshot({ ...d, savedAt: Date.now() }));
+			await writeProject(d, p, snapshot({ ...d, savedAt: Date.now() }));
 			return p;
 		},
 		// Not added to recent files (keeps test files out of the file list)

@@ -63,12 +63,12 @@ fn build_makes_two_clips_in_eight_directions() {
     for t in tags {
         assert_eq!(t["to"].as_u64().unwrap() - t["from"].as_u64().unwrap() + 1, 12);
         assert_eq!(t["loop"].as_bool().unwrap(), t["clip"] == "idle");
-        assert_eq!(t["fps"], 12);
+        assert_eq!(t["fps"].as_f64(), Some(12.0));
     }
     // 12 frames of 83.333 ms = 1 s
     let ms: f64 = sh.meta["ms"].as_array().unwrap()[..12].iter().map(|x| x.as_f64().unwrap()).sum();
     assert!((ms - 1000.0).abs() < 0.1, "{ms}");
-    assert_eq!(v.clips, vec![sheet::ClipOut { name: "idle".into(), frames: 12, fps: 12, duration_ms: 1000.0, looped: true }, sheet::ClipOut { name: "jump".into(), frames: 12, fps: 12, duration_ms: 1000.0, looped: false }]);
+    assert_eq!(v.clips, vec![sheet::ClipOut { name: "idle".into(), frames: 12, fps: 12.0, duration_ms: 1000.0, looped: true }, sheet::ClipOut { name: "jump".into(), frames: 12, fps: 12.0, duration_ms: 1000.0, looped: false }]);
     let (w, h) = sh.size();
     assert_eq!(png_size(&sh.baked), (w as u32, h as u32));
     assert_eq!(png_size(&sh.normal), png_size(&sh.albedo));
@@ -88,6 +88,9 @@ fn output_fps_is_sampled_from_sixty() {
     assert!((sheet::frame_ms(60, 7) * 7.0 - 1000.0).abs() < 1e-6);
     assert!(s.windows(2).all(|w| w[1] > w[0]));
     assert_eq!(sheet::sample(60, 60, true).len(), 60);
+    // at most 64 frames per clip and direction; the clip keeps its length
+    assert_eq!(sheet::sample(600, 60, true).len(), 64);
+    assert!((sheet::frame_ms(600, 64) * 64.0 - 10000.0).abs() < 1e-6);
     assert_eq!(sheet::sample(3, 1, true), vec![0]);
     assert_eq!(sheet::dir_key(90.0), "w");
     assert_eq!(sheet::dir_key(22.4), "a22");
@@ -292,26 +295,16 @@ fn save_reopen_and_export_keep_the_edit() {
     // and the two versions differ where the landing is
     let (a1, s1, _) = again.version_input(1).unwrap();
     assert!(sheet::render(&a1, &s1, &|| false).unwrap().baked != sh2.baked);
-    // export: PNG and metadata
-    let dir = std::env::temp_dir().join(format!("zpx-export-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let meta = sheet::export(&asset, &s, &dir, "frog", None, true, true, 2).unwrap();
-    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("frog.json")).unwrap()).unwrap();
-    assert_eq!(meta, on_disk);
-    let png = std::fs::read(dir.join("frog.png")).unwrap();
-    assert_eq!(png_size(&png), (meta["sheetWidth"].as_u64().unwrap() as u32, meta["sheetHeight"].as_u64().unwrap() as u32));
-    assert!(dir.join("frog_albedo.png").exists() && dir.join("frog_n.png").exists());
-    assert_eq!(meta["directions"].as_array().unwrap().len(), 8);
-    let anims = meta["animations"].as_array().unwrap();
-    assert_eq!(anims.len(), 16);
-    let jump_w = anims.iter().find(|a| a["name"] == "jump_w").unwrap();
-    assert_eq!((jump_w["direction"].as_str(), jump_w["angle"].as_f64(), jump_w["frames"].as_u64(), jump_w["fps"].as_u64(), jump_w["durationMs"].as_f64(), jump_w["loop"].as_bool()), (Some("w"), Some(90.0), Some(12), Some(12), Some(1000.0), Some(false)));
-    assert_eq!(anims.iter().find(|a| a["name"] == "idle_s").unwrap()["loop"], json!(true));
-    assert_eq!(meta["frames"].as_array().unwrap().len(), 192);
-    // only one clip
-    let one = sheet::export(&asset, &s, &dir, "frog_jump", Some(&["jump".to_string()]), false, false, 2).unwrap();
-    assert_eq!(one["animations"].as_array().unwrap().len(), 8);
-    std::fs::remove_dir_all(&dir).unwrap();
+    // what the exporter reads from the stored sheet: every animation with its direction, frames, time and loop
+    let again_sheet = sheet::render(&asset, &s, &|| false).unwrap();
+    let tags = again_sheet.meta["tags"].as_array().unwrap();
+    let jump_w = tags.iter().find(|t| t["name"] == "jump_w").unwrap();
+    assert_eq!((jump_w["dir"].as_str(), jump_w["angle"].as_f64(), jump_w["fps"].as_f64(), jump_w["loop"].as_bool()), (Some("w"), Some(90.0), Some(12.0), Some(false)));
+    let (from, to) = (jump_w["from"].as_u64().unwrap() as usize, jump_w["to"].as_u64().unwrap() as usize);
+    assert_eq!(to - from + 1, 12);
+    let ms: f64 = (from..=to).map(|i| again_sheet.meta["ms"][i].as_f64().unwrap()).sum();
+    assert!((ms - 1000.0).abs() < 0.1);
+    assert_eq!(tags.iter().find(|t| t["name"] == "idle_s").unwrap()["loop"], json!(true));
     // dropping a version frees its snapshot
     again.drop_version(1);
     assert_eq!(again.snapshots.len(), 1);
