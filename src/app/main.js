@@ -11,15 +11,15 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, STAGES, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
-import { LAST_PROJECT_KEY, curVer, dropProject, pristine, fileName, newDoc, openProjectFolder, pickProjectFolder, recentProjects, refreshAssets, saveAll, saveDoc, touch } from "./files.js";
+import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
+import { LAST_PROJECT_KEY, curVer, dropProject, pristine, fileName, openProjectFolder, showOverview, pickProjectFolder, recentProjects, refreshAssets, saveAll, saveDoc, touch } from "./files.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } from "./flow.js";
 import { gameLight } from "./render-panel.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
-import { closeNode, initBoardDrop } from "./graph.js";
-import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
-import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll } from "./studio.js";
+import { STAGE_IDS, STAGE_LABEL, initDrop, setStage } from "./nodes.js";
+import { SIZES, askNewAsset, drawers, fitView, layoutStage, renderAll, renderApp, setSize, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
+import { studioKeydown, studioMenus } from "./studio.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -183,7 +183,7 @@ export async function runExport(d) {
 // Close · quit
 export async function closeDoc(d) {
 	closeMenu();
-	if (!d || d.blank) return;
+	if (!d) return;
 	if (d.job) {
 		const ok = await confirmBox(t("Close file with a running task"), t("The agent is working on {file}. Closing it stops the task.", { file: fileName(d) }), t("Stop and close"), true);
 		if (!ok) return;
@@ -203,8 +203,7 @@ export async function closeDoc(d) {
 export async function quit() {
 	closeMenu();
 	S.closingAll = true;
-	// The hidden blank file has nothing to save, and closeDoc skips it, so leaving it in would read as "cancelled"
-	for (const d of S.docs.filter((x) => !x.blank)) {
+	for (const d of [...S.docs]) {
 		S.active = d.id;
 		// A redraw error (e.g. a broken image) must not leave the app unable to quit
 		try {
@@ -220,29 +219,22 @@ export async function quit() {
 		}
 	}
 	S.closingAll = false;
-	// Engine assets edited in the studio and not saved yet
-	// a value still being typed in a studio field is committed before the check
-	if (S.studio) document.activeElement?.blur?.();
-	const unsaved = studioDirty();
-	if (unsaved.length) {
-		const v = await dialog({ title: t("Save changes to {n} engine assets?", { n: unsaved.length }), sub: unsaved.map((a) => a.doc.name).join(", "), buttons: [{ label: t("Don't save"), value: "drop", danger: true, left: true }, { label: t("Cancel"), value: null }, { label: t("Save all"), value: "save", primary: true }] });
-		if (!v) return renderAll();
-		if (v === "save" && !(await studioSaveAll())) return renderAll();
-	}
 	S.quit = true;
 	await io.win.destroy();
 }
 
 // ---------- Menus ----------
 export function MENUS() {
-	return S.studio ? studioMenus(boardMenus()) : boardMenus();
+	return S.studio ? studioMenus(boardMenus(), stageItems(doc())) : boardMenus();
 }
+// View → the open asset's stages (keys 1–4 outside the studio)
+const stageItems = (d) => [[t("Overview"), "", showOverview, S.active == null], ...STAGE_IDS.map((s, i) => [t(STAGE_LABEL[s]), S.studio ? "" : String(i + 1), () => setStage(d, s), !d])];
 function boardMenus() {
 	const d = doc();
 	return [
-		{ name: t("File"), items: [[t("New asset"), `${MOD}N`, newDoc, !S.project], [t("Open project folder…"), `${MOD}O`, pickProjectFolder], ...(recentProjects.filter((p) => p !== S.project?.dir).length ? [["-"], ...recentProjects.filter((p) => p !== S.project?.dir).slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split("/").pop() }), "", () => openProjectFolder(p)])] : []), ["-"], [t("Save now"), `${MOD}S`, () => save(d), !d || d.blank || !S.project], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d || d.blank], [t("Quit"), `${MOD}Q`, quit]] },
+		{ name: t("File"), items: [[t("New asset…"), `${MOD}N`, askNewAsset, !S.project], [t("Open project folder…"), `${MOD}O`, pickProjectFolder], ...(recentProjects.filter((p) => p !== S.project?.dir).length ? [["-"], ...recentProjects.filter((p) => p !== S.project?.dir).slice(0, 4).map((p) => [t("Recent: {file}", { file: p.split("/").pop() }), "", () => openProjectFolder(p)])] : []), ["-"], [t("Save now"), `${MOD}S`, () => save(d), !d], [t("Export"), `${MOD}E`, () => openExport(d), !d?.versions.length], ["-"], [t("Close"), `${MOD}W`, () => closeDoc(d), !d], [t("Quit"), `${MOD}Q`, quit]] },
 		{ name: t("Edit"), edit: true, items: [[t("Clear all marks"), "", () => d && ((d.marks = []), renderAll()), !d?.marks.length], [t("Stop agent task"), "", () => stopJob(d), !d?.job]] },
-		{ name: t("View"), items: [[t("Engine studio"), "", openStudio], ["-"], [S.explorer ? t("Hide file explorer") : t("Show file explorer"), `${MOD}B`, toggleExplorer, !d], ["-"], [t("2D image"), "1", () => setStage(d, "image"), !d], [t("3D model"), "2", () => setStage(d, "voxel"), !d], [t("2D animation"), "3", () => setStage(d, "anim"), !d], ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
+		{ name: t("View"), items: [[S.explorer ? t("Hide asset tree") : t("Show asset tree"), `${MOD}B`, toggleExplorer, !S.project], ["-"], ...stageItems(d), ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(d, 1), !d], [t("Zoom out"), `${MOD}−`, () => zoomBy(d, -1), !d], [t("Fit to screen"), `${MOD}0`, () => fitView(d), !d], ["-"], [t("Show all 8 directions"), "G", () => d && ((d.view.all = !d.view.all), renderAll()), !d], [t("Compare with previous version"), "C", () => d && ((d.view.compare = !d.view.compare), renderAll()), !d]] },
 		// Language names are always written in their own language
 		{ name: t("Settings"), items: Object.entries(LANGS).map(([k, n]) => [`${k === lang ? "✓ " : "　"}${n}`, "", () => setLang(k)]) },
 		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "?", showKeys], ["-"], [t("Open log folder"), "", () => io.openLogDir().catch((err) => toast(t("Could not open the log folder: {err}", { err })))]] },
@@ -268,7 +260,7 @@ export function closeMenu(redraw = true) {
 	if (redraw) for (const b of document.querySelectorAll(".menu-btn")) b.setAttribute("aria-expanded", "false");
 }
 export function showKeys() {
-	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · 3D model · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
+	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("Asset tree")], ["1 · 2 · 3 · 4", t("Request · Model · Animation · Sheet")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
 	dialog({ title: t("Keyboard shortcuts"), body: [h("table", { className: "keys" }, ...rows.map(([k, what]) => h("tr", {}, h("td", {}, kbd(k)), h("td", {}, what))))], buttons: [{ label: t("Close"), value: null, primary: true }] });
 }
 
@@ -292,15 +284,15 @@ addEventListener("keydown", (e) => {
 	const k = e.key.toLowerCase();
 	// On macOS the system menu shortcuts do the same thing (avoid doing it twice)
 	if (IS_MAC && mod && "seonwqb0=+-".includes(k)) return;
-	// In the studio the board's own shortcuts (close file, explorer, board zoom) do nothing; quitting still works
-	if (S.studio && mod && k !== "q") return;
+	// In the studio the app's file shortcuts still work; its zoom keys are the studio's
+	if (S.studio && mod && !"sneowqb".includes(k)) return;
 	if (mod && k === "s") return e.preventDefault(), save(d);
 	if (mod && k === "e") return e.preventDefault(), openExport(d);
 	if (mod && k === "o") return e.preventDefault(), pickProjectFolder();
-	if (mod && k === "n") return e.preventDefault(), S.project && newDoc();
+	if (mod && k === "n") return e.preventDefault(), askNewAsset();
 	if (mod && k === "w") return e.preventDefault(), closeDoc(d);
 	if (mod && k === "q") return e.preventDefault(), quit();
-	if (mod && k === "b" && d) return e.preventDefault(), toggleExplorer();
+	if (mod && k === "b" && S.project) return e.preventDefault(), toggleExplorer();
 	// The main button of the board: start from the chosen candidate, or the prompt's plan / draw step
 	if (mod && k === "enter" && d && !d.job && !e.target.closest("input, textarea, select, .chat-root")) {
 		if (d.phase === "pick" && !d.voxel && d.candSel != null) return e.preventDefault(), realBuild(d, d.candSel);
@@ -310,8 +302,7 @@ addEventListener("keydown", (e) => {
 	if (mod && (k === "=" || k === "+") && d) return e.preventDefault(), zoomBy(d, 1);
 	if (mod && k === "-" && d) return e.preventDefault(), zoomBy(d, -1);
 	if (mod || e.altKey || !d || S.studio || e.target.closest("input, textarea, select, .chat-root")) return;
-	if (k === "escape" && d.focus) return e.preventDefault(), closeNode(d);
-	if (k === "1" || k === "2" || k === "3") return setStage(d, STAGES[+k - 1][0]);
+	if (k >= "1" && k <= "4" && k.length === 1) return setStage(d, STAGE_IDS[+k - 1]);
 	// Space: hold and drag to pan; release without dragging to play/pause
 	if (k === " ") return e.preventDefault(), !e.repeat && ((S.space = true), (S.spaceUsed = false), $(".canvas-area")?.classList.add("space"));
 	if (k === "arrowleft") return step(d, -1);
@@ -375,7 +366,7 @@ export function loop(t) {
 	if (tag?.loop === false && frameIndex(v.src, d.view.anim, d.view.dir, d.view.frame) === tag.to) ms = Math.max(ms, 700);
 	if (t - last >= ms) {
 		last = t;
-		if (d?.view.playing && d.stage === "anim") d.view.frame++;
+		if (d?.view.playing && d.stage === "sheet") d.view.frame++;
 		for (const x of drawers) if (!x.every) x.tick();
 		for (const x of drawers) if (x.every === 200) x.tick();
 	}
@@ -408,8 +399,6 @@ async function pruneWork(alsoKeep = []) {
 // Startup: open the project folder that was open last
 (async () => {
 	info(`UI started (${navigator.userAgent})`);
-	// The app opens where it was left: the engine studio (also on the first run) or the pipeline board
-	S.studio = localStorage.getItem("zoetropixel-mode") !== "board";
 	renderAll();
 	const last = localStorage.getItem(LAST_PROJECT_KEY);
 	if (last && (await io.exists(`${last}/zpx.project.json`))) await openProjectFolder(last);
@@ -420,7 +409,7 @@ async function pruneWork(alsoKeep = []) {
 	listen("open-files", openAsked);
 	openAsked();
 	pruneWork();
-	initBoardDrop();
+	initDrop();
 	await startMcp();
 	renderAll();
 })();

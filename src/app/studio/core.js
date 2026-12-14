@@ -1,4 +1,4 @@
-// Studio state: assets, selection, view settings, preferences kept between runs, undo history.
+// Studio state: the open assets' models, selection, view settings, preferences kept between runs, undo history.
 // Nothing here calls the engine or builds DOM; the other studio modules read and change this state.
 import { t } from "../../i18n/i18n.js";
 
@@ -31,9 +31,8 @@ function loadPrefs() {
 const P = loadPrefs();
 
 export const ST = {
-	assets: [...BUILTIN],
-	cur: BUILTIN.find((a) => a.id === P.cur)?.id ?? BUILTIN[0]?.id ?? null,
-	wantCur: P.cur ?? null, // a user asset to reselect once the folder is read
+	assets: [], // the open assets' models (project.js); BUILTIN are the examples a new asset can start from
+	cur: null,
 	clip: null,
 	style: { res: SIZES.includes(P.res) ? P.res : 64 }, // preview overrides layered on the asset's style: size, camera
 	ws: WORKSPACES.some(([k]) => k === P.ws) ? P.ws : "model",
@@ -65,8 +64,6 @@ export const ST = {
 	exported: [], // folders written by the last export
 	panel: { left: 252, right: 332, bottom: 256, leftOpen: true, rightOpen: true, bottomOpen: {}, assetsOpen: true, assetsH: 252, ...(P.panel ?? {}) },
 	sections: P.sections ?? {}, // collapsed inspector sections by id
-	assetFilter: "all",
-	assetQuery: "",
 	treeQuery: "",
 	tlZoom: 0, // px per frame; 0 = fit
 	tlBones: P.tlBones ?? true,

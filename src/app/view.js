@@ -1,22 +1,26 @@
-// Screen drawing: window · center board (image · 3D model · anim) · file explorer · version list · resizing
+// Screen drawing: the window of a project. Asset tree on the left; tabs (the project overview, then the open assets);
+// the open asset's stage tabs (request → model → animation → sheet) and its stage, with the request bar under it and
+// the right panel (settings · history) beside it. The model and animation stages are the engine studio's workspaces
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { COMPASS, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
-import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, touch, trashAsset } from "./files.js";
+import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset } from "./files.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
 import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore } from "./flow.js";
 import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
-import { closeNode, graphBoard, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
-import { dropVersion, engineStill } from "./project.js";
+import { STAGE_IDS, STAGE_LABEL, jobPart, promptCard, setStage, stageState } from "./nodes.js";
+import { dropVersion } from "./project.js";
 import { t } from "../i18n/i18n.js";
-import { studioScreen, titleContent, statusContent } from "./studio.js";
+import { BUILTIN, flushProjectEdits, projectAssetState, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
 export function renderAll() {
 	closeMenu(false);
+	syncStudio();
 	renderTitle();
 	renderApp();
 	renderStatus();
@@ -38,7 +42,7 @@ function tabPointerMove(e) {
 	if (!g.moved && Math.abs(e.clientX - g.x0) < 5) return;
 	if (!g.moved) (g.moved = true), document.body.classList.add("tab-dragging");
 	// Insert before the first other tab whose middle is right of the pointer
-	const tabs = [...document.querySelectorAll(".tabs .tab")].filter((el) => +el.dataset.id !== g.id);
+	const tabs = [...document.querySelectorAll(".tabs .tab[data-id]")].filter((el) => +el.dataset.id !== g.id);
 	const before = tabs.find((el) => {
 		const r = el.getBoundingClientRect();
 		return e.clientX < r.left + r.width / 2;
@@ -66,10 +70,10 @@ function tabPointerUp() {
 export function tabsBar() {
 	return h(
 		"div",
-		{ className: "tabs", role: "tablist", "aria-label": t("Open files") },
-		...S.docs
-			.filter((x) => !x.blank)
-			.map((x) =>
+		{ className: "tabs", role: "tablist", "aria-label": t("Open assets") },
+		// The project overview is always the first tab
+		h("div", { className: `tab tab-home${S.active == null ? " on" : ""}`, role: "tab", "aria-selected": String(S.active == null), tabindex: "0", title: S.project?.dir ?? "", onclick: showOverview, onkeydown: (e) => e.key === "Enter" && showOverview() }, icon("grid", 13), h("span", { className: "tab-name" }, t("Overview"))),
+		...S.docs.map((x) =>
 				h(
 					"div",
 					{ className: `tab${x.id === S.active ? " on" : ""}${x.dirty ? " dirty" : ""}${tabDrag?.moved && tabDrag.id === x.id ? " dragging" : ""}`, role: "tab", "aria-selected": String(x.id === S.active), tabindex: "0", "data-id": x.id, title: x.rel ?? t("Not saved yet"), onpointerdown: (e) => e.button === 0 && !e.target.closest(".tab-x") && (tabPointerDown(e, x.id), activate(x.id)), onauxclick: (e) => e.button === 1 && (e.preventDefault(), closeDoc(x)), onkeydown: (e) => e.key === "Enter" && activate(x.id) },
@@ -95,14 +99,14 @@ export function renderTitle() {
 	document.body.classList.toggle("studio-on", !!S.studio);
 	if (IS_MAC) syncNativeMenu(MENUS, quit, menuBlocked);
 	else put($("#menus"), ...MENUS().map((m) => h("button", { type: "button", className: "menu-btn", "aria-haspopup": "menu", "aria-expanded": String(S.menu === m.name), onclick: (e) => openMenu(m, e.currentTarget), onmouseenter: (e) => S.menu && S.menu !== m.name && openMenu(m, e.currentTarget) }, t(m.name))));
-	document.title = [d && !d.blank ? fileName(d) : null, projectName() || null, APP_NAME].filter(Boolean).join(" — ");
+	document.title = [d ? fileName(d) : null, projectName() || null, APP_NAME].filter(Boolean).join(" — ");
 }
 
 export function renderStatus() {
 	const d = doc();
 	if (S.quit) return put($("#statusbar"));
 	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(null));
-	if (!d || d.blank) return put($("#statusbar"), h("span", {}, S.project ? S.project.dir : t("No project folder is open")), h("span", { className: "grow" }), engineButtons(null));
+	if (!d) return put($("#statusbar"), h("span", {}, S.project ? S.project.dir : t("No project folder is open")), h("span", { className: "grow" }), engineButtons(null));
 	const v = curVer(d);
 	const m = v ? sheetOf(v.src) : null;
 	put(
@@ -164,28 +168,43 @@ export function renderApp() {
 	drawers = [];
 	const app = $("#app");
 	if (S.quit) return put(app, quitScreen());
-	// Engine studio takes the whole work area; the board is rebuilt when it closes
-	if (S.studio) return void (app.firstChild === studioScreen() || put(app, studioScreen()));
-	const d = doc();
 	if (!S.project) return put(app, welcome());
-	if (!d) return S.closingAll ? put(app) : newDoc({ blank: true });
+	const d = doc();
 	const keep = captureFocus();
-	if ($(".doc", app) && chatEl.isConnected) {
-		// The request bar (React) loses focus if detached, so keep it in place and replace only the rest
-		$(".rail", app).replaceWith(toolRail(d));
-		$(".explorer", app).replaceWith(explorer());
-		$(".tabs", app).replaceWith(tabsBar());
-		$(".stage-bar", app).replaceWith(stageBar(d));
-		$(".split", app).classList.toggle("solo", !showCanvas(d));
-		$(".work", app).classList.toggle("exp-open", S.explorer);
-		$(".canvas-area", app).replaceWith(canvasArea(d));
-		$(".side-tabs", app).replaceWith(sideTabs(d));
-		$(".versions", app).replaceWith(versionsPanel(d));
-		$("#side-panel-agent", app).hidden = S.sideTab !== "agent"; // by id: history rows also carry the class "agent"
-	} else put(app, docScreen(d));
-	placeInspector(d);
+	if (!$(".shell", app)) put(app, shellFrame());
+	// The request bar (React), the right panel and the studio keep their state, so the frame stays and its parts are replaced
+	const shell = $(".shell", app);
+	shell.classList.toggle("tree-hidden", !S.explorer);
+	$(".explorer", app).replaceWith(explorer());
+	$(".tabs", app).replaceWith(tabsBar());
+	$(".stage-bar", app).replaceWith(stageBar(d));
+	const split = $(".split", app);
+	const studio = !!d && isStudioStage(d);
+	split.classList.toggle("on-overview", !d);
+	split.classList.toggle("solo", !d || studio);
+	// The studio is one long-lived element: it stays in place while it shows the same asset
+	const center = $(".center", app);
+	const keepStudio = studio && studioOn(d) && center.firstChild?.classList.contains("studio-host") && center.firstChild.firstChild === studioScreen();
+	if (!keepStudio) put(center, d ? stageArea(d) : overview());
+	if (d) {
+		if (!$(".side", split)) split.append(side(d));
+		$(".side-tabs", split).replaceWith(sideTabs(d));
+		$(".versions", split).replaceWith(versionsPanel(d));
+		$("#side-panel-agent", split).hidden = S.sideTab !== "agent"; // by id: history rows also carry the class "agent"
+		placeInspector(d);
+	}
 	restoreFocus(keep);
-	requestAnimationFrame(() => layoutStage(d));
+	if (d && !studio) requestAnimationFrame(() => layoutStage(d));
+}
+// The window under the title bar: asset tree | open tabs, stage tabs, the stage (or the project overview) with the
+// request bar under it, and the right panel
+function shellFrame() {
+	return h(
+		"div",
+		{ className: "shell" },
+		h("aside", { className: "explorer" }),
+		h("div", { className: "main" }, h("div", { className: "tabs" }), h("nav", { className: "stage-bar" }), h("div", { className: "split" }, h("div", { className: "canvas-col" }, h("div", { className: "center" }), chatEl))),
+	);
 }
 
 // Keep input focus and caret across redraws
@@ -202,7 +221,6 @@ export function restoreFocus(k) {
 	if (k.s != null && el.setSelectionRange) el.setSelectionRange(k.s, k.e);
 }
 
-// ---------- Start screen ----------
 export function thumbCanvas(src, size = 64) {
 	const cv = h("canvas", { className: "thumb-cv", "aria-hidden": "true" });
 	const m = sheetOf(src);
@@ -215,85 +233,75 @@ export function thumbCanvas(src, size = 64) {
 }
 export const quitScreen = () => null; // quitting closes the window
 
-// ---------- Document screen ----------
-// The image area opens once creation starts (from the candidate stage). Before that (palette · view · size) it's chat only
-// Every file shows the board; a new file starts there with the prompt node as its input
-export const showCanvas = (d) => !!d;
-export function docScreen(d) {
-	return h(
-		"div",
-		{ className: "doc" },
-		h(
-			"div",
-			{ className: `work${S.explorer ? " exp-open" : ""}` },
-			toolRail(d),
-			tabsBar(),
-			stageBar(d),
-			explorer(),
-			h("div", { className: `split${showCanvas(d) ? "" : " solo"}` }, h("div", { className: "canvas-col" }, canvasArea(d), chatEl, h("div", { className: "start-slot" })), side(d)),
-		),
-	);
+// ---------- Stages of the open asset ----------
+// Model and animation are the studio's workspaces on the asset's engine model
+export const isStudioStage = (d) => d.stage === "model" || d.stage === "motion";
+const STUDIO_WS = { model: ["model", "style", "light"], motion: ["anim"] };
+// Is the studio showing this asset's model now?
+export const studioOn = (d) => !!d && S.active === d.id && isStudioStage(d) && !!d.voxel && projectAssetState()?.id === d.workId;
+// S.studio follows what is shown: the studio's keys, menus, title bar and status line are on while it is
+export function syncStudio() {
+	const d = doc();
+	const on = studioOn(d);
+	if (on) setStageWorkspaces(STUDIO_WS[d.stage]);
+	if (S.studio && !on) flushProjectEdits().catch(() => {});
+	S.studio = on;
+}
+function stageArea(d) {
+	if (isStudioStage(d)) return studioArea(d);
+	return h("div", { className: `stage-col${d.stage === "image" ? " request" : ""}` }, d.stage === "image" ? promptCard(d) : null, canvasArea(d));
+}
+function studioArea(d) {
+	if (!d.voxel) {
+		const building = jobPart(d) === "model";
+		return h("section", { className: "canvas-area" }, placeholder(building ? t("The agent is building the 3D model.") : t("No 3D model yet. Pick a candidate in the request stage and start."), building));
+	}
+	if (studioOn(d)) return h("section", { className: "studio-host", "aria-label": t(STAGE_LABEL[d.stage]) }, studioScreen());
+	// The studio opens this asset's model first (the project's asset, held by Rust)
+	if (!d._studioOpening)
+		d._studioOpening = chatHost
+			.loadStudio(d)
+			.catch((err) => toast(t("Could not open the model: {err}", { err: err.message ?? err })))
+			.finally(() => ((d._studioOpening = null), renderAll()));
+	return h("section", { className: "canvas-area" }, placeholder("", true));
 }
 
-export function stageState(d, s) {
-	if (d.job?.stage === s) return "working";
-	if (s === "image") return d.cands.length ? "done" : "none";
-	if (s === "voxel") return d.voxel ? "done" : "none";
-	return d.versions.length ? "done" : "none";
-}
-// Left toolbox: the file explorer. The mark tool sits by the request input; the view is moved with Space-drag or the
-// middle button and zoomed with the wheel or the zoom bar
-export function toolRail(d) {
-	return h(
-		"div",
-		{ className: "rail", role: "toolbar", "aria-label": t("Tools"), "aria-orientation": "vertical" },
-		h("button", { type: "button", className: `rail-btn rail-files${S.explorer ? " on" : ""}`, "aria-pressed": String(S.explorer), title: `${t("File explorer")} (${MOD}B)`, "aria-label": t("File explorer"), onclick: toggleExplorer }, icon("folder", 18)),
-	);
-}
-
-// Stage bar: the file's three results (reference image → 3D model → animation), each a tab; save and export on the right.
-// The dot shows whether a stage has a result; the name of its state is in the tooltip
-// The settings live in the right panel; on the start screen (nothing to show yet) the right panel is hidden
-// and the first settings (palette · view angle · size) sit under the request bar instead
+// Stage tabs of the open asset; export and the saved state on the right
 function placeInspector(d) {
-	const slot = showCanvas(d) ? $("#side-panel-agent") : $(".start-slot");
+	const slot = $("#side-panel-agent");
 	if (slot && inspEl.parentNode !== slot) slot.append(inspEl);
 }
 export function stageBar(d) {
-	if (!d || d.blank || !showCanvas(d)) return h("div", { className: "stage-bar", hidden: true });
+	if (!d) return h("nav", { className: "stage-bar", hidden: true });
 	const v = curVer(d);
-	const info = { image: d.concept != null ? t("Reference image: candidate {n}", { n: d.concept + 1 }) : d.cands.length ? t("Candidates: {n}", { n: d.cands.length }) : "", voxel: d.voxel ? t("Rest pose") : "", anim: v ? `v${v.n} · ${sheetOf(v.src).w}×${sheetOf(v.src).h}` : "" }[d.stage];
-	// Where you are: the whole board, or one node opened over it (click the first part or press Esc to go back)
+	const reach = { image: true, model: d.voxel || jobPart(d) === "model", motion: d.voxel, sheet: d.voxel || d.versions.length > 0 };
+	const info = { image: d.concept != null ? t("Reference image: candidate {n}", { n: d.concept + 1 }) : d.cands.length ? t("Candidates: {n}", { n: d.cands.length }) : "", model: "", motion: "", sheet: v ? `v${v.n} · ${sheetOf(v.src).w}×${sheetOf(v.src).h}` : "" }[d.stage];
+	const STATE = { done: "Done", working: "Working", open: "Waiting for a choice", none: "Not made yet" };
 	return h(
 		"nav",
-		{ className: "stage-bar", "aria-label": t("Location") },
-		h("button", { type: "button", className: `crumb${d.focus ? "" : " on"}`, "aria-current": d.focus ? null : "page", disabled: !d.focus, title: d.focus ? `${t("Overview")} (Esc)` : null, onclick: () => closeNode(d) }, t("Overview")),
-		d.focus ? h("span", { className: "stage-arrow", "aria-hidden": "true" }, icon("right", 12)) : null,
-		d.focus ? h("span", { className: "crumb on", "aria-current": "page" }, nodeName(d, d.focus)) : null,
-		h("span", { className: "ct-info" }, d.focus ? info : null),
+		{ className: "stage-bar", "aria-label": t("Stages") },
+		h(
+			"div",
+			{ className: "stage-tabs", role: "tablist" },
+			...STAGE_IDS.map((s, i) => {
+				const st = stageState(d, s);
+				return h(
+					"button",
+					{ type: "button", role: "tab", className: `stage-tab${d.stage === s ? " on" : ""}`, "aria-selected": String(d.stage === s), disabled: !reach[s], title: `${t(STAGE_LABEL[s])} · ${t(STATE[st])}${S.studio ? "" : ` (${i + 1})`}`, onclick: () => setStage(d, s) },
+					h("i", { className: `st-dot ${st}`, "aria-hidden": "true" }),
+					t(STAGE_LABEL[s]),
+				);
+			}),
+		),
+		h("span", { className: "ct-info" }, info),
 		h("span", { className: "grow" }),
 		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
-		h("span", { className: "muted small", title: d.path ?? "" }, d._saving || d.dirty ? t("Saving…") : d.path ? t("Saved") : t("Not saved yet")),
+		h("span", { className: "muted small save-state", title: d.path ?? "" }, d._saving || d.dirty ? t("Saving…") : d.path ? t("Saved") : t("Not saved yet")),
 	);
 }
 
-// Switching stages (keys 1–3) opens that stage's node
-export function setStage(d, s) {
-	d.stage = s;
-	d.follow = false;
-	d.node = stageNode(d, s);
-	if (d.focus) d.focus = d.node;
-	renderAll();
-}
-// The board shows when no node is open; a job that moves to the next stage moves an open node along with it
-export function graphMode(d) {
-	if (d.focus && nodeStage(d.focus) !== d.stage) d.focus = stageNode(d, d.stage);
-	return !d.focus;
-}
-
-// ---------- Center board ----------
+// ---------- Center: the stage view ----------
 export function canvasArea(d) {
-	if (showCanvas(d) && graphMode(d)) return h("section", { className: "canvas-area graph", "aria-label": t("Pipeline") }, graphBoard(d));
 	const bgs = [
 		["check", t("Checkered background")],
 		["light", t("Gray background (18%)")],
@@ -301,7 +309,7 @@ export function canvasArea(d) {
 	];
 	return h(
 		"section",
-		{ className: `canvas-area bg-${d.view.bg} tool-${S.tool}`, "aria-label": t("{stage} view", { stage: t(STAGE_NAME[d.stage]) }) },
+		{ className: `canvas-area bg-${d.view.bg} tool-${S.tool}`, "aria-label": t("{stage} view", { stage: t(STAGE_LABEL[d.stage]) }) },
 		h("div", { className: "stage", id: "stage" }, h("div", { className: "stage-inner", id: "stage-inner", style: `transform:translate(${stageView(d).pan.x}px,${stageView(d).pan.y}px)` })),
 		// Background and zoom float at the canvas's bottom right
 		h(
@@ -314,9 +322,120 @@ export function canvasArea(d) {
 			h("button", { type: "button", className: "icon", "aria-label": t("Zoom"), title: `${t("Zoom")} (${MOD}+)`, onclick: () => zoomBy(d, 1) }, icon("plus", 14)),
 			h("button", { type: "button", className: "icon", "aria-label": t("Fit to screen"), title: `${t("Fit to screen")} (${MOD}0)`, onclick: () => fitView(d) }, icon("fit", 14)),
 		),
-		d.focus ? miniMap(d) : null,
 	);
 }
+
+// ---------- Project overview: every asset of the project as a card ----------
+const CARD_PX = 96;
+const pictures = new Map(); // "<rel>|<modified>" → Promise<HTMLImageElement>
+function picture(x) {
+	const k = `${x.rel}|${x.modified}`;
+	if (!pictures.has(k))
+		pictures.set(
+			k,
+			io
+				.readBytes(`${S.project.dir}/${x.rel}/${x.card.thumb.file}`)
+				.then((b) => new Promise((ok, no) => {
+					const im = new Image();
+					im.onload = () => ok(im);
+					im.onerror = no;
+					im.src = URL.createObjectURL(new Blob([b]));
+				})),
+		);
+	return pictures.get(k);
+}
+function cardThumb(x, d) {
+	const v = d ? curVer(d) : null;
+	if (v) return thumbCanvas(v.src, CARD_PX);
+	const th = x?.card?.thumb;
+	if (!th) return icon(d?.voxel || x?.card?.model ? "box" : "file", 22);
+	const cv = h("canvas", { className: "thumb-cv", "aria-hidden": "true" });
+	picture(x)
+		.then((im) => {
+			const [sx, sy, sw, sh] = th.crop ?? [0, 0, im.naturalWidth, im.naturalHeight];
+			// pixel art grows by whole steps; a picture larger than the card is drawn smaller, smoothly
+			const k = Math.max(sw, sh) <= CARD_PX ? Math.max(1, Math.floor(CARD_PX / Math.max(sw, sh))) : CARD_PX / Math.max(sw, sh);
+			cv.width = Math.round(sw * k);
+			cv.height = Math.round(sh * k);
+			const ctx = cv.getContext("2d");
+			ctx.imageSmoothingEnabled = k < 1;
+			ctx.drawImage(im, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+		})
+		.catch(() => {});
+	return cv;
+}
+function cardLine(x, d) {
+	const c = x?.card ?? {};
+	const versions = d ? d.versions.length : c.versions;
+	const cur = d ? (d.current ?? d.versions.at(-1)?.n) : c.version;
+	const height = d ? d.height : c.height;
+	const dirs = d ? d.angles.length : c.dirs;
+	if (versions) return t("v{n} · {h}px · {dirs} directions", { n: cur, h: height, dirs });
+	if (d ? d.voxel : c.model) return t("3D model");
+	return d?.cands.length ? t("Candidates: {n}", { n: d.cands.length }) : t("Request");
+}
+export function overview() {
+	const q = S.expQuery.trim().toLowerCase();
+	const assets = S.project.assets.filter((x) => !q || x.rel.toLowerCase().includes(q) || (x.card?.brief ?? "").toLowerCase().includes(q));
+	const fresh = S.docs.filter((d) => !d.path);
+	const card = (x, d) =>
+		h(
+			"button",
+			{ type: "button", className: `ov-card${d ? " open" : ""}`, title: x?.rel ?? d?.name, onclick: () => (d ? activate(d.id) : openAsset(x.rel)) },
+			h("div", { className: "ov-thumb" }, cardThumb(x, d), d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : null),
+			h("b", {}, d ? fileName(d) : x.name),
+			h("span", { className: "muted small" }, cardLine(x, d)),
+			x?.rel.includes("/") ? h("small", { className: "muted mono" }, x.rel.slice(0, x.rel.lastIndexOf("/"))) : null,
+		);
+	return h(
+		"section",
+		{ className: "overview", "aria-label": t("Project overview") },
+		h(
+			"header",
+			{ className: "ov-head" },
+			h("div", {}, h("h2", {}, projectName()), h("p", { className: "muted small mono selectable" }, S.project.dir)),
+			h("span", { className: "grow" }),
+			h("span", { className: "muted small" }, t("{n} assets", { n: S.project.assets.length })),
+			h("button", { type: "button", className: "primary", onclick: () => askNewAsset() }, icon("plus", 15), t("New asset")),
+		),
+		assets.length || fresh.length
+			? h(
+					"div",
+					{ className: "ov-grid" },
+					...fresh.map((d) => card(null, d)),
+					...assets.map((x) => card(x, S.docs.find((d) => d.rel === x.rel))),
+				)
+			: h("div", { className: "ov-empty" }, h("p", { className: "muted" }, q ? t('No assets match "{q}".', { q: S.expQuery }) : t("This project has no assets yet.")), q ? null : h("button", { type: "button", className: "primary", onclick: () => askNewAsset() }, icon("plus", 15), t("New asset"))),
+	);
+}
+
+// New asset: a name, the folder it goes in, and what it starts from (a request to the agent, a blank model, an example)
+export async function askNewAsset() {
+	if (!S.project) return;
+	const { dialog } = await import("./main.js");
+	const dirs = [...new Set(S.project.assets.filter((x) => x.rel.includes("/")).map((x) => x.rel.slice(0, x.rel.lastIndexOf("/"))))].sort();
+	const name = h("input", { type: "text", spellcheck: "false", placeholder: t("e.g. slime"), "aria-label": t("Name") });
+	const dir = h("input", { type: "text", spellcheck: "false", list: "na-dirs", placeholder: t("Top of the project"), "aria-label": t("Folder") });
+	const from = h(
+		"select",
+		{ "aria-label": t("Start from") },
+		h("option", { value: "" }, t("A request to the agent")),
+		h("option", { value: "blank" }, t("A blank model (by hand)")),
+		...BUILTIN.map((b) => h("option", { value: b.id }, t("Example: {name}", { name: b.doc.name }))),
+	);
+	const row = (label, el) => h("label", { className: "na-row" }, h("span", {}, label), el);
+	const ok = await dialog({
+		title: t("New asset"),
+		sub: t("The asset is a folder in the project. Everything made for it is written there."),
+		body: [row(t("Name"), name), row(t("Folder"), dir), h("datalist", { id: "na-dirs" }, ...dirs.map((x) => h("option", { value: x }))), row(t("Start from"), from)],
+		buttons: [{ label: t("Cancel"), value: false }, { label: t("Create"), value: true, primary: true }],
+	});
+	if (!ok) return;
+	const clean = (s) => s.replace(/\\/g, "/").split("/").map((p) => p.trim()).filter((p) => p && p !== "." && p !== "..").join("/");
+	const model = from.value === "blank" ? BLANK_MODEL(name.value.trim() || "asset") : (BUILTIN.find((b) => b.id === from.value)?.doc ?? null);
+	await newDoc({ name: name.value.trim(), dir: clean(dir.value), model });
+}
+export const BLANK_MODEL = (name) => ({ name, desc: "", view: { size: 2, pivot: [0.5, 0.9] }, bones: [{ name: "root", pos: [0, 0.5, 0] }], materials: { base: { kind: "matte", color: "#8aa0c8" } }, groups: { body: { blend: 0.05 } }, shapes: [{ name: "body", bone: "root", group: "body", material: "base", prim: { type: "sphere", r: 0.5 }, pos: [0, 0.5, 0] }], springs: [], ik: [], clips: {} });
 
 // Zoom and pan are kept per stage: an image candidate is about 1000 source px wide and a sprite about 40,
 // so one zoom value does not suit both. zoom 0 = fit to the board
@@ -365,13 +484,12 @@ export function showZoom(d) {
 // Draw once the board size is known
 export function layoutStage(d) {
 	const stage = $("#stage");
-	if (!stage || !d.focus) return;
+	if (!stage) return;
 	const box = $("#stage-inner");
 	const r = stage.getBoundingClientRect();
 	$(".anim-bar", stage)?.remove();
-	if (d.stage === "anim") animStage(d, box, r);
+	if (d.stage === "sheet") animStage(d, box, r);
 	else if (d.stage === "image") imageStage(d, box, r);
-	else voxelStage(d, box, r);
 	showZoom(d);
 	bindStage(d, stage);
 }
@@ -572,46 +690,6 @@ export function imageStage(d, box, r) {
 	put(box, frame);
 }
 
-// The model: the rest pose drawn by the engine at the board's height, view angle and palette, turned in steps of 45°.
-// The asset itself is edited in the studio
-export function voxelStage(d, box, r) {
-	if (!d.model) return put(box, placeholder(d.job ? "" : t("No 3D model yet."), !!d.job));
-	const stage = $("#stage");
-	$(".eng-bar", stage)?.remove();
-	const turn = (((d.view.turn ?? 0) % 8) + 8) % 8;
-	// While the picture of a new direction or revision is being drawn, the last one stays on screen
-	const im = engineStill(d, turn * 45) ?? d._engShown ?? null;
-	d._engShown = im;
-	const barSpace = r.width <= 760 ? 110 : 62;
-	if (!im) put(box, placeholder("", true));
-	else {
-		const w = im.naturalWidth,
-			hgt = im.naturalHeight;
-		const fit = Math.max(1, Math.min(24, Math.floor(Math.min(((r.width - 48) / w) * 0.8, ((r.height - 60 - barSpace) / hgt) * 0.8))));
-		d._fit = fit;
-		const scale = stageView(d).zoom || fit;
-		const cv = h("canvas", { className: "sprite-cv", width: w * scale, height: hgt * scale, role: "img", "aria-label": `${t("3D model view")} · ${t(DIR_NAME[DIRS[turn]])}` });
-		const ctx = cv.getContext("2d");
-		ctx.imageSmoothingEnabled = false;
-		ctx.drawImage(im, 0, 0, cv.width, cv.height);
-		put(box, h("div", { className: "anim-stage", style: `padding-bottom:${barSpace}px` }, h("div", { className: "sprite-wrap", style: `width:${cv.width}px;height:${cv.height}px` }, cv)));
-	}
-	const turnBy = (k) => ((d.view.turn = (turn + k + 8) % 8), renderAll());
-	const btn = (label, ic, k) => h("button", { type: "button", className: "v3-btn", title: label, "aria-label": label, onclick: () => turnBy(k) }, icon(ic, 15));
-	stage.append(
-		h(
-			"div",
-			{ className: "v3-play eng-bar", role: "toolbar", "aria-label": t("3D model view") },
-			btn(t("Rotate left"), "rotl", -1),
-			h("span", { className: "dial-name" }, t(DIR_NAME[DIRS[turn]])),
-			btn(t("Rotate right"), "rotr", 1),
-			h("span", { className: "v3-sep" }),
-			h("button", { type: "button", className: "v3-btn", disabled: !!d.job, onclick: () => chatHost.openStudio(null) }, icon("reveal", 14), t("Open in studio")),
-		),
-	);
-}
-
-
 // Canvas input: wheel (with Ctrl · Cmd · Alt) = zoom at cursor; middle button · Space + drag · hand tool = pan; zoom tool = click to zoom (Alt zooms out)
 const STAGE_UI = ".anim-bar, .eng-bar, .view-hud";
 let wheelAcc = 0;
@@ -673,14 +751,15 @@ export function sideTabs(d) {
 	);
 }
 
-// ---------- Left: file explorer ----------
+// ---------- Left: the project's asset tree ----------
 export function toggleExplorer() {
 	S.explorer = !S.explorer;
+	localStorage.setItem("zoetropixel-tree", S.explorer ? "shown" : "hidden");
 	renderAll();
 }
 export function explorer() {
 	const q = S.expQuery.trim().toLowerCase();
-	const assets = (S.project?.assets ?? []).filter((x) => !q || x.rel.toLowerCase().includes(q));
+	const assets = (S.project?.assets ?? []).filter((x) => !q || x.rel.toLowerCase().includes(q) || (x.card?.brief ?? "").toLowerCase().includes(q));
 	// Assets grouped by the folder they are in (the project folder itself first)
 	const dirs = new Map();
 	for (const x of assets) {
@@ -689,51 +768,53 @@ export function explorer() {
 		dirs.get(dir).push(x);
 	}
 	const order = [...dirs.keys()].sort((a, b) => a.localeCompare(b));
-	const fresh = S.docs.filter((d) => !d.blank && !d.path && (!q || fileName(d).toLowerCase().includes(q) || (d.brief ?? "").toLowerCase().includes(q)));
-	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search assets"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });
-	const row = (x) => {
+	const fresh = S.docs.filter((d) => !d.path && (!q || fileName(d).toLowerCase().includes(q)));
+	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search assets"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search assets"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });
+	const row = (x, depth) => {
 		const d = S.docs.find((o) => o.rel === x.rel);
 		return h(
 			"li",
-			{ className: "exp-item" },
-			expRow({ name: x.name, brief: d?.brief ?? "", info: t("Changed {time}", { time: clock(x.modified) }), path: x.rel, doc: d, onclick: () => openAsset(x.rel) }),
-			h("button", { type: "button", className: "icon small exp-del", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: x.rel }), onclick: () => trashAsset(x.rel) }, icon("trash", 14)),
+			{ className: "tree-item" },
+			treeRow({ name: x.name, title: [x.rel, x.card?.brief].filter(Boolean).join("\n"), depth, doc: d, model: x.card?.model, versions: x.card?.versions, onclick: () => openAsset(x.rel) }),
+			h("button", { type: "button", className: "icon tree-del", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: x.rel }), onclick: () => trashAsset(x.rel) }, icon("trash", 12)),
 		);
 	};
 	return h(
 		"aside",
-		{ className: "explorer", "aria-label": t("Assets"), hidden: !S.explorer },
+		{ className: "explorer", "aria-label": t("Assets") },
 		splitter("exp"),
-		explorerHead(),
-		h("div", { className: "exp-search" }, icon("zoom", 13), search),
 		h(
-			"div",
-			{ className: "exp-body", id: "left-body" },
-			fresh.length ? h("section", { className: "exp-group" }, h("div", { className: "exp-group-head static" }, icon("file", 13), h("span", {}, t("Not saved yet"))), h("ul", {}, ...fresh.map((d) => h("li", {}, expRow({ name: fileName(d), brief: d.brief, doc: d, onclick: () => activate(d.id) }))))) : null,
-			...order.map((dir) => {
-				const closed = S.expClosed.has(dir) && !q;
+			"header",
+			{},
+			h("h2", { title: S.project?.dir ?? "" }, projectName() || t("Assets")),
+			h("span", { className: "grow" }),
+			h("button", { type: "button", className: "icon small", title: `${t("New asset")} (${MOD}N)`, "aria-label": t("New asset"), onclick: () => askNewAsset() }, icon("plus", 14)),
+			h("button", { type: "button", className: "icon small", title: `${t("Open project folder")} (${MOD}O)`, "aria-label": t("Open project folder"), onclick: () => pickProjectFolder() }, icon("open", 14)),
+		),
+		h("div", { className: "exp-search" }, icon("zoom", 12), search),
+		h(
+			"ul",
+			{ className: "tree", id: "left-body", role: "tree" },
+			h("li", { className: "tree-item" }, h("button", { type: "button", className: `tree-row${S.active == null ? " on" : ""}`, "aria-current": S.active == null ? "page" : null, onclick: showOverview }, icon("grid", 13), h("span", { className: "tree-name" }, t("Overview")), h("span", { className: "count" }, String(S.project?.assets.length ?? 0)))),
+			...fresh.map((d) => h("li", { className: "tree-item" }, treeRow({ name: fileName(d), title: t("Not saved yet"), depth: 0, doc: d, onclick: () => activate(d.id) }))),
+			...order.flatMap((dir) => {
 				const list = dirs.get(dir);
-				if (!dir) return h("section", { className: "exp-group" }, h("ul", {}, ...list.map(row)));
-				return h(
-					"section",
-					{ className: "exp-group" },
-					h("button", { type: "button", className: "exp-group-head", "aria-expanded": String(!closed), title: dir, onclick: () => (closed ? S.expClosed.delete(dir) : S.expClosed.add(dir), renderAll()) }, icon(closed ? "right" : "down", 12), icon("folder", 13), h("span", {}, dir), h("span", { className: "count" }, String(list.length))),
-					closed ? null : h("ul", {}, ...list.map(row)),
-				);
+				if (!dir) return list.map((x) => row(x, 0));
+				const closed = S.expClosed.has(dir) && !q;
+				return [
+					h("li", { className: "tree-item" }, h("button", { type: "button", className: "tree-row tree-dir", "aria-expanded": String(!closed), title: dir, onclick: () => (closed ? S.expClosed.delete(dir) : S.expClosed.add(dir), renderAll()) }, icon(closed ? "right" : "down", 11), icon("folder", 13), h("span", { className: "tree-name" }, dir), h("span", { className: "count" }, String(list.length)))),
+					...(closed ? [] : list.map((x) => row(x, 1))),
+				];
 			}),
-			!assets.length && !fresh.length ? h("p", { className: "muted small exp-empty" }, q ? t('No assets match "{q}".', { q: S.expQuery }) : t("This project has no assets yet.")) : null,
+			!assets.length && !fresh.length ? h("li", { className: "muted small exp-empty" }, q ? t('No assets match "{q}".', { q: S.expQuery }) : t("This project has no assets yet.")) : null,
 		),
 	);
 }
-function explorerHead() {
-	return h(
-		"header",
-		{},
-		h("h2", { title: S.project?.dir ?? "" }, projectName() || t("Assets")),
-		h("span", { className: "grow" }),
-		h("button", { type: "button", className: "icon small", title: `${t("New asset")} (${MOD}N)`, "aria-label": t("New asset"), onclick: () => (closeExplorer(), newDoc()) }, icon("plus", 15)),
-		h("button", { type: "button", className: "icon small", title: `${t("Open project folder")} (${MOD}O)`, "aria-label": t("Open project folder"), onclick: () => (closeExplorer(), pickProjectFolder()) }, icon("open", 15)),
-	);
+function treeRow({ name, title, depth, doc: d, model, versions, onclick }) {
+	const active = !!d && d.id === S.active;
+	const mark = d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : d?.dirty ? h("i", { className: "exp-dirty", title: t("Saving…") }) : null;
+	const kind = (d ? d.versions.length : versions) ? "film" : (d ? d.voxel : model) ? "box" : "file";
+	return h("button", { type: "button", className: `tree-row${active ? " on" : ""}${d ? " open" : ""}`, style: `padding-left:${8 + depth * 14}px`, title, "aria-current": active ? "true" : null, onclick }, icon(kind, 13), h("span", { className: "tree-name" }, name), mark);
 }
 // No project folder is open: open one (or one of the recent ones)
 function welcome() {
@@ -747,32 +828,6 @@ function welcome() {
 			h("p", { className: "muted" }, t("A folder is a project. Assets are made inside it, follow its palette, size and view angle, and are exported to the game.")),
 			h("button", { type: "button", className: "primary", onclick: pickProjectFolder }, icon("open", 15), t("Open project folder…")),
 			recentProjects.length ? h("div", { className: "welcome-recent" }, h("h3", {}, t("Recent projects")), ...recentProjects.slice(0, 6).map((p) => h("button", { type: "button", className: "ghost", title: p, onclick: () => openProjectFolder(p) }, icon("folder", 14), h("span", {}, p.split("/").pop()), h("small", { className: "muted mono" }, p)))) : null,
-		),
-	);
-}
-// The file list floats over the work area: picking a file or clicking elsewhere closes it
-export function closeExplorer() {
-	if (S.explorer) toggleExplorer();
-}
-addEventListener("pointerdown", (e) => S.explorer && e.target instanceof Element && !e.target.closest(".explorer, .rail-files, #layer") && closeExplorer());
-export function setLeftTab(k) {
-	S.leftTab = k;
-	localStorage.setItem("zoetropixel-left-tab", k);
-	renderAll();
-}
-export function expRow({ name, brief, src, info, path, doc: d, onclick: pick }) {
-	const onclick = () => (closeExplorer(), pick());
-	const active = d && d.id === S.active;
-	return h(
-		"button",
-		{ type: "button", className: `exp-row${active ? " on" : ""}`, title: path ?? t("New unsaved file"), "aria-current": active ? "true" : null, onclick },
-		h("div", { className: "exp-thumb" }, src ? thumbCanvas(src, 26) : icon("file", 15)),
-		h(
-			"div",
-			{ className: "exp-meta" },
-			h("b", {}, name, d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : d?.dirty ? h("i", { className: "exp-dirty", title: t("Unsaved changes") }) : null, d && !active ? h("em", {}, t("Opened")) : null),
-			h("span", { title: brief }, brief),
-			info ? h("small", {}, info) : null,
 		),
 	);
 }
@@ -842,7 +897,7 @@ function talkRow(m) {
 	return h(
 		"li",
 		{ className: `talk ${m.who}${m.error ? " error" : ""}` },
-		h("div", { className: "talk-head" }, h("b", {}, who), m.stage ? h("span", { className: "talk-stage" }, t(STAGE_NAME[m.stage])) : null, m.marks?.length ? h("span", { className: "talk-stage" }, t("{n} marks", { n: m.marks.length })) : null, h("span", { className: "grow" }), h("time", {}, clock(m.at))),
+		h("div", { className: "talk-head" }, h("b", {}, who), m.stage ? h("span", { className: "talk-stage" }, t(STAGE_LABEL[m.stage] ?? m.stage)) : null, m.marks?.length ? h("span", { className: "talk-stage" }, t("{n} marks", { n: m.marks.length })) : null, h("span", { className: "grow" }), h("time", {}, clock(m.at))),
 		h("p", { className: "selectable" }, plain(m.text)),
 	);
 }
@@ -885,7 +940,7 @@ export function versionsPanel(d) {
 							{ className: `ver${v.n === viewing ? " on" : ""}` },
 							h(
 								"button",
-								{ type: "button", className: "ver-main", "aria-current": v.n === viewing ? "true" : null, onclick: () => ((d.viewing = v.n === d.current ? null : v.n), (d.stage = "anim"), renderAll()), ondblclick: () => editVersionName(d, v.n) },
+								{ type: "button", className: "ver-main", "aria-current": v.n === viewing ? "true" : null, onclick: () => ((d.viewing = v.n === d.current ? null : v.n), (d.stage = "sheet"), renderAll()), ondblclick: () => editVersionName(d, v.n) },
 								h("div", { className: "ver-thumb" }, thumbCanvas(v.src, 34)),
 								h("div", { className: "ver-meta" }, h("b", {}, `v${v.n}`, v.n === d.current ? h("em", {}, t("Current")) : null), h("span", { title: verLabel(v) }, verLabel(v)), h("small", { title: v.name ? v.note : null }, v.name ? `${clock(v.at)} · ${v.note}` : clock(v.at))),
 							),
@@ -944,7 +999,7 @@ async function deleteVersion(d, n) {
 export function restore(d, n) {
 	if (!hasSnapshot(d, n)) {
 		d.viewing = n === d.current ? null : n;
-		d.stage = "anim";
+		d.stage = "sheet";
 		return renderAll();
 	}
 	if (d.job) return toast(t("Versions cannot be restored while a job is running."));

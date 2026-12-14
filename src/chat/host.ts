@@ -1,7 +1,7 @@
 // Document state and actions passed in by app/main.js
 export type Mark = { label: string };
 export type Step = { t: number; label: string };
-export type Stage = "image" | "voxel" | "anim";
+export type Stage = "image" | "model" | "motion" | "sheet";
 export type RedoKind = "sprite" | "cands";
 export type PipeStep = "anim" | "frames" | "view" | "dirs" | "cell";
 export type PanelKind = "setup" | "palette" | "view" | "size" | "cands" | "voxel" | "sprite" | "anim" | "export";
@@ -33,7 +33,6 @@ export type DocVM = {
 	// Selected node of the pipeline board: prompt · style · cands · model · anim:<id> · anims (add a motion) · sheet
 	node: string;
 	nodeName: string;
-	focus: string | null; // the node opened over the whole board
 	setupStep: "palette" | "view" | "size" | null;
 	brief: string;
 	refs: { key: string; url: string }[]; // reference images that go with the prompt
@@ -152,4 +151,4 @@ export type Host = {
 	parseHex(text: string): string[];
 	exportPalette(p: PaletteDraft): void;
 };
-export const STAGE_NAME: Record<Stage, string> = { image: "Image", voxel: "3D model", anim: "Animation" };
+export const STAGE_NAME: Record<Stage, string> = { image: "Request", model: "Model", motion: "Animation", sheet: "Sheet" };

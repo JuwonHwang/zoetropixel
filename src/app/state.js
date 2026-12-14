@@ -44,9 +44,6 @@ export const animDesc = (d, a) => animMeta(d, a)?.desc || (ANIM_DESC[a] ? t(ANIM
 // Selectable anims: what the model has, what the agent suggested for it, what the user added, and what is selected
 // Before a model exists the built-in motions are offered, so motions can be chosen while picking a candidate
 export const animIds = (d) => [...new Set([...Object.keys(d?.model?.anims ?? (d?.voxel ? {} : ANIM_NAME)), ...(d?.animSuggest ?? []).map((x) => x.id), ...Object.keys(d?.customAnims ?? {}), ...(d?.anims ?? [])])];
-// Stage tabs: candidate images (2D) → 3D model → sprite animation (2D)
-export const STAGES = [["image", "2D image"], ["voxel", "3D model"], ["anim", "2D animation"]];
-export const STAGE_NAME = Object.fromEntries(STAGES);
 // The 3D model of every asset is an asset of the Rust engine (shapes on bones, clips)
 export const GAME_DIR_KEY = "zoetropixel-game-dir";
 export const ENGINE_KEY = "zoetropixel-export-engine";
@@ -67,7 +64,7 @@ export const paletteById = (id) => library().find((p) => p.id === id) ?? null;
 export const palCopy = (p) => (p ? { id: p.id, name: p.name, colors: [...p.colors] } : null);
 export let palSeq = Date.now();
 export const nextPalSeq = () => ++palSeq;
-export const PANEL_STAGE = { cands: "image", voxel: "voxel", sprite: "anim", anim: "anim" };
+export const PANEL_STAGE = { cands: "image", voxel: "model", sprite: "sheet", anim: "sheet" };
 export const EXT = { pix: ".pix", png: ".png", gif: ".gif" };
 export const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
@@ -182,7 +179,7 @@ export const clock = (t) => new Date(t).toLocaleTimeString(lang, { hour: "2-digi
 export const secs = (ms) => (ms < 60000 ? t("{s}s", { s: Math.round(ms / 1000) }) : t("{m}m {s}s", { m: Math.floor(ms / 60000), s: Math.round((ms % 60000) / 1000) }));
 export const kbd = (k) => h("kbd", {}, k);
 
-export const S = { project: null, docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: false, expQuery: "", expClosed: new Set(), leftTab: localStorage.getItem("zoetropixel-left-tab") ?? "files", dragging: false, verEdit: null };
+export const S = { project: null, docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: localStorage.getItem("zoetropixel-tree") !== "hidden", studio: false, expQuery: "", expClosed: new Set(), dragging: false, verEdit: null };
 export const doc = () => S.docs.find((d) => d.id === S.active) ?? null;
 // Anims in a version's sheet (empty for a still): shows what was actually drawn, not what settings chose
 export function verAnims(src) {

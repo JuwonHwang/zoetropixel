@@ -1,13 +1,14 @@
-// Engine studio shell: header (workspaces, asset, undo, save), the three panels around the viewport, the
-// timeline, status line, keyboard shortcuts, and the file operations (new, open, save, revert, export).
+// Engine studio: the model and animation stages of the open asset. Header (workspaces, undo, panels), the three
+// panels around the viewport, the timeline, status line and keyboard shortcuts. The asset is the project's, held by
+// Rust (project.js); the app writes it to the asset folder.
 import { invoke } from "@tauri-apps/api/core";
 import { $, S, h, put } from "../state.js";
 import * as io from "../io.js";
 import { t } from "../../i18n/i18n.js";
 import "./studio.css";
-import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, isDirty, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, uniqueName, overrides, edit, styleNow, perf, perfReset, endEditRun, expClips } from "./core.js";
+import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, overrides, edit, styleNow, perf, perfReset, expClips } from "./core.js";
 import { schedule, rerender, seek, setPlaying, resetClock, startLoop, invalidate, unwant, auxBusy, onRendered } from "./engine.js";
-import { ibtn, icon, popup, closePopup, splitter } from "./widgets.js";
+import { ibtn, icon, closePopup, splitter } from "./widgets.js";
 import { viewport, rebuildViewport, setActions as setViewActions, setZoom, zoomBy, setMouse, toggleGrid, setLayout, cycleChannel, setSpace, paintBar } from "./viewport.js";
 import { timeline, setTimelineActions, gotoKey, addKeyAtPlayhead, deleteKey, paintTimeline } from "./timeline.js";
 import { leftPanel, setLeftActions, revealSelection, expandTo } from "./left.js";
@@ -21,7 +22,6 @@ const MOD = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const IS_MAC = /Mac/.test(navigator.platform);
 let root = null, headEl = null, statusEl = null;
 const main = () => import("../main.js");
-const userDir = async () => `${await io.homeDir()}/assets`;
 const note = (text, action) => main().then((m) => m.toast(text, action));
 function fail(e, what) {
 	ST.error = "";
@@ -31,37 +31,7 @@ function blurField() {
 	if (root?.contains(document.activeElement)) document.activeElement.blur?.();
 }
 
-// ---------- Assets: list, pick, save, open, new, revert, delete ----------
-const fileName = (n) => String(n).replace(/[\\/:*?"<>|]/g, "_").trim() || "asset";
-// A name no listed asset has and no file in the asset folder uses
-async function freeName(dir, want) {
-	const taken = ST.assets.map((x) => x.doc.name);
-	let n = fileName(want);
-	for (let i = 2; taken.includes(n) || (await io.exists(`${dir}/${n}.zpa.json`)); i++) n = `${fileName(want)}_${i}`;
-	return n;
-}
-const isDoc = (d) => !!d && typeof d === "object" && !Array.isArray(d) && typeof d.name === "string";
-async function loadUserAssets() {
-	try {
-		const list = await invoke("engine_list", { dir: await userDir() });
-		const found = [];
-		for (const [p] of list) {
-			const path = io.normPath(p), id = `file:${path}`;
-			try {
-				const doc = JSON.parse(await io.readText(p));
-				if (!isDoc(doc)) continue;
-				const saved = JSON.stringify(doc);
-				const have = ST.assets.find((a) => a.id === id);
-				// an asset being edited, or one whose file did not change, keeps its object (and its undo history)
-				found.push(have && (have.dirty || have.saved === saved) ? have : { id, path, doc, saved });
-			} catch {}
-		}
-		const rest = ST.assets.filter((a) => !a.builtin && !found.some((f) => f.id === a.id) && (a.project || a.dirty || a.opened));
-		ST.assets = [...ST.assets.filter((a) => a.builtin), ...found, ...rest];
-		if (ST.wantCur && ST.assets.some((a) => a.id === ST.wantCur) && ST.cur !== ST.wantCur) pick(ST.wantCur);
-		ST.wantCur = null;
-	} catch {}
-}
+// ---------- The asset ----------
 export function pick(id) {
 	const a = ST.assets.find((x) => x.id === id);
 	if (!a) return;
@@ -92,141 +62,25 @@ function pickClip(name) {
 	bus.paint("left", "inspector", "timeline", "status");
 	rerender();
 }
-// One save at a time: a second request waits for the first, so two writes never choose the same path
-let saving = Promise.resolve();
-function saveAsset(copy = false, as = null) {
-	const run = saving.then(() => saveNow(copy, as));
-	saving = run.catch(() => {});
-	return run;
-}
-async function saveNow(copy, as) {
-	// a value still being typed is committed first, so the file holds what the field shows
+// The edits go to Rust, and the asset folder is written
+async function saveAsset() {
 	blurField();
 	const a = cur();
-	if (!a) return null;
+	if (!a?.project) return null;
 	try {
-		if (a.project && !copy) {
-			if (!(await flushProjectEdits(a.project))) return false;
-			return await a.hooks.save();
-		}
-		const dir = await userDir();
-		await io.ensureDir(dir);
-		const inPlace = !!a.path && !copy && !as;
-		const rev0 = a.rev ?? 0;
-		const name = inPlace ? a.doc.name : await freeName(dir, as ?? (copy ? `${a.doc.name}_copy` : a.doc.name));
-		const doc = { ...structuredClone(a.doc), name };
-		const saved = JSON.stringify(doc);
-		await invoke("engine_check", { asset: saved });
-		const path = inPlace ? a.path : io.normPath(`${dir}/${name}.zpa.json`);
-		await io.writeText(path, saved);
-		const id = `file:${io.normPath(path)}`;
-		if (inPlace) {
-			// edits made while the file was being written stay unsaved
-			a.saved = saved;
-			a.dirty = JSON.stringify(a.doc) !== saved;
-		} else {
-			// a built-in asset or a copy becomes a new entry with its own history
-			const fresh = { id, path: io.normPath(path), doc, saved, undo: [], redo: [], rev: 0, dirty: false };
-			// saving a built-in asset moves the work to the new file: the built-in goes back to its original,
-			// unless it was edited again while the file was being written
-			if (!copy && (a.rev ?? 0) === rev0) (a.doc = JSON.parse(a.saved)), (a.dirty = false), (a.undo = []), (a.redo = []), (a.rev = rev0 + 1);
-			ST.assets = ST.assets.filter((x) => x.id !== id).concat(fresh);
-			endEditRun();
-		}
-		await loadUserAssets();
-		if (ST.cur !== id && ST.assets.some((x) => x.id === id)) {
-			ST.cur = id;
-			savePrefs();
-			rerender();
-		}
-		ST.note = t("Saved: {path}", { path });
-		note(t("Saved {name}", { name }));
-		bus.paint("all");
-		return path;
+		if (!(await flushProjectEdits(a.project))) return false;
+		return await a.hooks.save();
 	} catch (e) {
 		fail(e, t("The asset could not be saved"));
 		return null;
 	}
 }
-async function openFile() {
-	const picked = await io.pickAsset(await userDir()).catch(() => null);
-	if (!picked) return;
-	const path = io.normPath(picked), id = `file:${path}`;
-	const have = ST.assets.find((x) => x.id === id);
-	// a file that is already open with unsaved changes is shown as it is; it is not read again over the edits
-	if (have?.dirty) return pick(id);
-	try {
-		const doc = JSON.parse(await io.readText(path));
-		if (!isDoc(doc)) throw new Error(t("The file holds no asset document."));
-		await invoke("engine_check", { asset: JSON.stringify(doc) });
-		ST.assets = ST.assets.filter((x) => x.id !== id).concat({ id, path, doc, saved: JSON.stringify(doc), opened: true });
-		pick(id);
-	} catch (e) {
-		fail(e, t("This file is not a valid engine asset"));
-	}
-}
-const BLANK = (name) => ({ name, desc: "", view: { size: 2, pivot: [0.5, 0.9] }, bones: [{ name: "root", pos: [0, 0.5, 0] }], materials: { base: { kind: "matte", color: "#8aa0c8" } }, groups: { body: { blend: 0.05 } }, shapes: [{ name: "body", bone: "root", group: "body", material: "base", prim: { type: "sphere", r: 0.5 }, pos: [0, 0.5, 0] }], springs: [], ik: [], clips: {} });
 async function prompt(title, initial, done, { label = t("Name") } = {}) {
 	const m = await main();
 	const input = h("input", { type: "text", value: initial, autofocus: true, spellcheck: "false", "aria-label": label });
 	const ok = await m.dialog({ title, body: [input], buttons: [{ label: t("Cancel"), value: false }, { label: t("OK"), value: true, primary: true, disabled: () => !input.value.trim() }] });
 	if (ok && input.value.trim()) return done(input.value.trim());
 }
-async function newAsset(from = null) {
-	const taken = ST.assets.map((x) => x.doc.name);
-	await prompt(from ? t("Duplicate {name} as a new asset", { name: from.doc.name }) : t("New asset"), uniqueName(from ? from.doc.name : "asset", taken), async (name) => {
-		try {
-			const dir = await userDir();
-			await io.ensureDir(dir);
-			name = await freeName(dir, name);
-			const doc = from ? { ...structuredClone(from.doc), name } : BLANK(name);
-			await invoke("engine_check", { asset: JSON.stringify(doc) });
-			const path = io.normPath(`${dir}/${name}.zpa.json`);
-			await io.writeText(path, JSON.stringify(doc));
-			await loadUserAssets();
-			ST.assetFilter = "all";
-			pick(`file:${path}`);
-			if (!from) (ST.ws = "model"), (ST.sel.kind = "shape"), bus.paint("all"), rebuildViewport();
-			note(t("Created {name}", { name }));
-		} catch (e) {
-			fail(e, t("The asset could not be created"));
-		}
-	});
-}
-async function revert(a = cur()) {
-	if (!a?.dirty || a.project) return;
-	const m = await main();
-	if (!(await m.confirmBox(t("Discard changes to {name}?", { name: a.doc.name }), t("The asset goes back to its last saved state. This cannot be undone."), t("Discard changes"), true))) return;
-	a.doc = JSON.parse(a.saved);
-	(a.dirty = false), (a.undo = []), (a.redo = []), (a.rev = (a.rev ?? 0) + 1);
-	endEditRun();
-	clampSel();
-	bus.paint("all");
-	rerender();
-}
-async function removeAsset(a) {
-	if (a.project || a.builtin || !a.path) return;
-	const m = await main();
-	if (!(await m.confirmBox(t("Move {name} to the Trash?", { name: a.doc.name }), a.dirty ? t("{path}\nThe unsaved changes of this asset are lost; the Trash receives the file as it was last saved.", { path: a.path }) : a.path, t("Move to Trash"), true))) return;
-	try {
-		await io.trashFile(a.path);
-		ST.assets = ST.assets.filter((x) => x !== a);
-		if (ST.cur === a.id) pick(ST.assets[0]?.id);
-		await loadUserAssets();
-		bus.paint("left", "header");
-	} catch (e) {
-		fail(e, t("The file could not be moved to the Trash"));
-	}
-}
-const assetMenu = (a, inList = false) => [
-	[t("Duplicate as new asset…"), () => newAsset(a)],
-	[a.builtin ? t("Save edited copy") : t("Save"), () => (ST.cur === a.id ? saveAsset(false) : (pick(a.id), saveAsset(false))), { disabled: !a.dirty && !a.builtin, key: `${MOD}S` }],
-	[t("Discard changes"), () => revert(a), { disabled: !!a.project || !a.dirty }],
-	"-",
-	[t("Copy file path"), () => navigator.clipboard?.writeText(a.path), { disabled: !!a.project || !a.path }],
-	...(a.project && inList ? [] : [[t("Move to Trash"), () => removeAsset(a), { disabled: !!a.project || a.builtin || !a.path, danger: true }]]),
-];
-const newMenu = () => [[t("Blank asset"), () => newAsset(null), { key: `${MOD}N` }], [t("Duplicate {name}", { name: cur()?.doc.name ?? "" }), () => newAsset(cur()), { disabled: !cur() }]];
 
 // ---------- Export ----------
 export async function runExport() {
@@ -380,18 +234,15 @@ async function renderProject(a) {
 function paintHeader() {
 	if (!headEl) return;
 	const a = cur();
-	const dirtyCount = ST.assets.filter((x) => x.dirty).length;
+	const ws = shownWorkspaces();
 	put(headEl,
-		h("div", { className: "zs-mode", role: "group", "aria-label": t("Mode") }, h("button", { type: "button", title: t("Pipeline board"), onclick: closeStudio }, icon("board", 14), h("span", {}, t("Board"))), h("button", { type: "button", className: "on", "aria-pressed": "true" }, icon("box", 14), h("span", {}, t("Studio")))),
-		h("button", { type: "button", className: "zs-doc", title: a?.path ?? (a?.builtin ? t("Built-in asset: saving makes your own copy") : ""), onclick: (e) => a && popup(e.currentTarget, assetMenu(a)) }, h("b", {}, (a?.title || a?.doc.name) ?? "—"), a?.dirty ? h("i", { className: "dot", title: t("Unsaved changes") }) : null, a?.project ? h("em", { className: "project" }, t("Project")) : a?.builtin ? h("em", {}, t("Built-in")) : null, icon("chevDown", 11)),
-		h("nav", { className: "zs-ws", role: "tablist", "aria-label": t("Workspace") }, WORKSPACES.map(([k, name], i) => h("button", { type: "button", role: "tab", "aria-selected": String(ST.ws === k), className: ST.ws === k ? "on" : "", title: `${t(name)} (⇧${i + 1})`, onclick: () => setWorkspace(k) }, t(name)))),
+		ws.length > 1 ? h("nav", { className: "zs-ws", role: "tablist", "aria-label": t("Workspace") }, ws.map(([k, name], i) => h("button", { type: "button", role: "tab", "aria-selected": String(ST.ws === k), className: ST.ws === k ? "on" : "", title: `${t(name)} (⇧${i + 1})`, onclick: () => setWorkspace(k) }, t(name)))) : null,
 		h("span", { className: "grow", "data-tauri-drag-region": "" }),
 		ibtn("undo", `${t("Undo")} (${MOD}Z)`, undo, { disabled: !canUndo() }),
 		ibtn("redo", `${t("Redo")} (⇧${MOD}Z)`, redo, { disabled: !canRedo() }),
-		h("button", { type: "button", className: `zs-save${a?.dirty ? " dirty" : ""}`, disabled: !a || (!a.dirty && !a.builtin), title: `${a?.builtin ? t("Save edited copy") : t("Save")} (${MOD}S)${dirtyCount > 1 ? ` · ${t("{n} assets have unsaved changes", { n: dirtyCount })}` : ""}`, onclick: () => saveAsset(false) }, icon("save", 14), h("span", {}, a?.project || a?.dirty ? t("Save") : a?.builtin ? t("Save copy") : t("Saved"))),
 		a?.project ? h("button", { type: "button", disabled: !!a.rendering, onclick: () => renderProject(a) }, icon("sheet", 14), h("span", {}, t("Render sheet"))) : null,
 		h("span", { className: "zs-sep" }),
-		ibtn("panelL", `${t("Assets and lists")} (${MOD}1)`, () => togglePanel("left"), { on: ST.panel.leftOpen && !ST.focusMode }),
+		ibtn("panelL", `${t("Lists")} (${MOD}1)`, () => togglePanel("left"), { on: ST.panel.leftOpen && !ST.focusMode }),
 		ibtn("panelB", `${t("Timeline tracks")} (T)`, () => togglePanel("bottom"), { on: bottomOpen() && !ST.focusMode }),
 		ibtn("panelR", `${t("Properties")} (${MOD}2)`, () => togglePanel("right"), { on: ST.panel.rightOpen && !ST.focusMode }),
 		ibtn("help", `${t("Keyboard shortcuts")} (?)`, showKeys),
@@ -399,11 +250,19 @@ function paintHeader() {
 	// the system menu shows Undo, Redo, Save and Discard with the same enabled state (it rebuilds only when something changed)
 	if (IS_MAC) main().then((m) => syncNativeMenu(m.MENUS, m.quit, m.menuBlocked));
 }
-// What the title bar shows: the studio header, or the way into the studio from the board
+// The workspaces of the stage the studio shows (model: model, style, light; animation: animate)
+let stageWs = null;
+const shownWorkspaces = () => WORKSPACES.filter(([k]) => !stageWs || stageWs.includes(k));
+export function setStageWorkspaces(list) {
+	stageWs = list;
+	if (!list.includes(ST.ws)) setWorkspace(list[0]);
+	else bus.paint("header");
+}
+// What the title bar shows while the studio is on: its header
 export function titleContent() {
 	if (!S.studio) {
 		headEl = null;
-		return h("div", { className: "zs-head board" }, h("div", { className: "zs-mode", role: "group", "aria-label": t("Mode") }, h("button", { type: "button", className: "on", "aria-pressed": "true" }, icon("board", 14), h("span", {}, t("Board"))), h("button", { type: "button", title: t("Engine studio: model, style, animate, light and export pixel-art assets"), onclick: openStudio }, icon("box", 14), h("span", {}, t("Studio")))));
+		return null;
 	}
 	headEl ??= h("div", { className: "zs-head" });
 	paintHeader();
@@ -441,7 +300,7 @@ export function statusContent() {
 
 // ---------- Keyboard ----------
 const KEYS = () => [
-	[`⇧1 – ⇧5`, t("Workspaces: Model, Style, Animate, Light setup, Export")],
+	[`⇧1 – ⇧3`, t("Workspaces: Model, Style, Light setup")],
 	["1 – 0", t("Channel: Baked, Live light, Albedo, Normal, …")],
 	["Space", t("Play · Pause")],
 	["← →", t("Previous · Next frame")],
@@ -459,8 +318,6 @@ const KEYS = () => [
 	["⇧F", t("Viewport only")],
 	[`${MOD}1 · ${MOD}2`, t("Left panel · Right panel")],
 	[`${MOD}Z · ⇧${MOD}Z`, t("Undo · Redo")],
-	[`${MOD}S · ⇧${MOD}S`, t("Save · Save as copy")],
-	[`${MOD}N · ${MOD}O · ${MOD}E`, t("New asset · Open file · Export")],
 	[`${MOD}D · ⌫`, t("Duplicate · Delete the selection")],
 	[t("Wheel · Pinch"), t("Zoom at the pointer")],
 	[t("Space + drag · Middle drag"), t("Pan")],
@@ -500,11 +357,6 @@ export function studioKeydown(e) {
 	const use = () => (e.preventDefault(), true);
 	if (e.key === "Escape" && document.querySelector(".zs-pop-layer")) return closePopup(), use();
 	if (mod) {
-		// on macOS the system menu runs S, N, O, E (see studioMenus); handling them here too would run them twice
-		if (!IS_MAC && k === "s") return saveAsset(e.shiftKey), use();
-		if (!IS_MAC && k === "n") return newAsset(null), use();
-		if (!IS_MAC && k === "o") return openFile(), use();
-		if (!IS_MAC && k === "e") return exportShortcut(), use();
 		if (k === "z" && !typing) return e.shiftKey ? redo() : undo(), use();
 		if (k === "y" && !typing) return redo(), use();
 		if (k === "d" && !typing) return duplicateSelection(), use();
@@ -521,7 +373,10 @@ export function studioKeydown(e) {
 		if (ST.ws === "model" && ST.sel.kind) return select(null), use();
 		return false;
 	}
-	if (e.shiftKey && /^Digit[1-5]$/.test(e.code)) return setWorkspace(WORKSPACES[+e.code.slice(5) - 1][0]), use();
+	if (e.shiftKey && /^Digit[1-5]$/.test(e.code)) {
+		const ws = shownWorkspaces()[+e.code.slice(5) - 1];
+		return ws && setWorkspace(ws[0]), use();
+	}
 	if (!e.shiftKey && /^Digit[0-9]$/.test(e.code)) return cycleChannel((+e.code.slice(5) + 9) % 10), use();
 	if ((k === " " || k === "enter") && ctl) return false;
 	if (k.startsWith("arrow") && ranged) return false;
@@ -560,18 +415,14 @@ addEventListener("keyup", (e) => {
 });
 addEventListener("pointerdown", (e) => spaceHeld && e.target.closest?.(".zs-pane-body") && (spaceUsed = true), true);
 addEventListener("blur", () => ((spaceHeld = false), setSpace(false)));
-function exportShortcut() {
-	if (ST.ws === "export") runExport();
-	else setWorkspace("export");
-}
 // Menus of the app while the studio is open (the system menu bar on macOS, the in-window menu elsewhere)
-export function studioMenus(base) {
-	const a = cur();
+// base: the app's menus; stages: the items that switch the asset's stage
+export function studioMenus(base, stages) {
 	const keep = (name) => base.find((m) => m.name === name);
 	return [
-		{ name: t("File"), items: [[t("New asset"), `${MOD}N`, () => newAsset(null)], [t("Duplicate as new asset…"), "", () => newAsset(a), !a], [t("Open asset file…"), `${MOD}O`, openFile], ["-"], [a?.builtin ? t("Save edited copy") : t("Save"), `${MOD}S`, () => saveAsset(false), !a], [t("Save as copy"), `⇧${MOD}S`, () => saveAsset(true), !a], [t("Discard changes"), "", () => revert(), !!a?.project || !a?.dirty], ["-"], [t("Export"), `${MOD}E`, exportShortcut, !a], ["-"], [t("Back to board"), "", closeStudio], ...keep(t("File")).items.filter((x) => x[0] === t("Quit"))] },
+		keep(t("File")),
 		{ name: t("Edit"), edit: true, items: [[t("Undo edit"), "", undo, !canUndo()], [t("Redo edit"), "", redo, !canRedo()], ["-"], [t("Duplicate selection"), "", duplicateSelection], [t("Delete selection"), "", deleteSelection]] },
-		{ name: t("View"), items: [...WORKSPACES.map(([k, n]) => [`${ST.ws === k ? "✓ " : "　"}${t(n)}`, "", () => setWorkspace(k)]), ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(1)], [t("Zoom out"), `${MOD}−`, () => zoomBy(-1)], [t("Fit to screen"), `${MOD}0`, () => setZoom(0)], ["-"], [t("Pixel grid"), "", toggleGrid], [t("Viewport only"), "", toggleFocus], [t("Timeline tracks"), "", () => togglePanel("bottom")], ["-"], [t("Back to board"), "", closeStudio]] },
+		{ name: t("View"), items: [...stages, ["-"], ...shownWorkspaces().map(([k, n]) => [`${ST.ws === k ? "✓ " : "　"}${t(n)}`, "", () => setWorkspace(k)]), ["-"], [t("Zoom"), `${MOD}+`, () => zoomBy(1)], [t("Zoom out"), `${MOD}−`, () => zoomBy(-1)], [t("Fit to screen"), `${MOD}0`, () => setZoom(0)], ["-"], [t("Pixel grid"), "", toggleGrid], [t("Viewport only"), "", toggleFocus], [t("Timeline tracks"), "", () => togglePanel("bottom")]] },
 		keep(t("Settings")),
 		{ name: t("Help"), items: [[t("Keyboard shortcuts"), "", showKeys], ...keep(t("Help")).items.slice(1)] },
 	].filter(Boolean);
@@ -583,7 +434,7 @@ export function studioScreen() {
 	// the panels paint as they are built, so their actions are set first
 	setViewActions({ pickShape, pickMaterial: (n) => (ST.ws === "export" ? null : selectMaterial(n)), selectLight, toggleFocus });
 	setTimelineActions({ pickClip, toggleBottom: () => togglePanel("bottom"), openEffect: (kind, i = 0) => ((ST.sel.fx = { kind, i }), (ST.sections[`anim.fx.${kind}`] = false), ST.ws !== "anim" ? setWorkspace("anim") : bus.paint("inspector"), requestAnimationFrame(() => root.querySelector(`[data-fx="${kind}.${i}"]`)?.scrollIntoView({ block: "nearest" }))) });
-	setLeftActions({ pickAsset: pick, pickClip, assetMenu, newMenu, newAsset: () => newAsset(null), openFile, select, selectMaterial, gotoMaterial, selectLight, lightsChanged, renameClip: renameClipPrompt, deleteClip: deleteClipAsk });
+	setLeftActions({ pickClip, select, selectMaterial, gotoMaterial, selectLight, lightsChanged, renameClip: renameClipPrompt, deleteClip: deleteClipAsk });
 	setInspectorActions({ select, gotoMaterial, gotoShape, pickClip, deleteClip: deleteClipAsk, lightsChanged, prompt, runExport, chooseExportDir: async () => { const p = await io.pickFolder(ST.exp.dir || (await io.homeDir()), t("Export folder")); if (p) (ST.exp.dir = p), savePrefs(), bus.paint("inspector"); }, defaultExportDir: () => `${t("Documents")}/${io.APP_NAME}/export`, reveal: (dir) => (navigator.clipboard?.writeText(dir), note(t("Path copied"))) });
 	const center = h("div", { className: "zs-center" }, viewport(), splitter("y", (dy) => bottomOpen() && ((ST.panel.bottom = Math.max(96, Math.min(520, ST.panel.bottom - dy))), applyLayout()), () => (savePrefs(), paintTimeline())), timeline());
 	root = h("div", { className: "zs" },
@@ -603,40 +454,19 @@ export function studioScreen() {
 		const clips = Object.keys(cur()?.doc.clips ?? {});
 		ST.clip = clips.includes("idle") ? "idle" : (clips[0] ?? null);
 	}
-	loadUserAssets().then(() => bus.paint("left", "header"));
 	rerender();
 	startLoop();
 	return root;
 }
-const redrawApp = () => import("../view.js").then((m) => m.renderAll());
-export function openStudio() {
-	S.studio = true;
-	localStorage.setItem("zoetropixel-mode", "studio");
-	return redrawApp();
-}
-export async function closeStudio() {
-	const a = cur();
-	closePopup();
-	blurField();
-	await flushProjectEdits();
-	if (!S.studio) return;
-	S.studio = false;
-	localStorage.setItem("zoetropixel-mode", "board");
-	a?.hooks?.closed?.();
-	await redrawApp();
-}
 export async function openProjectAsset({ id, name, clip = null, hooks }) {
 	const a = await loadProjectAsset({ id, name, hooks });
 	if (!a) return false;
-	ST.wantCur = null;
-	pick(a.id);
+	if (ST.cur !== a.id) pick(a.id);
 	const animate = clip !== null && Object.hasOwn(a.doc.clips ?? {}, clip);
 	if (animate) {
 		pickClip(clip);
 		ST.playing = true;
 	}
-	setWorkspace(animate ? "anim" : "model");
-	await openStudio();
 	return true;
 }
 export function closeProjectAsset(id) {
@@ -649,16 +479,6 @@ export function closeProjectAsset(id) {
 	}
 	bus.paint("all");
 }
-// Assets with unsaved changes (the app asks before quitting)
-export const studioDirty = () => ST.assets.filter((a) => !a.project && a.dirty);
-export async function studioSaveAll() {
-	for (const a of studioDirty()) {
-		ST.cur = a.id;
-		if (!(await saveAsset(false))) return false;
-	}
-	return true;
-}
-
 // ---------- For the MCP engine tool and tests: state, and changes by the same paths the controls use ----------
 const legacyTab = () => ({ model: "model", style: ST.sel.mat ? "mats" : "render", anim: "anim", light: "light", export: "export" })[ST.ws];
 export function projectAssetState() {
@@ -711,5 +531,5 @@ export function studioSet(a = {}) {
 	if (root) applyLayout(), bus.paint("all"), rebuildViewport(), schedule(10);
 	return studioState();
 }
-export const studioSave = ({ copy = false, name } = {}) => saveAsset(copy, name);
+export const studioSave = () => saveAsset();
 export { BUILTIN };

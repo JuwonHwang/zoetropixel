@@ -11,7 +11,7 @@ export default {
 	"Double-click to open": "두 번 누르면 크게 본다",
 	"Pipeline": "파이프라인",
 	"Location": "위치",
-	"Overview": "전체",
+	"Overview": "개요",
 	"Request target": "요청 대상",
 	"Motion description": "동작 설명",
 	"Timing": "시간",

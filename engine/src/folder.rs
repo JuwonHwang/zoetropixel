@@ -98,13 +98,64 @@ pub fn open_project(dir: &Path) -> Result<Value, String> {
     Ok(v)
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug)]
 pub struct AssetEntry {
     /// Path from the project folder, with "/" (e.g. "characters/swordsman").
     pub rel: String,
     pub name: String,
     /// Last change of pipeline.json, in ms since 1970.
     pub modified: u64,
+    /// What the project overview shows without opening the asset.
+    pub card: Card,
+}
+/// The overview card of an asset, read from its pipeline.json.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Card {
+    pub brief: String,
+    /// Number of the current sheet version, and how many there are.
+    pub version: Option<u64>,
+    pub versions: usize,
+    /// The engine asset exists (the model stage is done).
+    pub model: bool,
+    pub height: Option<u64>,
+    pub dirs: Option<usize>,
+    /// Picture for the card: a file of the asset folder and the part of it to show (x, y, w, h; none: the whole image).
+    pub thumb: Option<Thumb>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Thumb {
+    pub file: String,
+    pub crop: Option<[u64; 4]>,
+}
+fn card(dir: &Path) -> Card {
+    let Some(x) = std::fs::read_to_string(dir.join(ASSET_FILE)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Card::default() };
+    let doc = &x["doc"];
+    let images = &x["images"];
+    let work = doc["workId"].as_str().unwrap_or("");
+    let versions = doc["versions"].as_array().map(|v| v.len()).unwrap_or(0);
+    let version = doc["current"].as_u64().or_else(|| doc["versions"].as_array().and_then(|v| v.last()).and_then(|v| v["n"].as_u64()));
+    let file_of = |key: &str| images[key]["file"].as_str().map(str::to_string);
+    // the first frame of the current sheet, else the chosen reference image, else the first candidate
+    let thumb = version
+        .and_then(|n| {
+            let key = format!("{work}:v{n}");
+            let m = &images[&key]["meta"];
+            file_of(&key).map(|file| Thumb { file, crop: m["w"].as_u64().zip(m["h"].as_u64()).map(|(w, h)| [0, 0, w, h]) })
+        })
+        .or_else(|| {
+            let i = doc["concept"].as_u64().or_else(|| doc["cands"].as_array().and_then(|c| c.first()).and_then(Value::as_u64))?;
+            let key = doc["candKeys"][i.to_string()].as_str()?;
+            file_of(key).map(|file| Thumb { file, crop: None })
+        });
+    Card {
+        brief: doc["brief"].as_str().unwrap_or("").chars().take(200).collect(),
+        version,
+        versions,
+        model: asset_file(dir).is_file(),
+        height: doc["height"].as_u64(),
+        dirs: doc["angles"].as_array().map(|a| a.len()),
+        thumb,
+    }
 }
 /// The assets of a project: every folder that holds pipeline.json (not searched below an asset, hidden folders,
 /// or folders of build tools), sorted by path.
@@ -120,7 +171,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AssetEntry>) {
         let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
         let rel = dir.strip_prefix(root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        out.push(AssetEntry { rel, name, modified });
+        out.push(AssetEntry { rel, name, modified, card: card(dir) });
         return;
     }
     if depth >= MAX_DEPTH {

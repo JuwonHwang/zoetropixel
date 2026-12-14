@@ -28,12 +28,13 @@ There is no import of `.zpx` files and no migration of older formats: the app wa
 
 ## Phases
 
-1. **Storage.** Open a folder as a project, list its assets, open an asset as a tab, write assets to their folders
+1. **Storage.** (done) Open a folder as a project, list its assets, open an asset as a tab, write assets to their folders
    automatically. `.zpx`, its migration, recovery copies, Save as and file associations go.
    The board and the studio look as they do now.
-2. **One shell.** Left: asset tree of the project. Center: project overview (asset grid) or the open asset with stage
-   tabs (request → model → animation → sheet); model and animation stages are the studio's views. The node board
-   and the board/studio mode switch go.
+2. **One shell.** (done) Left: asset tree of the project. Center: project overview (asset grid) or the open asset
+   with stage tabs (request → model → animation → sheet); model and animation stages are the studio's views. The node
+   board and the board/studio mode switch go. The studio's own asset library goes too: a new asset starts from a
+   request, a blank model or an example model (`assets/*.zpa.json`), inside the project.
 3. **Project defaults.** `zpx.project.json` defaults (palette, height, view angle, directions, fps, style, export
    target) inherited by every asset, overridable per asset. Batch render and export.
 4. **Agent in every stage.** One request bar; the studio's selection and marks become the scope of a fix
