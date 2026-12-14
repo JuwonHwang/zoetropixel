@@ -18,6 +18,8 @@ pub const HEIGHT_RANGE: (u32, u32) = (8, 256);
 pub const FPS_RANGE: (u32, u32) = (1, 60);
 pub const SEC_RANGE: (f32, f32) = (0.05, 10.0);
 pub const MAX_ANGLES: usize = 72;
+/// Longest clip an asset of a project may hold, in seconds.
+pub const CLIP_SEC_MAX: f32 = 30.0;
 pub const MAX_CLIPS: usize = 24;
 /// Frames in one sheet (all clips and directions).
 pub const MAX_FRAMES: usize = 4096;
@@ -105,6 +107,12 @@ impl RenderSettings {
         // an upper bound of the sheet before any clip exists: 10 s at 60 fps per clip and direction
         if self.clips.iter().map(|c| (c.sec.unwrap_or(2.0) * c.out_fps() as f32).ceil() as usize).sum::<usize>() * self.angles.len() > MAX_FRAMES {
             return Err(format!("the sheet would hold more than {MAX_FRAMES} frames; use fewer directions, shorter clips or a lower fps"));
+        }
+        let mut dirs = BTreeSet::new();
+        for a in &self.angles {
+            if !dirs.insert(crate::sheet::dir_key(*a)) {
+                return Err(format!("two directions round to the same angle ({}°); directions must differ by at least 1°", crate::sheet::norm_angle(*a)));
+            }
         }
         if self.clips.len() > MAX_CLIPS {
             return Err(format!("at most {MAX_CLIPS} clips, got {}", self.clips.len()));
@@ -483,6 +491,9 @@ pub fn structure(asset: &Value) -> Result<Asset, Vec<Diag>> {
         let sec = format!("clip:{name}");
         if !(c.duration > 0.0) || !c.duration.is_finite() {
             out.push(Diag::error("clip.duration", &sec, format!("clip {name}: duration must be a positive number")));
+        } else if asset.get("clips").and_then(|m| m.get(name)).map(clip_seconds).unwrap_or(0.0) > CLIP_SEC_MAX {
+            // every frame of a clip is kept in memory while it is drawn
+            out.push(Diag::error("clip.length", &sec, format!("clip {name}: a clip runs at most {CLIP_SEC_MAX} s (duration plus hit stops)")));
         }
         for k in &c.keys {
             if !k.t.is_finite() || k.t < -1e-4 || k.t > c.duration + 1e-3 {
@@ -622,21 +633,27 @@ impl Engine {
     /// Returns the clips that changed.
     pub fn apply_timing(&mut self) -> Result<Vec<String>, String> {
         let specs = self.settings.clips.clone();
+        // on a copy: when one clip cannot take its length, no clip is changed
+        let Some(mut asset) = self.asset.clone() else { return Ok(vec![]) };
         let mut changed = Vec::new();
+        let mut keep = Vec::new();
         for c in &specs {
-            let name = format!("clip:{}", c.id);
-            let Some(clip) = self.asset.as_mut().and_then(|a| a.get_mut("clips")).and_then(|m| m.get_mut(&c.id)) else { continue };
+            let Some(clip) = asset.get_mut("clips").and_then(|m| m.get_mut(&c.id)) else { continue };
             let was = self.checked.clips.get(&c.id) == Some(&hash(clip));
             if retime_clip(clip, c.sec, c.looped).map_err(|e| format!("clip {}: {e}", c.id))? {
-                changed.push(name.clone());
+                changed.push(format!("clip:{}", c.id));
                 // retiming keeps the poses, so a clip that had passed its check still counts as checked
                 if was {
-                    self.mark_checked(&name);
+                    keep.push(format!("clip:{}", c.id));
                 }
             }
         }
         if !changed.is_empty() {
+            self.asset = Some(asset);
             self.rev += 1;
+            for name in &keep {
+                self.mark_checked(name);
+            }
         }
         Ok(changed)
     }

@@ -27,8 +27,12 @@ struct Changed {
 }
 
 impl Projects {
+    /// The store, also after a panic in another call (the data is plain state; a poisoned lock must not block saving).
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn with<T>(&self, id: &str, f: impl FnOnce(&mut Entry) -> Result<T, String>) -> Result<T, String> {
-        let mut m = self.0.lock().unwrap();
+        let mut m = self.lock();
         f(m.get_mut(id).ok_or(format!("project {id} is not open"))?)
     }
 }
@@ -43,7 +47,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 /// A project that is already registered keeps its state: the same file shown again is the same project.
 #[tauri::command]
 pub fn project_open(projects: State<Projects>, id: String, engine: Option<Value>) -> Result<Value, String> {
-    let mut m = projects.0.lock().unwrap();
+    let mut m = projects.lock();
     if !m.contains_key(&id) {
         let e = match engine {
             Some(v) if !v.is_null() => zpx::engine(&json!({ "engine": v }))?.unwrap_or_else(Engine::new),
@@ -56,7 +60,7 @@ pub fn project_open(projects: State<Projects>, id: String, engine: Option<Value>
 
 #[tauri::command]
 pub fn project_close(projects: State<Projects>, id: String) {
-    if let Some(e) = projects.0.lock().unwrap().remove(&id) {
+    if let Some(e) = projects.lock().remove(&id) {
         e.cancel.store(true, Ordering::Relaxed);
     }
 }
@@ -65,7 +69,11 @@ pub fn project_close(projects: State<Projects>, id: String) {
 /// projects, whose id is not registered). Written beside the target and swapped in, so a failed write keeps the file.
 #[tauri::command]
 pub async fn project_save(projects: State<'_, Projects>, id: Option<String>, path: String, board: String) -> Result<(), String> {
-    let engine = id.and_then(|id| projects.0.lock().unwrap().get(&id).map(|e| e.engine.clone()));
+    let engine = match id {
+        // an engine project that is not registered would be written without its asset and snapshots
+        Some(id) => Some(projects.lock().get(&id).map(|e| e.engine.clone()).ok_or("the engine asset of this project is not loaded, so the file was not written")?),
+        None => None,
+    };
     blocking(move || crate::write_atomic(&path, zpx::compose(&board, engine.as_ref())?.as_bytes())).await
 }
 
@@ -165,8 +173,12 @@ pub fn project_fail(app: AppHandle, projects: State<Projects>, id: String, job: 
 
 /// Cancels the running job. Stages that finished and every version stay.
 #[tauri::command]
-pub fn project_cancel(app: AppHandle, projects: State<Projects>, id: String) -> Result<bool, String> {
+pub fn project_cancel(app: AppHandle, projects: State<Projects>, id: String, job: Option<u64>) -> Result<bool, String> {
     let (was, rev) = projects.with(&id, |e| {
+        // `job`: cancel only that job. A task that ends late must not cancel the one started after it
+        if job.is_some() && e.engine.job.as_ref().map(|j| j.id) != job {
+            return Ok((false, e.engine.rev));
+        }
         e.cancel.store(true, Ordering::Relaxed);
         Ok((e.engine.cancel(), e.engine.rev))
     })?;

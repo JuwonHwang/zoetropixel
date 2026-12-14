@@ -87,3 +87,36 @@ test("Sheet layout: wide sheets wrap into rows and round-trip", async () => {
 	const row = new Uint8ClampedArray(m.w * m.frames * m.h * 4).map((_, i) => i % 251);
 	assert.deepEqual(fromGrid(toGrid(row, m.w, m.h, m.frames, m.cols), m), row);
 });
+
+// A sheet as the engine pipeline stores it: tags carry the direction angle, the loop setting and the frame rate
+function engineSheet() {
+	const w = 2, h = 2, per = 3, frames = per * 4;
+	const tag = (name, i, angle, loop) => ({ name, from: i * per, to: i * per + per - 1, angle, clip: name.split("_")[0], dir: name.split("_")[1], loop, fps: 12 });
+	return { w, h, frames, ms: Array(frames).fill(83.333), tags: [tag("idle_s", 0, 0, true), tag("idle_w", 1, 90, true), tag("jump_s", 2, 0, false), tag("jump_w", 3, 90, false)], rgba: new Uint8ClampedArray(w * frames * h * 4) };
+}
+
+test("PNG sheet · JSON of an engine version: direction, frames, fps, length and loop per animation", () => {
+	const s = engineSheet();
+	const sel = pickFrames(s, ["idle", "jump"], ["s", "w"]);
+	const meta = JSON.parse(sheetJson(s, sel, "frog.png"));
+	assert.deepEqual(meta.directions, [{ key: "s", angle: 0 }, { key: "w", angle: 90 }]);
+	assert.equal(meta.animations.length, 4);
+	assert.deepEqual(meta.animations[3], { name: "jump_w", clip: "jump", direction: "w", angle: 90, from: 9, to: 11, frames: 3, fps: 12, durationMs: 250, loop: false });
+	assert.equal(meta.animations[0].loop, true);
+	assert.equal(meta.frames.length, 12);
+	assert.deepEqual(meta.tags[2], { name: "jump_s", from: 6, to: 8 });
+	// only one clip, one direction
+	const one = JSON.parse(sheetJson(s, pickFrames(s, ["jump"], ["w"]), "frog.png"));
+	assert.deepEqual(one.animations.map((a) => [a.name, a.from, a.to, a.loop]), [["jump_w", 0, 2, false]]);
+	// a still: one frame per direction, no playback
+	const still = JSON.parse(sheetJson(s, pickFrames(s, [], ["s", "w"]), "frog.png"));
+	assert.deepEqual(still.animations.map((a) => [a.name, a.frames, a.fps, a.loop]), [["s", 1, 0, false], ["w", 1, 0, false]]);
+});
+
+test("Godot SpriteFrames: a motion that plays once is not set to loop", async () => {
+	const { toSpriteFrames } = await import("../src/app/exporters.js");
+	const s = engineSheet();
+	const tres = toSpriteFrames(s, pickFrames(s, ["idle", "jump"], ["s"]), { image: "frog.png" });
+	assert.match(tres, /"loop": true,\n"name": &"idle_s"/);
+	assert.match(tres, /"loop": false,\n"name": &"jump_s"/);
+});

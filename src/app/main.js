@@ -11,7 +11,7 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
+import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, isEngine, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
 import { FORMAT, FORMAT_VERSION, curVer, dropProject, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
 import { saveProject } from "./project.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, shadingOf, stopJob } from "./flow.js";
@@ -83,7 +83,7 @@ export function snapshot(d, extra = {}) {
 // Writes a project file: edits still pending in the studio are committed first, then Rust writes the board's
 // snapshot together with the project's engine section. Every save goes through here (menu, autosave copy, MCP)
 export async function writeProject(d, path, text) {
-	await flushProjectEdits();
+	if (isEngine(d) && !(await flushProjectEdits(d.workId))) throw new Error(t("The asset has an edit in the studio that is not valid yet. Correct it in the studio, then save."));
 	await saveProject(d, path, text);
 }
 export async function save(d, as = false) {
@@ -242,6 +242,8 @@ export async function closeDoc(d) {
 		if (!ok) return;
 		stopJob(d);
 	}
+	// Edits still pending in the studio belong to this file: they are committed before the unsaved check
+	if (isEngine(d)) await flushProjectEdits(d.workId);
 	if (d.dirty) {
 		const v = await dialog({ title: t("Save {file}?", { file: fileName(d) }), sub: d.path ? t("If you do not save, changes since the last save (versions and chat) are lost.") : t("If you do not save, all image candidates, versions, and chat are lost. Files exported to the game folder are kept."), buttons: [{ label: t("Don't save"), value: "drop", danger: true, left: true }, { label: t("Cancel"), value: null }, { label: t("Save…"), value: "save", primary: true }] });
 		if (!v) return;
@@ -425,7 +427,8 @@ export let last = 0;
 export let lastSec = 0;
 export function loop(t) {
 	const d = doc();
-	const v = d && curVer(d);
+	// A version whose sheet image is still being drawn again has nothing to play yet
+	const v = d && [curVer(d)].find((x) => x && ASSETS.has(x.src));
 	// The frame on screen sets the wait: each animation plays at its own fps, not the sheet's first frame's
 	let ms = v ? frameMs(v.src, d.view.anim, d.view.dir, d.view.frame) : 200;
 	// A motion that plays once rests on its last frame before the preview starts it again

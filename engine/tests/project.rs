@@ -358,3 +358,23 @@ fn standalone_assets_pass_the_same_check() {
     assert_eq!(c["feedback"], "착지를 더 무겁게 해줘");
     assert_eq!(settings_of_contract(&c).clips.len(), 2);
 }
+
+#[test]
+fn review_findings_stay_fixed() {
+    // a clip that cannot take its length leaves every clip as it was
+    let mut e = built();
+    let before = (e.asset.clone(), e.rev);
+    e.asset.as_mut().unwrap()["clips"]["jump"]["hitstops"] = json!([{ "t": 0.5, "dur": 0.3 }]);
+    let with_stop = (e.asset.clone(), e.rev);
+    e.settings.clips[0].sec = Some(2.0);
+    e.settings.clips[1].sec = Some(0.1);
+    assert!(e.apply_timing().is_err());
+    assert_eq!((e.asset.clone(), e.rev), with_stop);
+    assert_ne!(before.0, e.asset);
+    // two directions that share a key are refused
+    assert!(RenderSettings { angles: vec![0.0, 0.4], ..Default::default() }.validate().is_err());
+    // a clip too long to bake is an error, not a crash
+    let mut long = fx("frog-full");
+    long["clips"]["idle"]["duration"] = json!(1e20);
+    assert!(structure(&long).unwrap_err().iter().any(|d| d.code == "clip.length"));
+}

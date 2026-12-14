@@ -66,6 +66,7 @@ export default {
 	"The asset was edited in the studio while the task ran. The edit is kept and the result of the task was not applied. Run the task again.": "작업 중에 스튜디오에서 에셋이 편집되었다. 편집 내용은 보존되고 작업 결과는 적용되지 않았다. 작업을 다시 실행해야 한다.",
 	"The asset the agent made did not pass the check: {errors}": "에이전트가 만든 에셋이 검사를 통과하지 못했다: {errors}",
 	"Edited in the studio": "스튜디오 편집",
+	"The asset has an edit in the studio that is not valid yet. Correct it in the studio, then save.": "스튜디오에서 편집한 에셋이 아직 유효하지 않다. 스튜디오에서 바로잡은 뒤 저장해야 한다.",
 	"The sheet cannot be drawn now: a task is running or a chosen motion is not made yet.": "지금은 시트를 그릴 수 없다. 작업이 실행 중이거나 선택한 동작이 아직 만들어지지 않았다.",
 	"Could not read the engine asset of the project: {err}": "프로젝트의 엔진 에셋을 읽지 못했다: {err}",
 	"Versions cannot be restored while a job is running.": "작업이 실행 중일 때는 버전을 복원할 수 없다.",
