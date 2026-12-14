@@ -177,6 +177,26 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
                 }
             }
         }
+        // in place: a sprite frame holds the pose only, and the game moves the sprite. A root bone that travels
+        // shifts the figure off the pivot the game anchors the frame by
+        let px = asset.view.size / res as f32;
+        let mut moved: std::collections::BTreeMap<&str, f32> = Default::default();
+        for i in 0..=steps {
+            let mats = p.pose(c.duration * i as f32 / steps as f32);
+            for (b, bone) in asset.bones.iter().enumerate() {
+                if rig.parent[b].is_some() {
+                    continue;
+                }
+                let d = (mats[b].apply(rig.joint[b]) - rig.joint[b]).len();
+                if d > px * 0.5 {
+                    let e = moved.entry(bone.name.as_str()).or_insert(0.0);
+                    *e = e.max(d);
+                }
+            }
+        }
+        if !moved.is_empty() {
+            out.push(Diag::error("clip.move", &sec, format!("clip {name}: the figure travels (root bone {}). A clip stays in place: the game moves the sprite, also for a jump, a dash or a walk. Remove `pos` from the root bone and show the motion by the pose alone (crouch, stretch, tucked or reaching limbs, squash on landing).", moved.iter().map(|(b, d)| format!("{b} moves {d:.2} units = {:.0} px", d / px)).collect::<Vec<_>>().join(", "))));
+        }
         if !off.is_empty() {
             out.push(Diag::warning("clip.joint", &sec, format!("clip {name}: these bones are moved away from their joint (units): {}. Move a limb with rotations; a `pos` on a child bone pulls it off the body.", off.iter().map(|(b, d)| format!("{b} {d:.2}")).collect::<Vec<_>>().join(", "))));
         }
