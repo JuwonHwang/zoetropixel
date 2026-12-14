@@ -5,6 +5,10 @@
 //   export <asset.json> --out dir [--res 64] [--style json] [--frames]      every clip, all channels, meta, GIFs
 //   relight <asset.json> --out file.png [--clip name] [--res 64]            baked versus runtime lighting setups
 //   bench  <asset.json>... [--res 16,32,64,128,256] [--json file]           timing distributions
+// Project tools (the agent's checks; --job names the work contract job.json with the sheet settings and clips):
+//   validate   <asset.json> --job job.json [--need clip,clip]      findings as text; exit code 1 when there are errors
+//   turnaround <asset.json> --job job.json --out file.png          rest pose in every requested direction, plus a side view
+//   strip      <asset.json> <clip> --job job.json --out file.png   rows = directions, columns = output frames
 use std::path::{Path, PathBuf};
 use crate::*;
 
@@ -212,6 +216,7 @@ pub fn run(args: Vec<String>) {
                 std::fs::write(p, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
             }
         }
+        "validate" | "turnaround" | "strip" => project_tool(&args, &out, bg),
         _ => {
             let _ = Path::new("");
             eprintln!("unknown command {}", args[0]);
@@ -361,5 +366,69 @@ fn bench(args: &[String]) {
     report.push(serde_json::json!({ "resident_mb": rss, "threads": rayon::current_num_threads() }));
     if let Some(p) = arg(args, "--json") {
         std::fs::write(p, serde_json::to_string_pretty(&report).unwrap()).ok();
+    }
+}
+
+/// Tools the agent runs on its work file with the project's sheet settings (see the header).
+fn project_tool(args: &[String], out: &Path, bg: [u8; 3]) {
+    let die = |e: String| -> ! {
+        eprintln!("{e}");
+        std::process::exit(1)
+    };
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&args[1]).unwrap_or_else(|e| die(format!("{}: {e}", args[1])))).unwrap_or_else(|e| die(format!("{}: not JSON: {e}", args[1])));
+    let job: serde_json::Value = match arg(args, "--job") {
+        Some(p) => serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| die(format!("{p}: {e}")))).unwrap_or_else(|e| die(format!("{p}: not JSON: {e}"))),
+        None => serde_json::json!({}),
+    };
+    let s = project::settings_of_contract(&job);
+    if args[0] == "validate" {
+        let mut need: Vec<String> = arg(args, "--need").map(|n| n.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
+        if let Some(c) = job["task"].as_str().and_then(|t| t.strip_prefix("clip:")) {
+            need.push(c.to_string());
+        }
+        let found = project::check_file(&doc, &s, &need);
+        let errors = found.iter().filter(|d| d.is_error()).count();
+        for d in &found {
+            println!("{}: [{}] {}", d.level, d.code, d.message);
+        }
+        if let Ok(a) = project::structure(&doc) {
+            println!("asset {}: {} bones, {} shapes, {} materials; clips: {}", a.name, a.bones.len(), a.shapes.len(), a.materials.len(), if a.clips.is_empty() { "none".to_string() } else { doc["clips"].as_object().map(|m| m.iter().map(|(n, c)| format!("{n} ({:.2} s, {})", project::clip_seconds(c), if project::clip_loops(c) { "loop" } else { "once" })).collect::<Vec<_>>().join(", ")).unwrap_or_default() });
+        }
+        println!("{}", if found.is_empty() { "No findings".to_string() } else { format!("{errors} error(s), {} warning(s)", found.len() - errors) });
+        std::process::exit(if errors > 0 { 1 } else { 0 });
+    }
+    let asset = project::structure(&doc).unwrap_or_else(|e| die(e.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("\n")));
+    let res = s.height as usize;
+    let zoom = (192 / res).clamp(1, 8);
+    let cell = res * zoom + 4;
+    let board = |rows: &[Vec<render::Layers>]| -> (usize, usize, Vec<u8>) {
+        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1);
+        let (w, h) = (cols * cell, rows.len() * cell);
+        let mut img: Vec<u8> = (0..w * h).flat_map(|_| [bg[0], bg[1], bg[2], 255]).collect();
+        for (y, r) in rows.iter().enumerate() {
+            for (x, l) in r.iter().enumerate() {
+                // the frame is drawn on a lighter field so its edge (where the sprite is cut) can be seen
+                let up = upscale(&l.baked, res, res, zoom, [bg[0].saturating_add(26), bg[1].saturating_add(26), bg[2].saturating_add(26)]);
+                blit(&mut img, w, &up, res * zoom, res * zoom, x * cell + 2, y * cell + 2);
+            }
+        }
+        (w, h, img)
+    };
+    let save = |(w, h, img): (usize, usize, Vec<u8>)| export::write_png(out, w, h, &img, png::ColorType::Rgba, png::BitDepth::Eight, true).unwrap_or_else(|e| die(e));
+    if args[0] == "turnaround" {
+        let mut row: Vec<render::Layers> = s.angles.iter().map(|&a| render_still(&asset, &spec::Style::layered(&asset, &s.style_for(a))).unwrap_or_else(|e| die(e))).collect();
+        row.push(render_still(&asset, &spec::Style::layered(&asset, &s.side_style())).unwrap_or_else(|e| die(e)));
+        let per = row.len().min(9);
+        let rows: Vec<Vec<render::Layers>> = row.chunks(per).map(|c| c.to_vec()).collect();
+        save(board(&rows));
+        println!("{}: rest pose at {res} px, zoomed {zoom}x, view angle {}°. In order: directions {} (0 = facing the camera, 90 = facing screen left), then a side view at view angle 0° (ground check). The lighter square is the frame; anything outside it is cut off.", out.display(), s.elev, s.angles.iter().map(|a| format!("{a}°")).collect::<Vec<_>>().join(", "));
+    } else {
+        let name = args.get(2).filter(|n| !n.starts_with("--")).unwrap_or_else(|| die("usage: strip <asset.json> <clip> --job job.json --out file.png".into()));
+        let fps = s.clips.iter().find(|c| &c.id == name).map(|c| c.out_fps()).unwrap_or(project::DEFAULT_FPS);
+        let mut rows: Vec<Vec<render::Layers>> = s.angles.iter().map(|&a| sheet::clip_frames(&asset, name, &spec::Style::layered(&asset, &s.style_for(a)), fps).unwrap_or_else(|e| die(e))).collect();
+        rows.push(sheet::clip_frames(&asset, name, &spec::Style::layered(&asset, &s.side_style()), fps).unwrap_or_else(|e| die(e)));
+        let n = rows[0].len();
+        save(board(&rows));
+        println!("{}: clip {name}, {n} frames at {fps} fps ({:.2} s per pass, {}), {res} px, zoomed {zoom}x. Rows: directions {}, then a side view at view angle 0° (ground check). Columns: frames in order.", out.display(), n as f32 / fps as f32, if asset.clips[name].looped { "loop" } else { "plays once" }, s.angles.iter().map(|a| format!("{a}°")).collect::<Vec<_>>().join(", "));
     }
 }

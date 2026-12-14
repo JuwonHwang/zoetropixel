@@ -1,0 +1,238 @@
+// Findings about an asset as it will be drawn with a project's sheet settings: figure size and frame edges in
+// every direction, and per clip the loop seam, contact with the ground, joints and frame edges.
+// Errors stop a stage; warnings go back to the agent and are kept with the section.
+use crate::math::V3;
+use crate::project::RenderSettings;
+use crate::render::Layers;
+use crate::spec::{Asset, Style};
+use crate::{anim, sheet};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Diag {
+    /// "error" | "warning"
+    pub level: String,
+    pub code: String,
+    /// "model" | "clip:<name>" | "" (the job)
+    pub section: String,
+    pub message: String,
+}
+impl Diag {
+    pub fn error(code: &str, section: &str, message: String) -> Diag {
+        Diag { level: "error".into(), code: code.into(), section: section.into(), message }
+    }
+    pub fn warning(code: &str, section: &str, message: String) -> Diag {
+        Diag { level: "warning".into(), code: code.into(), section: section.into(), message }
+    }
+    pub fn is_error(&self) -> bool {
+        self.level == "error"
+    }
+}
+
+fn solid(l: &Layers, x: usize, y: usize) -> bool {
+    l.baked[(y * l.w + x) * 4 + 3] != 0
+}
+/// Sides of the frame the sprite touches: anything there is cut off.
+fn edges(l: &Layers) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if (0..l.w).any(|x| solid(l, x, 0)) {
+        out.push("top");
+    }
+    if (0..l.w).any(|x| solid(l, x, l.h - 1)) {
+        out.push("bottom");
+    }
+    if (0..l.h).any(|y| solid(l, 0, y)) {
+        out.push("left");
+    }
+    if (0..l.h).any(|y| solid(l, l.w - 1, y)) {
+        out.push("right");
+    }
+    out
+}
+/// Bounding rows of the solid pixels: (top, bottom), or None for an empty frame.
+fn rows(l: &Layers) -> Option<(usize, usize)> {
+    let top = (0..l.h).find(|&y| (0..l.w).any(|x| solid(l, x, y)))?;
+    let bottom = (0..l.h).rev().find(|&y| (0..l.w).any(|x| solid(l, x, y)))?;
+    Some((top, bottom))
+}
+fn diff(a: &Layers, b: &Layers) -> usize {
+    a.baked.chunks(4).zip(b.baked.chunks(4)).filter(|(p, q)| p != q).count()
+}
+
+/// Model findings: the rest pose in every requested direction.
+fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
+    let res = s.height as usize;
+    let mut cut: Vec<String> = Vec::new();
+    let mut tallest = 0usize;
+    let mut empty = Vec::new();
+    for &a in &s.angles {
+        let st = Style::layered(asset, &s.style_for(a));
+        let Ok(l) = crate::render_still(asset, &st) else { continue };
+        match rows(&l) {
+            Some((t, b)) => tallest = tallest.max(b - t + 1),
+            None => empty.push(format!("{a}°")),
+        }
+        let e = edges(&l);
+        if !e.is_empty() {
+            cut.push(format!("{a}° ({})", e.join(", ")));
+        }
+    }
+    if !empty.is_empty() {
+        out.push(Diag::error("model.empty", "model", format!("nothing is drawn in the frame at {}: the shapes are outside the view box or too small", empty.join(", "))));
+        return;
+    }
+    if !cut.is_empty() {
+        out.push(Diag::warning("model.cut", "model", format!("the rest pose reaches the edge of the {res}×{res} px frame and is cut off at {}. Make view.size larger or move view.pivot.", cut.join("; "))));
+    }
+    if tallest * 100 < res * 45 {
+        out.push(Diag::warning("model.small", "model", format!("the figure is at most {tallest} px tall in the {res} px frame. Make view.size smaller so it fills more of the frame (the clips still need room).")));
+    }
+    // the ground point: seen from the side, the lowest pixel of the rest pose sits on the pivot row
+    let side = Style::layered(asset, &s.side_style());
+    if let Ok(l) = crate::render_still(asset, &side) {
+        if let Some((_, low)) = rows(&l) {
+            let ground = (asset.view.pivot[1] * res as f32).round() as i32;
+            let gap = ground - 1 - low as i32;
+            let tol = (res as i32 / 20).max(2);
+            if gap > tol {
+                out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose ends {gap} px above the ground line (y = 0). The lowest point of the model should be at y = 0.")));
+            } else if -gap > tol {
+                out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose reaches {} px below the ground line (y = 0).", -gap)));
+            }
+        }
+    }
+}
+
+impl RenderSettings {
+    /// Side view used for ground checks: camera level with the ground, model facing screen left.
+    pub fn side_style(&self) -> serde_json::Value {
+        let mut v = self.style_for(90.0);
+        v["elev"] = json!(0.0);
+        v
+    }
+}
+
+fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
+    let sec = format!("clip:{name}");
+    let Some(c) = asset.clips.get(name) else { return };
+    let res = s.height as usize;
+    let fps = s.clips.iter().find(|x| x.id == name).map(|x| x.out_fps()).unwrap_or(crate::project::DEFAULT_FPS);
+    // frame edges, in every direction
+    let mut cut: Vec<String> = Vec::new();
+    let mut first: Option<Vec<Layers>> = None;
+    for &a in &s.angles {
+        let st = Style::layered(asset, &s.style_for(a));
+        let Ok(fr) = sheet::clip_frames(asset, name, &st, fps) else { continue };
+        let hit: Vec<usize> = fr.iter().enumerate().filter(|(_, l)| !edges(l).is_empty()).map(|(i, _)| i + 1).collect();
+        if !hit.is_empty() {
+            let sides: std::collections::BTreeSet<&str> = fr.iter().flat_map(|l| edges(l)).collect();
+            cut.push(format!("{a}°: frames {} ({})", ranges(&hit), sides.into_iter().collect::<Vec<_>>().join(", ")));
+        }
+        if first.is_none() {
+            first = Some(fr);
+        }
+    }
+    if !cut.is_empty() {
+        out.push(Diag::warning("clip.cut", &sec, format!("clip {name}: the motion reaches the edge of the {res}×{res} px frame and is cut off there. {}. Keep the motion inside the frame (less travel, or a larger view.size).", cut.join("; "))));
+    }
+    // loop seam: the step from the last frame back to the first is no larger than the steps inside the clip
+    if let Some(fr) = first.filter(|f| c.looped && f.len() >= 3) {
+        let inner = (1..fr.len()).map(|i| diff(&fr[i - 1], &fr[i])).max().unwrap_or(0);
+        let seam = diff(&fr[fr.len() - 1], &fr[0]);
+        if seam > inner * 5 / 2 + res * res / 50 {
+            out.push(Diag::warning("clip.seam", &sec, format!("clip {name}: {seam} px change between the last frame and the first, against at most {inner} px between other neighboring frames. The loop does not close: the pose at the end must lead into the pose at 0 s.")));
+        }
+    }
+    // ground: side view at the output frames
+    let side = Style::layered(asset, &s.side_style());
+    if let Ok(fr) = sheet::clip_frames(asset, name, &side, fps) {
+        let ground = (asset.view.pivot[1] * res as f32).round() as i32;
+        let tol = (res as i32 / 20).max(2);
+        let gaps: Vec<i32> = fr.iter().filter_map(|l| rows(l).map(|(_, low)| ground - 1 - low as i32)).collect();
+        if let (Some(&min), Some(&max)) = (gaps.iter().min(), gaps.iter().max()) {
+            if -min > tol {
+                let at: Vec<usize> = gaps.iter().enumerate().filter(|(_, g)| -**g > tol).map(|(i, _)| i + 1).collect();
+                out.push(Diag::warning("clip.sink", &sec, format!("clip {name}: seen from the side, the figure goes up to {} px below the ground line in frames {}.", -min, ranges(&at))));
+            }
+            if min > tol {
+                out.push(Diag::warning("clip.float", &sec, format!("clip {name}: seen from the side, the figure never comes closer than {min} px to the ground line (highest: {max} px above it). Unless it is meant to hover, some frame should touch the ground.")));
+            }
+        }
+    }
+    // joints: bones moved off their joint, extreme stretch, IK targets out of reach
+    if let Ok(p) = anim::Player::new(asset, c, res as f32) {
+        let rig = &p.rig;
+        let limit = asset.view.size * 0.12;
+        let mut off: std::collections::BTreeMap<&str, f32> = Default::default();
+        let steps = ((c.duration * fps as f32).round() as usize).max(1);
+        for i in 0..steps {
+            let mats = p.pose(c.duration * i as f32 / steps as f32);
+            for (b, bone) in asset.bones.iter().enumerate() {
+                let Some(par) = rig.parent[b] else { continue };
+                let d = (mats[b].apply(rig.joint[b]) - mats[par].apply(rig.joint[b])).len();
+                if d > limit {
+                    let e = off.entry(bone.name.as_str()).or_insert(0.0);
+                    *e = e.max(d);
+                }
+            }
+        }
+        if !off.is_empty() {
+            out.push(Diag::warning("clip.joint", &sec, format!("clip {name}: these bones are moved away from their joint (units): {}. Move a limb with rotations; a `pos` on a child bone pulls it off the body.", off.iter().map(|(b, d)| format!("{b} {d:.2}")).collect::<Vec<_>>().join(", "))));
+        }
+        for k in &c.keys {
+            for (b, pose) in &k.pose {
+                if let Some(sv) = pose.stretch {
+                    if !(0.3..=3.0).contains(&sv) {
+                        out.push(Diag::warning("clip.stretch", &sec, format!("clip {name}: bone {b} has stretch {sv} at {} s (outside 0.3 to 3).", k.t)));
+                    }
+                }
+            }
+            for (chain, target) in &k.ik {
+                let Some(ch) = asset.ik.iter().find(|x| &x.name == chain) else { continue };
+                let (Some(&u), Some(&l)) = (rig.index.get(&ch.upper), rig.index.get(&ch.lower)) else { continue };
+                if target.w < 0.5 {
+                    continue;
+                }
+                let reach = (rig.joint[l] - rig.joint[u]).len() + (rig.tip[l] - rig.joint[l]).len();
+                let mats = p.pose(k.t);
+                // where the upper joint is at this key (its parent carries it)
+                let root = match rig.parent[u] {
+                    Some(par) => mats[par].apply(rig.joint[u]),
+                    None => rig.joint[u],
+                };
+                let d = (V3::from(target.pos) - root).len();
+                if d > reach * 1.04 {
+                    out.push(Diag::warning("clip.reach", &sec, format!("clip {name}: IK target of {chain} at {} s is {d:.2} units from the joint but the chain is {reach:.2} long: the limb is fully straight and does not reach.", k.t)));
+                }
+            }
+        }
+    }
+}
+
+/// "1-3, 7" from a sorted list of numbers.
+fn ranges(v: &[usize]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        let mut j = i;
+        while j + 1 < v.len() && v[j + 1] == v[j] + 1 {
+            j += 1;
+        }
+        out.push(if j > i { format!("{}-{}", v[i], v[j]) } else { v[i].to_string() });
+        i = j + 1;
+    }
+    out.join(", ")
+}
+
+/// Findings for the model (when `with_model`) and the named clips.
+pub fn run(asset: &Asset, s: &RenderSettings, with_model: bool, clips: &[String]) -> Vec<Diag> {
+    let mut out = Vec::new();
+    if with_model {
+        model(asset, s, &mut out);
+    }
+    for c in clips {
+        clip(asset, s, c, &mut out);
+    }
+    out
+}
