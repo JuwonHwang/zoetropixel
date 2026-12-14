@@ -64,7 +64,7 @@ function jobPlan(d) {
 	if (j.kind === "plan") return [row("plan", "Plan", "run")];
 	// An engine job: the stages Rust planned for it (finished parts of the project are not in the list)
 	if (isEngine(d) && ["build", "feedback", "render"].includes(j.kind)) {
-		const live = d.eng?.job?.id === j.eng?.id ? d.eng.job.stages : (j.eng?.stages ?? []);
+		const live = j.eng && d.eng?.job?.id === j.eng.id ? d.eng.job.stages : (j.eng?.stages ?? []);
 		const name = (id) => (id === "model" ? t("3D model") : id === "fix" ? t("Fix") : id === "render" ? t("Draw sprites") : animLabel(d, id.slice(5)));
 		const state = (s) => (s.status === "done" ? "done" : s.id === j.at || s.status === "running" ? "run" : "wait");
 		const rows = live.map((s) => ({ id: s.id, name: name(s.id), state: state(s) }));

@@ -61,4 +61,13 @@ export default {
 	"Check it in the panel and click \"Use this palette\" if it works. To keep it in the library, save it in the palette editor.": "패널에서 보고 괜찮으면 \"이 팔레트로 정하기\"를 누르고, 보관함에 남기려면 팔레트 편집에서 저장한다.",
 	"Planned palette": "계획한 팔레트",
 	"{agent}: plan from the prompt": "{agent}: 프롬프트로 계획 세우기",
+	"Stopped the task. The model and the motions finished before the stop are kept, and so is every version.": "작업을 멈췄다. 멈추기 전에 완성된 모델과 동작, 그리고 모든 버전은 보존된다.",
+	"{agent}: correct the asset": "{agent}: 에셋 바로잡기",
+	"The asset was edited in the studio while the task ran. The edit is kept and the result of the task was not applied. Run the task again.": "작업 중에 스튜디오에서 에셋이 편집되었다. 편집 내용은 보존되고 작업 결과는 적용되지 않았다. 작업을 다시 실행해야 한다.",
+	"The asset the agent made did not pass the check: {errors}": "에이전트가 만든 에셋이 검사를 통과하지 못했다: {errors}",
+	"Edited in the studio": "스튜디오 편집",
+	"The sheet cannot be drawn now: a task is running or a chosen motion is not made yet.": "지금은 시트를 그릴 수 없다. 작업이 실행 중이거나 선택한 동작이 아직 만들어지지 않았다.",
+	"Could not read the engine asset of the project: {err}": "프로젝트의 엔진 에셋을 읽지 못했다: {err}",
+	"Versions cannot be restored while a job is running.": "작업이 실행 중일 때는 버전을 복원할 수 없다.",
+	"Could not restore v{n}: {err}": "v{n}을 복원하지 못했다: {err}",
 };

@@ -9,7 +9,7 @@ import { activate, newDoc, openPath, pushRecent, refreshFiles, curVer, touch } f
 import { effAgent, effEngine, AGENT_LABEL, lightOf, outlineColor, styleOf, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
 import { renderAll, addMark, layoutStage, setStage } from "./view.js";
 import { chatHost } from "./host.js";
-import { snapshot, writeProject } from "./main.js";
+import { openExport, runExport as runBoardExport, snapshot, writeProject } from "./main.js";
 import { restore } from "./view.js";
 import { forgetRecovery } from "./recovery.js";
 import { ENGINE_NAMES, withInstall } from "./agent.js";
@@ -79,7 +79,7 @@ function actionsOf(d) {
 			...(d.versions.length ? [{ act: "version.restore", args: { n: "version number" }, how: "that version's asset and sheet settings become the project's current state" }] : []),
 		);
 	if (["setup", "voxel", "sprite", "done"].includes(s)) A.push({ act: "frame.set", args: { size: '"WxH" in px (e.g. "48x48"): every frame of every direction is exactly that size and poses outside it are cut off; "auto": each version fits its frame to the poses' } });
-	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" });
+	if (s === "done") A.push({ act: null, how: "look at the version and send fixes with say (point at spots with mark)" }, { act: "export", args: { dir: "folder to write to", format: "png (PNG sheet + JSON metadata: directions, frames, fps, length, loop) | pix | gif | godot", name: "file name without extension (optional)", version: "version number (default: current)", anims: "motions to include (default: all)", albedo: "bool", normal: "bool" }, how: "write the game files of a version" });
 	if (s === "busy") A.push({ act: null, how: "use wait until the job finishes" });
 	if (s !== "busy") A.push({ act: "engine.set", args: { agent: Object.keys(AGENT_LABEL).join(" | ") + " | null (app default)", image: Object.keys(ENGINE_NAMES).join(" | ") + " | null" }, how: "agent and image engine for this file only" });
 	return A;
@@ -217,6 +217,27 @@ const ACTS = {
 		const miss = d.anims.filter((a) => !d.model.anims?.[a]);
 		if (miss.length) throw err(`the model has no poses for ${miss.join(", ")}; sprite.make asks the agent for them`);
 		if (!rerender(d, "Redraw")) throw err("cannot redraw now (a task is running)");
+	},
+	// The export panel's settings and its Export button in one step
+	export: async (d, a) => {
+		if (!d.versions.length) throw err("there is no version to export");
+		if (!a.dir) throw err("dir (the folder to write to) is required");
+		const fmt = a.format ?? "png";
+		if (!["png", "pix", "gif", "godot"].includes(fmt)) throw err("format must be png (PNG sheet + JSON), pix, gif or godot");
+		openExport(d);
+		const e = d.ex;
+		Object.assign(e, { dir: io.normPath(String(a.dir)), engine: fmt === "godot" ? "godot" : "basic", fmt: fmt === "godot" ? "png" : fmt, albedo: !!a.albedo, normal: !!a.normal });
+		if (a.version != null) {
+			if (!d.versions.some((v) => v.n === Number(a.version))) throw err(`no version v${a.version}`);
+			e.ver = Number(a.version);
+		}
+		if (a.anims) e.anims = a.anims.filter((x) => d.anims.includes(x));
+		if (a.name) (e.name = String(a.name)), (e.auto = false);
+		await runBoardExport(d);
+		const done = e.done;
+		d.ex = null;
+		renderAll();
+		if (!done) throw err(d.thread.at(-1)?.text ?? "export failed");
 	},
 	"studio.open": async (d, a) => {
 		if (!isEngine(d) || !d.voxel) throw err("this project has no engine asset yet");

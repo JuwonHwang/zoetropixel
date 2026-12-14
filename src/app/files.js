@@ -158,6 +158,7 @@ export function newDoc({ blank = false } = {}) {
 	const d = newDocState({ workId: crypto.randomUUID(), name: blank ? "" : t("Untitled {n}", { n: untitled }), path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
 	d.blank = blank;
 	watchProjects();
+	openProject(d).catch((err) => console.error("Could not register the project", err));
 	S.docs.push(d);
 	S.sideTab = "agent";
 	activate(d.id);
