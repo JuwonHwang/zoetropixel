@@ -132,9 +132,42 @@ export function skeletonCenter(doc) {
 	const lo = [0, 1, 2].map((i) => Math.min(...pts.map((p) => p[i]))), hi = [0, 1, 2].map((i) => Math.max(...pts.map((p) => p[i])));
 	return lo.map((v, i) => (v + hi[i]) / 2);
 }
+// Middle of the figure as drawn: the box around the rest pose seen from the front (x, y) and from the side (z, y),
+// rendered small with the origin well inside the frame. Measured again after every edit; until a measurement of
+// the current document arrives, the last one of the same asset is used.
+const centers = new Map(); // asset id → { key, c }
+let measuring = null;
+export function bodyCenter(doc) {
+	const key = docSig(), known = centers.get(ST.cur);
+	if (known?.key !== key && measuring !== key) measureCenter(doc, key, ST.cur);
+	return known?.c ?? null;
+}
+async function measureCenter(doc, key, id) {
+	measuring = key;
+	let c = null;
+	try {
+		const size = (doc.view?.size || 2) * 2, res = 96, piv = [0.5, 0.75], k = size / res;
+		const d = { ...doc, view: { ...doc.view, size, pivot: piv } };
+		const box = async (angle) => {
+			const out = await renderSet(d, { ...ST.style, ...PLAIN, res, angle, elev: 0, projection: "ortho" }, null);
+			let x0 = res, x1 = -1, y0 = res, y1 = -1;
+			for (let y = 0; y < res; y++)
+				for (let x = 0; x < res; x++)
+					if ((pixelAt(out, "baked", 0, x, y)?.[3] ?? 0) > 127) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y));
+			free(out);
+			return x1 < 0 ? null : { u: ((x0 + x1 + 1) / 2 - piv[0] * res) * k, v: (piv[1] * res - (y0 + y1 + 1) / 2) * k };
+		};
+		const front = await box(0), side = await box(90);
+		// front: u = x; side (angle 90): u = -z
+		if (front && side) c = [front.u, (front.v + side.v) / 2, -side.u];
+	} catch {}
+	if (measuring === key) measuring = null;
+	centers.set(id, { key, c: c ?? centers.get(id)?.c ?? null });
+	bus.paint("viewport");
+}
 // The model view's camera. The sprite camera turns about the model origin (the ground point under the figure),
-// which stays at view.pivot in every frame. The model view turns about its center point instead (the middle of
-// the skeleton until the view is panned) and keeps that point at the middle of its frame.
+// which stays at view.pivot in every frame. The model view is a camera that circles the middle of the figure:
+// it keeps that point at the middle of its frame; zoom and pan only frame the picture and never move that point.
 // right / up: the screen directions in model space (as render.rs camera: rx(elev) · ry(-angle));
 // project(p): a model point as a fraction of the frame (x right, y down).
 export function modelCamera(doc) {
@@ -145,12 +178,12 @@ export function modelCamera(doc) {
 	const up = styleNow("projection") === "oblique" ? [se * sa, 1, -se * ca] : [se * sa, ce, -se * ca];
 	const toward = [-ce * sa, se, ce * ca]; // toward the viewer
 	const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-	const center = ST.modelCam.target ?? skeletonCenter(doc);
+	const center = bodyCenter(doc) ?? skeletonCenter(doc);
 	const pivot = [0.5 - dot(center, right) / size, 0.5 + dot(center, up) / size];
 	return { size, right, up, toward, center, pivot, project: (p) => [pivot[0] + dot(p, right) / size, pivot[1] - dot(p, up) / size] };
 }
 export const modelViewDoc = (doc) => (doc.view ? { ...doc, view: { ...doc.view, pivot: modelCamera(doc).pivot } } : doc);
-const targetSig = () => JSON.stringify(ST.modelCam.target ?? null);
+const targetSig = () => JSON.stringify(centers.get(ST.cur)?.c ?? null);
 // Model view: the rest pose at a large size with its own camera
 export function modelSet() {
 	const a = cur();

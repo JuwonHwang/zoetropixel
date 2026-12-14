@@ -95,24 +95,10 @@ export function paintBar() {
 	);
 }
 // share of the width the left view takes in the two-view layout (the model workspace gives the pixel result more)
-// The model view back at fit: no zoom or pan, and it turns about the middle of the skeleton again
+// The model view back at fit: no zoom or pan
 function fitModel(draw = true) {
 	(ST.modelZoom = 0), (ST.modelPan = [0, 0]);
-	if (ST.modelCam.target) delete ST.modelCam.target, modelSet();
 	if (draw) place();
-}
-// The model view's 2D pan becomes part of its center point: the point now at the middle of the pane is what the
-// next rotation turns about (on the plane through the old center point that faces the screen)
-function panToTarget(p) {
-	const [dx, dy] = ST.modelPan;
-	if (!ST.modelZoom || (!dx && !dy)) return;
-	const a = cur();
-	if (!a) return;
-	const cam = modelCamera(a.doc);
-	const res = outOf(p)?.meta.frame ?? ST.modelCam.res ?? 256;
-	const k = cam.size / (res * p.z); // model units per screen pixel
-	ST.modelCam.target = cam.center.map((c, i) => c - cam.right[i] * dx * k + cam.up[i] * dy * k);
-	ST.modelPan = [0, 0];
 }
 const splitShare = () => ST.splitAt[ST.ws] ?? (ST.ws === "model" ? 0.4 : 0.5);
 const mainPane = () => panes.find((p) => p.src !== "model") ?? null;
@@ -322,7 +308,6 @@ function wire(p) {
 		const model = p.src === "model";
 		e.preventDefault();
 		b.setPointerCapture(e.pointerId);
-		if (orbit && model) panToTarget(p), place();
 		const start = { x: e.clientX, y: e.clientY, pan: [...(model ? (ST.modelZoom ? ST.modelPan : [0, 0]) : ST.zoom ? ST.pan : [0, 0])], moved: false };
 		const cam0 = p.src === "model" ? { angle: ST.modelCam.angle ?? styleNow("angle"), elev: ST.modelCam.elev ?? styleNow("elev") } : { angle: styleNow("angle"), elev: styleNow("elev") };
 		const move = (ev) => {
@@ -335,10 +320,11 @@ function wire(p) {
 				b.classList.add("panning");
 				place();
 			} else if (orbit) {
-				// drag right turns the model's front toward screen right
+				// the camera moves with the pointer around the figure: drag right and the camera goes right (the figure
+				// shows more of its left side), drag up and the camera goes up (more of the top shows)
 				const snap = p.src === "model" && !ev.shiftKey ? 1 : 15;
-				const angle = (((Math.round((cam0.angle - dx * 0.6) / snap) * snap) % 360) + 360) % 360;
-				const elev = Math.max(-30, Math.min(90, Math.round((cam0.elev + dy * 0.4) / (snap === 15 ? 5 : 1)) * (snap === 15 ? 5 : 1)));
+				const angle = (((Math.round((cam0.angle + dx * 0.6) / snap) * snap) % 360) + 360) % 360;
+				const elev = Math.max(-30, Math.min(90, Math.round((cam0.elev - dy * 0.4) / (snap === 15 ? 5 : 1)) * (snap === 15 ? 5 : 1)));
 				b.classList.add("orbiting");
 				if (p.src === "model") {
 					if (ST.modelCam.angle === angle && ST.modelCam.elev === elev) return;
@@ -515,8 +501,8 @@ function drawAxes(p) {
 		g.font = bold;
 		g.fillText(`${name} ${fmt(len)}`, e[0] + (sx / sl) * 6 - 4, e[1] + (sy / sl) * 6 + 4);
 	}
-	// the point the view turns about: always the middle of the pane (a pan becomes the new center at the next rotation)
-	const c = [w / 2, hgt / 2];
+	// the point the camera circles: the middle of the figure
+	const c = toScreen(cam.center);
 	g.globalAlpha = 0.9;
 	g.strokeStyle = "#ffffff";
 	g.lineWidth = 1.5;
