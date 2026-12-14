@@ -215,7 +215,7 @@ export const chatHost = {
 	openStudio: async (clip = null) => {
 		const d = doc();
 		if (!d || !isEngine(d) || !d.eng?.has_asset) return false;
-		const ok = await openProjectAsset({ id: d.workId, name: d.name, clip, hooks: { save: () => save(d), render: async () => void (engineRender(d, t("Edited in the studio")) || toast(t("The sheet cannot be drawn now: a task is running or a chosen motion is not made yet."))) } });
+		const ok = await openProjectAsset({ id: d.workId, name: d.name, clip, hooks: { committed: () => touch(d), save: () => save(d), render: async () => void (engineRender(d, t("Edited in the studio")) || toast(t("The sheet cannot be drawn now: a task is running or a chosen motion is not made yet."))) } });
 		renderAll();
 		return ok;
 	},

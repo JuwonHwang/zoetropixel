@@ -118,6 +118,8 @@ async function commitEdits(a) {
 			else if (asset !== a.saved) doc = rebaseDoc(JSON.parse(asset), doc, result.asset);
 			if (JSON.stringify(doc) !== JSON.stringify(a.doc)) replaceDoc(a, doc);
 			a.dirty = isDirty(a);
+			// The project changed: the board marks its file as having unsaved changes
+			a.hooks?.committed?.();
 			if (a.projectError) reportError(a, "");
 		} catch (e) {
 			if (isOpen(a) && a.dirty) reportError(a, String(e));
@@ -142,6 +144,10 @@ bus.edited = (a) => {
 	else if (a.projectError) reportError(a, "");
 };
 
-export async function flushProjectEdits() {
-	await Promise.all(ST.assets.filter((a) => a.project).map(commitProject));
+// Commits pending edits now (of one project, or of all). Resolves false when an edit could not be committed
+// (the document is not valid yet): the project then still holds the asset from before that edit
+export async function flushProjectEdits(id = null) {
+	const list = ST.assets.filter((a) => a.project && (id == null || a.project === id));
+	await Promise.all(list.map(commitProject));
+	return !list.some((a) => a.dirty);
 }

@@ -4,7 +4,7 @@
 // or a render it hands the settings to Rust, which validates them. `d.eng` is Rust's summary of the project.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { S, addAsset, animDesc, animLabel, candKey, isEngine } from "./state.js";
+import { ASSETS, IMG, S, addAsset, animDesc, animLabel, candKey, isEngine } from "./state.js";
 import { renderAll } from "./view.js";
 import { touch } from "./files.js";
 
@@ -78,12 +78,29 @@ export async function submitStage(d, job, stage, dir) {
 	return r;
 }
 export const failStage = (d, job, stage, error) => call("project_fail", { id: d.workId, job, stage, error }).then(() => syncProject(d));
-export const cancelJob = (d) => (d.eng ? call("project_cancel", { id: d.workId }).then(() => syncProject(d)) : Promise.resolve());
+// job: the Rust job to cancel (null = whichever runs)
+export const cancelJob = (d, job = null) => (d.eng ? call("project_cancel", { id: d.workId, job }).then(() => syncProject(d)) : Promise.resolve());
 export const restoreVersion = async (d, n) => take(d, await call("project_restore", { id: d.workId, n }));
 export const dropVersion = (d, n) => (isEngine(d) && d.eng ? call("project_drop_version", { id: d.workId, n }).then(() => syncProject(d)) : Promise.resolve());
 export const toolPath = () => call("project_tool");
 // The project file's text is written by Rust: the board's snapshot plus the engine section
-export const saveProject = (d, path, board) => call("project_save", { id: isEngine(d) && d.eng ? d.workId : null, path, board });
+export const saveProject = (d, path, board) => call("project_save", { id: isEngine(d) ? d.workId : null, path, board });
+// A length or loop setting changed in the studio becomes the board's setting for that motion: the next sheet
+// keeps the studio's value instead of bringing the clip back to the older request
+export function adoptTiming(d) {
+	const per = { ...(d.frames?.per ?? {}) };
+	const loops = { ...d.loops };
+	let changed = false;
+	for (const c of d.eng?.clips ?? []) {
+		const sec = Math.round(c.sec * 100) / 100;
+		if (per[c.id]?.sec != null && Math.abs(per[c.id].sec - c.sec) > 0.01) (per[c.id] = { ...per[c.id], sec: Math.max(0.05, Math.min(10, sec)) }), (changed = true);
+		if (loops[c.id] != null && loops[c.id] !== c.loop) (loops[c.id] = c.loop), (changed = true);
+	}
+	if (!changed) return;
+	d.frames = { fps: d.frames?.fps ?? null, per };
+	d.loops = loops;
+	deriveModel(d);
+}
 
 const pngUrl = (bytes) =>
 	new Promise((res) => {
@@ -101,6 +118,8 @@ async function decode(buf) {
 	return { info, urls };
 }
 function keep(key, x) {
+	// A sheet drawn earlier under this key (a version that was discarded without saving) is replaced
+	for (const k of [key, `${key}:alb`, `${key}:nm`]) ASSETS.delete(k), IMG.delete(k);
 	addAsset(key, x.urls.baked, x.info.meta);
 	addAsset(`${key}:alb`, x.urls.albedo, x.info.meta);
 	addAsset(`${key}:nm`, x.urls.normal, x.info.meta);
@@ -157,7 +176,7 @@ export function watchProjects() {
 		syncProject(d)
 			.then(() => {
 				// An edit of the asset is a change of the project file
-				if (payload.why === "studio" || payload.why === "edit") touch(d);
+				if (payload.why === "studio" || payload.why === "edit") adoptTiming(d), touch(d);
 				renderAll();
 			})
 			.catch(() => {});

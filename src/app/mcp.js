@@ -254,9 +254,9 @@ const ACTS = {
 		if ("sec" in a) chatHost.setTiming(a.anim, "sec", a.sec == null ? null : Number(a.sec));
 		if ("fps" in a) chatHost.setTiming(a.anim, "fps", a.fps == null ? null : Number(a.fps));
 	},
-	"version.restore": (d, a) => {
+	"version.restore": async (d, a) => {
 		if (!d.versions.some((v) => v.n === Number(a.n))) throw err(`no version v${a.n}`);
-		restore(d, Number(a.n));
+		await restore(d, Number(a.n));
 	},
 	"engine.set": (d, a) => {
 		if (d.job) throw err("cannot change while a job is running");

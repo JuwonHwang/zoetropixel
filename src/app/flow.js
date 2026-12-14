@@ -73,7 +73,7 @@ function restoreJob(d, job) {
 export function stopJob(d, note = isEngine(d) ? t("Stopped the task. The model and the motions finished before the stop are kept, and so is every version.") : t("Stopped the task. Results up to the stopped step are not saved as a version, and the document returns to the step before the task.")) {
 	if (!d.job) return;
 	// The engine project keeps what its finished stages committed; the board reads it back
-	if (isEngine(d)) proj.cancelJob(d).then(renderAll, () => {});
+	if (isEngine(d) && d.job.eng) proj.cancelJob(d, d.job.eng.id).then(renderAll, () => {});
 	restoreJob(d, d.job);
 	d.job.cancelled = true;
 	for (const id of d.job.procs) killProc(id);
@@ -392,7 +392,7 @@ export async function realJob(d, kind, stage, body) {
 		say(d, { who: "system", text: t("The task stopped: {msg}", { msg: err.message ?? err }), log: job.steps, error: true });
 	} finally {
 		// However the task ended, no job stays open in Rust, and the board shows what the project holds now
-		if (isEngine(d) && d.eng) await proj.cancelJob(d).catch(() => {});
+		if (isEngine(d) && d.eng) await (job.eng ? proj.cancelJob(d, job.eng.id) : proj.syncProject(d)).catch(() => {});
 		touch(d);
 		renderAll();
 	}
@@ -944,6 +944,7 @@ export function engineBuild(d, i = null) {
 		} else d.phase = "sprite";
 		await writeConcept(d, x.dir);
 		await proj.configure(d);
+		x.step();
 		const job = await proj.startJob(d, { kind: "build" });
 		x.job.eng = job;
 		for (const st of job.stages.filter((s) => s.id !== "render")) {
@@ -975,6 +976,7 @@ export function engineFix(d, text, marks) {
 	realJob(d, "feedback", null, async (x) => {
 		await writeConcept(d, x.dir);
 		await proj.configure(d);
+		x.step();
 		const job = await proj.startJob(d, { kind: "fix", scope: null });
 		x.job.eng = job;
 		x.job.part = "fix";
@@ -1005,6 +1007,7 @@ export function engineRender(d, note = null) {
 	const phase = d.phase;
 	realJob(d, "render", "anim", async (x) => {
 		await proj.configure(d);
+		x.step();
 		x.job.eng = await proj.startJob(d, { kind: "render" });
 		await drawSheet(d, x, note ?? versionNote(d));
 		d.phase = phase === "sprite" ? null : phase;
@@ -1029,4 +1032,20 @@ export async function engineRestore(d, n) {
 	d.frames = Object.keys(per).length ? { fps: null, per } : null;
 	d.loops = loops;
 	await proj.syncProject(d);
+}
+// A version Rust recorded that the board's list lacks (the file was saved while its sheet was still being decoded):
+// the sheet is drawn again from the version's snapshot and the version joins the list
+export async function adoptVersions(d) {
+	for (const v of d.eng?.versions ?? []) {
+		if (d.versions.some((x) => x.n === v.n)) continue;
+		await proj.sheetAgain(d, v.n);
+		const s = v.settings;
+		const per = Object.fromEntries(s.clips.filter((c) => c.sec != null || c.fps != null).map((c) => [c.id, { ...(c.sec != null ? { sec: c.sec } : {}), ...(c.fps != null ? { fps: c.fps } : {}) }]));
+		const loops = Object.fromEntries(s.clips.filter((c) => c.loop != null).map((c) => [c.id, c.loop]));
+		d.versions.push({ n: v.n, at: v.at, note: v.note, src: v.sheet, cost: null, maps: true, spec: { elev: s.elev, angles: [...s.angles], viewPreset: null, pal: s.palette.join(), height: s.height, frames: JSON.stringify(Object.keys(per).length ? { fps: null, per } : null), cell: null, anims: s.clips.map((c) => c.id), loops: JSON.stringify(Object.keys(loops).length ? loops : null), snap: v.snapshot } });
+		d.versions.sort((a, b) => a.n - b.n);
+		d.verSeq = Math.max(d.verSeq ?? 0, v.n);
+		d.current ??= v.n;
+		touch(d);
+	}
 }

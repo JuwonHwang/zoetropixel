@@ -106,7 +106,7 @@ async function saveNow(copy, as) {
 	if (!a) return null;
 	try {
 		if (a.project && !copy) {
-			await flushProjectEdits();
+			if (!(await flushProjectEdits(a.project))) return false;
 			return await a.hooks.save();
 		}
 		const dir = await userDir();
@@ -369,8 +369,7 @@ async function renderProject(a) {
 	try {
 		blurField();
 		bus.paint("header");
-		await flushProjectEdits();
-		await a.hooks.render();
+		if (await flushProjectEdits(a.project)) await a.hooks.render();
 	} catch (e) {
 		fail(e, t("The sheet could not be rendered"));
 	} finally {

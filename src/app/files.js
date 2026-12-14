@@ -1,7 +1,7 @@
 // Project files: doc state, opening, recent files, file list
 import * as io from "./io.js";
 import { $, ASSETS, HOME_DIR, S, addAsset, doc, isEngine } from "./state.js";
-import { rebuildModel, stopJob } from "./flow.js";
+import { adoptVersions, rebuildModel, stopJob } from "./flow.js";
 import { closeProject, openProject, sheetAgain, watchProjects } from "./project.js";
 import { closeProjectAsset } from "./studio.js";
 import { renderAll } from "./view.js";
@@ -127,6 +127,7 @@ function addDoc(x, path, name) {
 		openProject(d, x.engine ?? null)
 			// A version whose sheet image is not in the file is drawn again from its asset snapshot
 			.then(() => Promise.all(d.versions.filter((v) => !ASSETS.has(v.src)).map((v) => sheetAgain(d, v.n).catch(() => {}))))
+			.then(() => adoptVersions(d))
 			.then(renderAll)
 			.catch((err) => toast(t("Could not read the engine asset of the project: {err}", { err: err.message ?? err })));
 	}

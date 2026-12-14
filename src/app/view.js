@@ -1200,9 +1200,19 @@ async function deleteVersion(d, n) {
 }
 export function restore(d, n) {
 	// An engine project: the asset and the sheet settings of that version become the project's again
-	if (isEngine(d)) {
+	if (isEngine(d) && !d._restored) {
 		if (d.job) return toast(t("Versions cannot be restored while a job is running."));
-		engineRestore(d, n).then(renderAll, (err) => toast(t("Could not restore v{n}: {err}", { n, err: err.message ?? err })));
+		return engineRestore(d, n).then(
+			() => {
+				d._restored = true;
+				try {
+					restore(d, n);
+				} finally {
+					d._restored = false;
+				}
+			},
+			(err) => toast(t("Could not restore v{n}: {err}", { n, err: err.message ?? err })),
+		);
 	}
 	d.current = n;
 	d.viewing = null;

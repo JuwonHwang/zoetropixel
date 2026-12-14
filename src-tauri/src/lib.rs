@@ -35,12 +35,19 @@ pub(crate) fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let mut tmp = PathBuf::from(path);
+    // one temporary file per write: two saves of the same path must not share it
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     tmp.set_extension(format!(
-        "{}.tmp",
-        p.extension().and_then(|x| x.to_str()).unwrap_or("")
+        "{}.{}-{}.tmp",
+        p.extension().and_then(|x| x.to_str()).unwrap_or(""),
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    fs::rename(&tmp, p).map_err(|e| format!("{path}: {e}"))
+    fs::rename(&tmp, p).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("{path}: {e}")
+    })
 }
 
 #[tauri::command]
