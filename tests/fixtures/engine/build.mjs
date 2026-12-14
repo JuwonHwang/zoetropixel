@@ -38,21 +38,21 @@ function frog({ idle = false, jump = false, heavy = false } = {}) {
 	if (jump)
 		k.clip("jump", { duration: 1, loop: false, desc: heavy ? "Jumps once and lands heavily" : "Jumps once" }, heavy
 			? [
-				k.key(0, { root: { pos: [0, 0, 0], stretch: 1 } }),
-				k.key(0.2, { root: { pos: [0, 0, 0], stretch: 0.74 } }, { ease: "out" }),
-				k.key(0.34, { root: { pos: [0, 0.3, 0], stretch: 1.2 } }, { ease: "in3" }),
-				k.key(0.52, { root: { pos: [0, 0.8, 0], stretch: 1 } }, { ease: "out" }),
-				k.key(0.68, { root: { pos: [0, 0, 0], stretch: 0.58 } }, { ease: "in3" }),
-				k.key(0.84, { root: { pos: [0, 0, 0], stretch: 0.66 } }, { ease: "hold" }),
-				k.key(1, { root: { pos: [0, 0, 0], stretch: 1 } }, { ease: "back" }),
+				k.key(0, { root: { stretch: 1 } }),
+				k.key(0.2, { root: { stretch: 0.74 } }, { ease: "out" }),
+				k.key(0.34, { root: { stretch: 1.2 } }, { ease: "in3" }),
+				k.key(0.52, { root: { stretch: 1.08 } }, { ease: "out" }),
+				k.key(0.68, { root: { stretch: 0.58 } }, { ease: "in3" }),
+				k.key(0.84, { root: { stretch: 0.66 } }, { ease: "hold" }),
+				k.key(1, { root: { stretch: 1 } }, { ease: "back" }),
 			]
 			: [
-				k.key(0, { root: { pos: [0, 0, 0], stretch: 1 } }),
-				k.key(0.2, { root: { pos: [0, 0, 0], stretch: 0.78 } }, { ease: "out" }),
-				k.key(0.34, { root: { pos: [0, 0.3, 0], stretch: 1.2 } }, { ease: "in3" }),
-				k.key(0.55, { root: { pos: [0, 0.8, 0], stretch: 1 } }, { ease: "out" }),
-				k.key(0.76, { root: { pos: [0, 0, 0], stretch: 0.82 } }, { ease: "in3" }),
-				k.key(1, { root: { pos: [0, 0, 0], stretch: 1 } }, { ease: "back" }),
+				k.key(0, { root: { stretch: 1 } }),
+				k.key(0.2, { root: { stretch: 0.78 } }, { ease: "out" }),
+				k.key(0.34, { root: { stretch: 1.2 } }, { ease: "in3" }),
+				k.key(0.55, { root: { stretch: 1.08 } }, { ease: "out" }),
+				k.key(0.76, { root: { stretch: 0.82 } }, { ease: "in3" }),
+				k.key(1, { root: { stretch: 1 } }, { ease: "back" }),
 			]);
 	return k.asset;
 }

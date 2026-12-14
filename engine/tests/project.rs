@@ -378,3 +378,20 @@ fn review_findings_stay_fixed() {
     long["clips"]["idle"]["duration"] = json!(1e20);
     assert!(structure(&long).unwrap_err().iter().any(|d| d.code == "clip.length"));
 }
+
+#[test]
+fn a_clip_that_travels_is_refused() {
+    let mut e = project();
+    let job = e.start(&Ask::Build).unwrap();
+    assert!(stage(&mut e, job.id, "model", &fx("frog-model")).ok);
+    assert!(stage(&mut e, job.id, "clip:idle", &fx("frog-idle")).ok);
+    // the jump raises the root bone: the sprite would move inside its frame
+    let mut moving = fx("frog-full");
+    moving["clips"]["jump"]["keys"][3]["pose"]["root"]["pos"] = json!([0.0, 0.5, 0.0]);
+    let r = stage(&mut e, job.id, "clip:jump", &moving);
+    assert!(!r.ok);
+    assert!(r.errors.iter().any(|d| d.code == "clip.move"), "{:?}", r.errors);
+    // the same clip with the pose alone passes
+    let r = stage(&mut e, job.id, "clip:jump", &fx("frog-full"));
+    assert!(r.ok, "{:?}", r.errors);
+}
