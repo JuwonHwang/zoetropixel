@@ -11,14 +11,14 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, isEngine, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
+import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, HOME_DIR, setHomeDir, MOD, S, STAGES, assetKeys, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
 import { FORMAT, FORMAT_VERSION, curVer, dropProject, files, fileName, newDoc, openPath, pristine, pushRecent, recent, refreshFiles, touch } from "./files.js";
 import { saveProject } from "./project.js";
-import { exportDirs, promptAction, realBuild, runPromptAction, say, shadingOf, stopJob } from "./flow.js";
+import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } from "./flow.js";
+import { gameLight } from "./render-panel.js";
 import { forgetRecovery, recoverSession, recoveryIdle, startAutosave } from "./recovery.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
-import { canUndoVox, undoVoxel } from "./voxel-edit.js";
 import { closeNode, initBoardDrop } from "./graph.js";
 import { SIZES, drawers, fitView, layoutStage, renderAll, renderApp, setSize, setStage, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
 import { openStudio, studioKeydown, studioMenus, studioDirty, studioSaveAll, flushProjectEdits } from "./studio.js";
@@ -76,14 +76,14 @@ export async function openFile() {
 // Save
 // extra: more top-level fields (recovery copies note which file they belong to)
 export function snapshot(d, extra = {}) {
-	const keep = ["workId", "autoName", "method", "modelSrc", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "fitHeight", "fitCells", "spriteSpec", "renderer", "renderOpt", "light", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "cell", "refs", "mine", "plan", "src", "loops"];
+	const keep = ["workId", "autoName", "method", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "spriteSpec", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "refs", "mine", "plan", "src", "loops"];
 	const assets = Object.fromEntries(assetKeys(d).map((k) => [k, ASSETS.get(k)]));
 	return JSON.stringify({ format: FORMAT, version: FORMAT_VERSION, ...extra, savedAt: d.savedAt, doc: Object.fromEntries(keep.map((k) => [k, d[k]])), assets });
 }
 // Writes a project file: edits still pending in the studio are committed first, then Rust writes the board's
 // snapshot together with the project's engine section. Every save goes through here (menu, autosave copy, MCP)
 export async function writeProject(d, path, text) {
-	if (isEngine(d) && !(await flushProjectEdits(d.workId))) throw new Error(t("The asset has an edit in the studio that is not valid yet. Correct it in the studio, then save."));
+	if (!(await flushProjectEdits(d.workId))) throw new Error(t("The asset has an edit in the studio that is not valid yet. Correct it in the studio, then save."));
 	await saveProject(d, path, text);
 }
 export async function save(d, as = false) {
@@ -162,8 +162,8 @@ export function openExport(d) {
 	closeMenu();
 	if (!d) return;
 	if (!d.versions.length) return toast(t("There is no version to export."));
-	// Real-time lit sprites export unshaded color and normal map by default
-	const live = shadingOf(d) === "live" && !!d.versions.find((v) => v.n === d.current)?.maps;
+	// With the game-light preview on, the export has the unshaded color and the normal map by default
+	const live = !!gameLight(d) && !!d.versions.find((v) => v.n === d.current)?.maps;
 	d.ex = { engine: localStorage.getItem(ENGINE_KEY) ?? "basic", fmt: live ? "png" : "pix", albedo: live, normal: live, ver: d.current, anims: [...d.anims], name: "", auto: true, dir: localStorage.getItem(GAME_DIR_KEY), exists: false, busy: false, done: null };
 	d.ex.name = exportNames(d, d.ex)[0];
 	checkExport(d);
@@ -243,7 +243,7 @@ export async function closeDoc(d) {
 		stopJob(d);
 	}
 	// Edits still pending in the studio belong to this file: they are committed before the unsaved check
-	if (isEngine(d)) await flushProjectEdits(d.workId);
+	await flushProjectEdits(d.workId);
 	if (d.dirty) {
 		const v = await dialog({ title: t("Save {file}?", { file: fileName(d) }), sub: d.path ? t("If you do not save, changes since the last save (versions and chat) are lost.") : t("If you do not save, all image candidates, versions, and chat are lost. Files exported to the game folder are kept."), buttons: [{ label: t("Don't save"), value: "drop", danger: true, left: true }, { label: t("Cancel"), value: null }, { label: t("Save…"), value: "save", primary: true }] });
 		if (!v) return;
@@ -326,7 +326,7 @@ export function closeMenu(redraw = true) {
 	if (redraw) for (const b of document.querySelectorAll(".menu-btn")) b.setAttribute("aria-expanded", "false");
 }
 export function showKeys() {
-	const rows = [[`${MOD}N`, t("New")], [`${MOD}O`, t("Open")], [`${MOD}S`, t("Save")], [`⇧${MOD}S`, t("Save as")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · Voxel · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [t("Alt + click"), t("Pick cell color (voxel editing)")], [`${MOD}Enter`, t("Send")]];
+	const rows = [[`${MOD}N`, t("New")], [`${MOD}O`, t("Open")], [`${MOD}S`, t("Save")], [`⇧${MOD}S`, t("Save as")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("File explorer")], ["1 · 2 · 3", t("Image · 3D model · Animation")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
 	dialog({ title: t("Keyboard shortcuts"), body: [h("table", { className: "keys" }, ...rows.map(([k, what]) => h("tr", {}, h("td", {}, kbd(k)), h("td", {}, what))))], buttons: [{ label: t("Close"), value: null, primary: true }] });
 }
 
@@ -350,7 +350,7 @@ addEventListener("keydown", (e) => {
 	const k = e.key.toLowerCase();
 	// On macOS the system menu shortcuts do the same thing (avoid doing it twice)
 	if (IS_MAC && mod && "seonwqb0=+-".includes(k)) return;
-	// In the studio the board's own shortcuts (close file, explorer, board zoom, voxel undo) do nothing; quitting still works
+	// In the studio the board's own shortcuts (close file, explorer, board zoom) do nothing; quitting still works
 	if (S.studio && mod && k !== "q") return;
 	if (mod && k === "s") return e.preventDefault(), save(d, e.shiftKey);
 	if (mod && k === "e") return e.preventDefault(), openExport(d);
@@ -359,7 +359,6 @@ addEventListener("keydown", (e) => {
 	if (mod && k === "w") return e.preventDefault(), closeDoc(d);
 	if (mod && k === "q") return e.preventDefault(), quit();
 	if (mod && k === "b" && d) return e.preventDefault(), toggleExplorer();
-	if (mod && k === "z" && !e.shiftKey && d && d.stage === "voxel" && canUndoVox(d) && !e.target.closest("input, textarea, .chat-root")) return e.preventDefault(), undoVoxel(d);
 	// The main button of the board: start from the chosen candidate, or the prompt's plan / draw step
 	if (mod && k === "enter" && d && !d.job && !e.target.closest("input, textarea, select, .chat-root")) {
 		if (d.phase === "pick" && !d.voxel && d.candSel != null) return e.preventDefault(), realBuild(d, d.candSel);
@@ -379,13 +378,11 @@ addEventListener("keydown", (e) => {
 		const i = DIRS.indexOf(d.view.dir);
 		d.view.dir = DIRS[(i + (k === "]" ? 1 : 7)) % 8];
 		d.view.turn = (d.view.turn + (k === "]" ? 1 : 7)) % 8;
-		if (d._v3 && d.stage === "voxel") d._v3.viewer.setView((((Math.round(d._v3.viewer.yaw / 45) + (k === "]" ? 1 : -1)) * 45) % 360 + 360) % 360);
 		return renderAll();
 	}
 	if (k === "g") return (d.view.all = !d.view.all), renderAll();
 	if (k === "c") return (d.view.compare = !d.view.compare), renderAll();
 	if (k === "m") return toggleTool("mark");
-	if ("beai".includes(k) && k.length === 1 && d.model) return toggleTool({ b: "paint", e: "erase", a: "add", i: "pick" }[k]);
 	if (k === "?") return showKeys();
 });
 addEventListener("keyup", (e) => {

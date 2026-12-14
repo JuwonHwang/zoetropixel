@@ -1,15 +1,15 @@
 import { cn } from "cn";
-import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCcwIcon, RotateCwIcon, SlidersHorizontalIcon, SquareArrowOutUpRightIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCwIcon, SlidersHorizontalIcon, SquareArrowOutUpRightIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useHost } from "./ctx";
-import type { Diag, Dir, DocVM, PanelKind, PipeStep, PlanKey, RedoKind, Stage } from "./host";
+import type { Diag, PanelKind, PipeStep, PlanKey, RedoKind } from "./host";
 import { t } from "./i18n";
 // timing.js has no type declarations (allowJs is off), so it is typed here
 // @ts-ignore
 import * as timingJs from "../app/timing.js";
 import { PaletteField } from "./palette-editor";
-import { DirField, FrameSizeField, MethodField, SIZE_VARIANTS, SizeField, VariantPick, ViewField, useVariant } from "./setup-fields";
+import { DirField, SIZE_VARIANTS, SizeField, VariantPick, ViewField, useVariant } from "./setup-fields";
 
 // Tool panels the agent opens in the chat. Changes are reflected in the center canvas immediately.
 const PANEL: Record<PanelKind, { name: string; icon: LucideIcon }> = {
@@ -109,42 +109,16 @@ const Src: FC<{ k: PlanKey }> = ({ k }) => {
 	);
 };
 
-const IconBtn: FC<{ label: string; onClick: () => void; children: ReactNode; on?: boolean; className?: string }> = ({ label, onClick, children, on, className }) => (
-	<button type="button" aria-label={label} title={label} onClick={onClick} className={cn("text-muted-foreground hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors hover:bg-white/8", on && "bg-primary hover:bg-primary text-white hover:text-white", className)}>
-		{children}
-	</button>
-);
-
-// Directions are always picked on the same 3×3 grid (the center cell varies by use)
-const COMPASS: (Dir | null)[] = ["nw", "n", "ne", "w", null, "e", "sw", "s", "se"];
-const Dial: FC<{ value: Dir | null; onPick: (d: Dir) => void; names: Record<Dir, string>; center?: ReactNode }> = ({ value, onPick, names, center }) => (
-	<div role="radiogroup" aria-label={t("Direction")} className="grid w-fit grid-cols-3 gap-0.5 rounded-md bg-black/40 p-1">
-		{COMPASS.map((d, i) =>
-			d ? (
-				<button key={d} type="button" role="radio" aria-checked={value === d} title={names[d]} aria-label={names[d]} onClick={() => onPick(d)} className={cn("size-4 rounded-[3px] transition-colors", value === d ? "bg-primary" : "bg-[#34363e] hover:bg-[#4a4d57]")} />
-			) : (
-				<span key={i} className="grid size-4 place-items-center">
-					{center}
-				</span>
-			),
-		)}
-	</div>
-);
-
-// ---------- Engine projects ----------
-// Voxels are refitted to a new height; an engine asset is drawn at any height
-const redoOf = (d: DocVM): RedoKind[] => (d.isEngine ? d.redo.filter((r) => r !== "refit") : d.redo);
-// Frame size: editable for voxel and mesh projects. The engine's frame is always height × height
+// ---------- The model and its clips ----------
+// The frame is always height × height
 const CellField: FC = () => {
-	const { host, snap } = useHost();
+	const { snap } = useHost();
 	const d = snap.doc;
-	if (d.isEngine)
-		return (
-			<span className="flex min-h-6 items-center font-mono text-[12.5px] tabular-nums">
-				{d.height}×{d.height} px
-			</span>
-		);
-	return <FrameSizeField value={d.cell} height={d.height} current={d.frameSize} disabled={!!snap.job} onChange={(v) => host.set("cell", v)} />;
+	return (
+		<span className="flex min-h-6 items-center font-mono text-[12.5px] tabular-nums">
+			{d.height}×{d.height} px
+		</span>
+	);
 };
 const StudioButton: FC<{ clip: string | null }> = ({ clip }) => {
 	const { host, snap } = useHost();
@@ -270,7 +244,7 @@ const AnimPicker: FC<{ disabled: boolean }> = ({ disabled }) => {
 	);
 };
 
-// ---------- Sprite settings: opened after the voxels are confirmed ----------
+// ---------- Sprite settings ----------
 // Frame count: a global value plus per-animation overrides. Empty falls back to the global value (or the model's value)
 const NumBox: FC<{ value: number | null; placeholder: string; label: string; disabled: boolean; step?: number; onSet: (n: number | null) => void }> = ({ value, placeholder, label, disabled, step = 1, onSet }) => {
 	const [text, setText] = useState(value == null ? "" : String(value));
@@ -323,9 +297,8 @@ const FramesField: FC = () => {
 		</div>
 	);
 };
-// Animation stage pipeline: animation → frames → view → renderer → shading → version. Run from the single bar below
-const PIPE: [PipeStep, string][] = [["anim", "Animation"], ["frames", "Frames"], ["view", "View angle"], ["dirs", "Directions"], ["cell", "Frame size"], ["render", "Renderer"], ["shade", "Shading"]];
-const SHADE_NAME = { none: "No shading", baked: "Painted shading", live: "Real-time lighting" };
+// Animation stage pipeline: animation → frames → view → directions → frame size → version. Run from the single bar below
+const PIPE: [PipeStep, string][] = [["anim", "Animation"], ["frames", "Frames"], ["view", "View angle"], ["dirs", "Directions"], ["cell", "Frame size"]];
 const PIPE_KEY = "zoetropixel-pipe-closed";
 // View presets set only the view angle. Custom uses the slider. Directions are set on their own (DirField)
 type ViewPreset = "side" | "quarter" | "top" | "custom";
@@ -386,9 +359,7 @@ const Sprite: FC = () => {
 		frames: d.anims.length ? `${d.anims.map(frameOf).join(" · ")} ${t("Frames")}` : "–",
 		view: presetSummary(d),
 		dirs: t("{n} directions", { n: d.angles.length }),
-		cell: d.isEngine ? `${d.height}×${d.height} px` : d.cell ? `${d.cell.w}×${d.cell.h}px` : d.frameSize ? `${t("Auto")} · ${d.frameSize.w}×${d.frameSize.h}px` : t("Auto"),
-		render: d.rendererName,
-		shade: t(SHADE_NAME[p.shading]),
+		cell: `${d.height}×${d.height} px`,
 	};
 	const body: Record<PipeStep, ReactNode> = {
 		anim: <AnimPicker disabled={busy} />,
@@ -396,11 +367,8 @@ const Sprite: FC = () => {
 		view: <ViewPresetField disabled={busy} compact />,
 		dirs: <DirField angles={d.angles} disabled={busy} onChange={(a) => host.set("angles", a)} variant={dirV} />,
 		cell: <CellField />,
-		render: d.has3d ? <AppPart part="renderer" /> : <p className="text-muted-foreground text-[12px]">{t("A 3D model is needed to change this.")}</p>,
-		shade: d.has3d ? <AppPart part="shading" /> : <p className="text-muted-foreground text-[12px]">{t("A 3D model is needed to change this.")}</p>,
 	};
-	// The engine draws with its own renderer and shading: those two steps belong to voxel and mesh projects
-	const steps = d.isEngine ? PIPE.filter(([k]) => k !== "render" && k !== "shade") : PIPE;
+	const steps = PIPE;
 	const changed = steps.filter(([k]) => p.steps[k]).map(([, n]) => t(n));
 	const plan: ReactNode[] = [];
 	if (!snap.hasVersion || p.missing.length)
@@ -522,56 +490,6 @@ const Cands: FC = () => {
 					{t("Remake from this candidate")}
 				</Primary>
 			) : null}
-		</>
-	);
-};
-
-// ---------- Voxel model ----------
-const DIRS: Dir[] = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
-const Voxel: FC = () => {
-	const { host, snap } = useHost();
-	const d = snap.doc;
-	const [sizeV, setSizeV] = useVariant("size", "A");
-	if (!d.voxel) return <p className="text-muted-foreground text-[13px]">{t("Making the 3D model.")}</p>;
-	const i = DIRS.indexOf(d.turn);
-	const busy = !!snap.job;
-	const picking = d.phase === "voxel";
-	return (
-		<>
-		{d.has3d ? null : (
-		<div className="flex items-center gap-2">
-			<IconBtn label={t("Rotate left")} onClick={() => host.setTurn(DIRS[(i + 7) % 8]!)}>
-				<RotateCcwIcon className="size-3.5" />
-			</IconBtn>
-			<Dial value={d.turn} onPick={(x) => host.setTurn(x)} names={d.dirNames} />
-			<IconBtn label={t("Rotate right")} onClick={() => host.setTurn(DIRS[(i + 1) % 8]!)}>
-				<RotateCwIcon className="size-3.5" />
-			</IconBtn>
-			<span className="text-muted-foreground text-[13px]">{t("Direction: {dir}", { dir: d.dirNames[d.turn] })}</span>
-			<span className="grow" />
-		</div>
-		)}
-		{picking ? (
-			<>
-				<Field label={t("Height")} extra={<VariantPick value={sizeV} onPick={setSizeV} items={SIZE_VARIANTS} />}>
-					<SizeField value={d.height} disabled={busy} onChange={(v) => host.set("height", v)} variant={sizeV} />
-				</Field>
-				<Field label={t("Frame size")}>
-					<CellField />
-				</Field>
-				{d.refit && !d.isEngine ? (
-					<Primary onClick={() => host.approveVoxel()} disabled={busy}>
-						<BoxIcon className="size-3.5" />
-						{t("Refit voxels to {h}px", { h: d.height })}
-					</Primary>
-				) : (
-					<Primary onClick={() => host.approveVoxel()} disabled={busy}>
-						<FilmIcon className="size-3.5" />
-						{t("Use this model")} ({d.height}px)
-					</Primary>
-				)}
-			</>
-		) : null}
 		</>
 	);
 };
@@ -716,7 +634,7 @@ const ExportNote: FC = () => {
 	);
 };
 const None: FC = () => null;
-const BODY: Record<PanelKind, FC> = { setup: None, palette: None, view: None, size: None, cands: Cands, voxel: Voxel, sprite: Sprite, anim: Anim, export: ExportNote };
+const BODY: Record<PanelKind, FC> = { setup: None, palette: None, view: None, size: None, cands: Cands, voxel: None, sprite: Sprite, anim: Anim, export: ExportNote };
 
 // Export dialog: opened from the top bar button, ⌘E, or an agent request
 export const ExportDialog: FC = () => {
@@ -758,18 +676,18 @@ export const ExportDialog: FC = () => {
 
 // ---------- Setting chips above the composer: reopen panels shown so far ----------
 // Palette, view and size can change after creation; affected stages are rebuilt with the rebuild button
-const REDO_FOR: Record<RedoKind, PanelKind[]> = { refit: ["size", "setup"], sprite: ["palette", "view", "size", "setup", "sprite"], cands: ["palette", "setup"] };
+const REDO_FOR: Record<RedoKind, PanelKind[]> = { sprite: ["palette", "view", "size", "setup", "sprite"], cands: ["palette", "setup"] };
 const RedoRow: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	if (!d.created) return null;
 	const busy = !!snap.job;
-	const label: Record<RedoKind, string> = { refit: t("Refit voxels to {h}px", { h: d.height }), sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
+	const label: Record<RedoKind, string> = { sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
 	return (
 		<>
-			{redoOf(d).map((r) => (
+			{d.redo.map((r) => (
 				<Primary key={r} onClick={() => host.redo(r)} disabled={busy}>
-					{r === "refit" ? <BoxIcon className="size-3.5" /> : r === "sprite" ? <FilmIcon className="size-3.5" /> : <ImagesIcon className="size-3.5" />}
+					{r === "sprite" ? <FilmIcon className="size-3.5" /> : <ImagesIcon className="size-3.5" />}
 					{label[r]}
 				</Primary>
 			))}
@@ -811,15 +729,6 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 	return <B />;
 };
 // ---------- Inspector (left column): collapsible panels for the current stage ----------
-// Parts rendered by the app (DOM): render settings and voxel editing. Remounted on every state change
-const AppPart: FC<{ part: "renderer" | "shading" | "voxedit" }> = ({ part }) => {
-	const { host, snap } = useHost();
-	const ref = useRef<HTMLDivElement>(null);
-	useLayoutEffect(() => {
-		ref.current?.replaceChildren(host.inspectorPart(part));
-	}, [host, snap, part]);
-	return <div ref={ref} />;
-};
 // Section header: collapse arrow, icon, name. Collapsed state is remembered by the app
 // redo: if changing this section's settings requires rebuilding a stage, show a rebuild button in the header
 type Redo = { label: string; run: () => void; disabled: boolean };
@@ -918,10 +827,10 @@ const InspectorBody: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	const busy = !!snap.job;
-	const redoLabel: Record<RedoKind, string> = { refit: t("Refit voxels to {h}px", { h: d.height }), sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
+	const redoLabel: Record<RedoKind, string> = { sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
 	// Stage to rebuild due to this section's settings (earliest first if several)
 	const redoFor = (k: PanelKind): Redo | null => {
-		const r = redoOf(d).find((x) => REDO_FOR[x].includes(k));
+		const r = d.redo.find((x) => REDO_FOR[x].includes(k));
 		return r ? { label: redoLabel[r], run: () => host.redo(r), disabled: busy } : null;
 	};
 	const section = (k: PanelKind) => (
@@ -936,26 +845,12 @@ const InspectorBody: FC = () => {
 	else if (n === "style") body = (["palette", "view", "size"] as PanelKind[]).map(section);
 	else if (n === "cands") body = section("cands");
 	else if (n === "model")
-		body = (
-			<>
-				{d.isEngine ? (
-					d.has3d ? (
-						<InspSection id="engine-model" title={t("3D model")} icon={BoxIcon}>
-							<StudioButton clip={null} />
-							<Findings items={d.eng?.modelReport} />
-						</InspSection>
-					) : null
-				) : d.has3d && d.method !== "mesh" ? (
-					<InspSection id="voxedit" title={t("Voxel editing")} icon={BoxIcon}>
-						<AppPart part="voxedit" />
-					</InspSection>
-				) : null}
-				{d.voxel ? section("voxel") : null}
-				<InspSection id="model-method" title={t("3D method")} icon={BoxIcon}>
-					<MethodField value={d.method} disabled={busy || d.voxel} onChange={(v) => host.set("method", v)} />
-				</InspSection>
-			</>
-		);
+		body = d.has3d ? (
+			<InspSection id="engine-model" title={t("3D model")} icon={BoxIcon}>
+				<StudioButton clip={null} />
+				<Findings items={d.eng?.modelReport} />
+			</InspSection>
+		) : null;
 	else if (anim) body = <AnimNode a={anim} />;
 	else if (n === "anims")
 		body = (
@@ -1000,15 +895,15 @@ const AnimNode: FC<{ a: string }> = ({ a }) => {
 		o = d.frames.per[a] ?? {},
 		name = d.animNames[a] ?? a;
 	const r2 = (v: number | null) => (v == null ? t("Auto") : String(Math.round(v * 100) / 100));
-	// Engine projects: the requested loop setting, else what the clip has. Neither: no option is marked
-	const clip = d.isEngine ? d.eng?.clips[a] : undefined;
-	const loop = d.isEngine ? (d.loops[a] ?? clip?.loop ?? null) : null;
+	// The requested loop setting, else what the clip has. Neither: no option is marked
+	const clip = d.eng?.clips[a];
+	const loop = d.loops[a] ?? clip?.loop ?? null;
 	return (
 		<>
 			<InspSection id="anim-desc" title={t("Motion description")} icon={FileTextIcon}>
 				<p className="selectable text-[13px] leading-relaxed break-words whitespace-pre-wrap">{d.animDescs[a] || "–"}</p>
 			</InspSection>
-			{d.isEngine && d.has3d ? (
+			{d.has3d ? (
 				<InspSection id="engine-clip" title={t("Animation")} icon={BoxIcon}>
 					<StudioButton clip={a} />
 					<Findings items={clip?.report} />
@@ -1024,11 +919,9 @@ const AnimNode: FC<{ a: string }> = ({ a }) => {
 				<Field label={t("Frames")}>
 					<NumBox value={o.sec != null ? x.n : null} placeholder={x.n == null ? t("Auto") : String(x.n)} label={t("{anim} frame count", { anim: name })} disabled={busy} onSet={(v) => host.setTiming(a, "frames", v)} />
 				</Field>
-				{d.isEngine ? (
-					<Field label={t("Playback")}>
-						<Seg label={t("Playback")} items={[["loop", t("Loop")], ["once", t("Once")]] as [string, string][]} value={loop == null ? "" : loop ? "loop" : "once"} disabled={busy} onPick={(v) => host.setLoop(a, v === "loop")} />
-					</Field>
-				) : null}
+				<Field label={t("Playback")}>
+					<Seg label={t("Playback")} items={[["loop", t("Loop")], ["once", t("Once")]] as [string, string][]} value={loop == null ? "" : loop ? "loop" : "once"} disabled={busy} onPick={(v) => host.setLoop(a, v === "loop")} />
+				</Field>
 			</InspSection>
 			<div className="p-3">
 				<button type="button" disabled={busy} onClick={() => host.toggleAnim(a)} className="border-input bg-well flex h-8 w-full items-center justify-center rounded-md border text-[13px] font-medium hover:bg-white/6 disabled:opacity-40">
@@ -1059,9 +952,6 @@ const PromptNode: FC = () => {
 					{row(t("Palette"), d.palette ? d.palette.name : t("Agent picks"), "palette")}
 					{row(t("View angle"), d.viewPreset === "custom" ? `${d.elev}°` : `${t(PRESET_NAME[d.viewPreset] ?? "Custom")} ${d.elev}°`, "elev")}
 					{row(t("Height"), `${d.height}px`, "height")}
-					<Field label={t("3D method")} extra={<Src k="method" />}>
-						<MethodField value={d.method} disabled={busy || d.voxel} onChange={(v) => host.set("method", v)} />
-					</Field>
 					{/* Wide fields: label above, full width */}
 					<Dense.Provider value={false}>
 						<Field label={t("Directions")} extra={<Src k="angles" />}>

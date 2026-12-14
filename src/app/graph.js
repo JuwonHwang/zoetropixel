@@ -3,12 +3,11 @@
 // A new file starts here: the prompt node is the input. A result node appears (with a short animation) when its task starts;
 // there are no empty placeholder nodes. The layout is fixed (no rewiring); the board scrolls when it is larger than the screen
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ASSETS, animDesc, animLabel, candKey, doc, drawFrame, frameIndex, h, icon, isEngine, isMesh, presetOf, sheetOf, verAnims } from "./state.js";
+import { ASSETS, animDesc, animLabel, candKey, doc, drawFrame, frameIndex, h, icon, presetOf, sheetOf, verAnims } from "./state.js";
 import { curVer } from "./files.js";
 import { timingOf } from "./timing.js";
-import { render as renderVoxel, restHeight } from "./voxel.js";
 import { ENGINE_NAMES } from "./agent.js";
-import { IMAGE_EXT, addOwnImage, addRefs, blobUrl, effEngine, fileUrl, lightOf, outlineColor, pickOwnImage, pickRefs, realSuggestBrief, removeRef, runPromptAction, setBrief, styleOf } from "./flow.js";
+import { IMAGE_EXT, addOwnImage, addRefs, blobUrl, effEngine, fileUrl, pickOwnImage, pickRefs, realSuggestBrief, removeRef, runPromptAction, setBrief } from "./flow.js";
 import { drawers, renderAll } from "./view.js";
 import { engineStill } from "./project.js";
 import { t } from "../i18n/i18n.js";
@@ -34,11 +33,10 @@ const posed = (d, a) => !!d.model?.anims?.[a];
 export function jobPart(d) {
 	const j = d.job;
 	if (!j) return null;
-	if (j.kind === "build" || j.kind === "anim") return j.part ?? (j.kind === "anim" ? "poses" : null);
+	if (j.kind === "build") return j.part ?? null;
 	if (j.kind === "plan" || j.part === "plan") return "plan";
 	if (j.kind === "create") return "cands";
-	if (j.kind === "voxel") return "model";
-	if (j.kind === "feedback") return j.stage === "voxel" ? "model" : "draw";
+	if (j.kind === "feedback") return "draw";
 	return null;
 }
 // Nodes that exist now. Prompt and style always; a result node from the moment its task starts
@@ -121,31 +119,13 @@ function pxThumb(src, w, hgt, size) {
 	ctx.drawImage(src, 0, 0, cv.width, cv.height);
 	return h("div", { className: "gn-thumb", style: `height:${size}px` }, cv);
 }
-// 3D model thumbnail: the model drawn by the sprite renderer from the front, cached until the model or the look changes.
-// An engine project shows the rest pose drawn by the engine
+// 3D model thumbnail: the rest pose drawn by the engine from the front
 function modelThumb(d, size) {
-	if (isEngine(d)) {
-		const im = engineStill(d, 0);
-		return im ? pxThumb(im, im.naturalWidth, im.naturalHeight, size) : well(size);
-	}
-	const key = `${d.height}:${d.elev}:${d.palette?.colors?.join()}:${outlineColor(d)}:${styleOf(d)}`;
-	if (d._gThumb?.model !== d.model || d._gThumb.key !== key) {
-		try {
-			const im = renderVoxel(d.model, { angle: 0, elev: d.elev, scale: Math.max(0.1, d.height / restHeight(d.model)), palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
-			const c = Object.assign(document.createElement("canvas"), { width: im.w, height: im.h });
-			c.getContext("2d").putImageData(new ImageData(im.data, im.w, im.h), 0, 0);
-			d._gThumb = { model: d.model, key, canvas: c };
-		} catch {
-			d._gThumb = { model: d.model, key, canvas: null };
-		}
-	}
-	const src = d._gThumb.canvas;
-	return src ? pxThumb(src, src.width, src.height, size) : well(size);
+	const im = engineStill(d, 0);
+	return im ? pxThumb(im, im.naturalWidth, im.naturalHeight, size) : well(size);
 }
-// 3D method of the project, as shown on the board
-export const methodName = (d) => t(isEngine(d) ? "Engine" : isMesh(d) ? "Mesh" : "Voxel");
-// Whether a motion of an engine project repeats: from the clip once it exists, else from the request. null = not known
-const loopOf = (d, a) => (isEngine(d) ? (d.model?.anims?.[a]?.loop ?? d.loops?.[a] ?? null) : null);
+// Whether a motion repeats: from the clip once it exists, else from the request. null = not known
+const loopOf = (d, a) => d.model?.anims?.[a]?.loop ?? d.loops?.[a] ?? null;
 // One motion, front view, playing
 function animThumb(d, a, size) {
 	const v = curVer(d);
@@ -300,7 +280,7 @@ function nodeBody(d, id, box, st) {
 		);
 	}
 	if (id === "cands") return candsBody(d, box, st);
-	if (id === "model") return h("div", { className: "gn-body" }, d.model ? modelThumb(d, box.w - 16) : well(box.w - 16), h("div", { className: "gn-kvs" }, kv(t("3D method"), methodName(d), d.src?.method), kv(t("Height"), `${d.height}px`, d.src?.height)));
+	if (id === "model") return h("div", { className: "gn-body" }, d.model ? modelThumb(d, box.w - 16) : well(box.w - 16), h("div", { className: "gn-kvs" }, kv(t("Height"), `${d.height}px`, d.src?.height)));
 	if (a) {
 		const b = d.model?.anims?.[a];
 		const x = timingOf(d.frames, b ? { [a]: b.base ?? { frames: b.frames.length, fps: b.fps } } : null, a);

@@ -1,18 +1,15 @@
-// Screen drawing: window · center board (image · voxel 3D · anim) · file explorer · version list · resizing
+// Screen drawing: window · center board (image · 3D model · anim) · file explorer · version list · resizing
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { cellGuide, render as renderVoxel, renderSheet, restHeight } from "./voxel.js";
-import { createViewer } from "./voxel3d.js";
-import { VOX_TOOLS, canUndoVox, editVoxel, undoVoxel, voxColor, voxColors } from "./voxel-edit.js";
-import { COMPASS, STAGES, $, isEngine, isMesh, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, img, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, animLabel, slotOf, tagFor, ASSETS, DIRS, DIR_NAME, HOME_DIR, MOD, S, STAGE_NAME, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import { APP_NAME } from "./io.js";
-import { files, activate, curVer, fileName, newDoc, openPath, prevVer, pristine, touch, trashSprite } from "./files.js";
-import { lightHandle, paintFrame, renderPending, shownSheet } from "./render-panel.js";
-import { AGENT_LABEL, effAgent, isAuto, lightOf, nextVer, outlineColor, renderKey, shadingOf, verLabel, saveSettings, say, settings, styleOf, engineRestore } from "./flow.js";
+import { files, activate, curVer, fileName, hasSnapshot, newDoc, openPath, prevVer, pristine, touch, trashSprite } from "./files.js";
+import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
+import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore } from "./flow.js";
 import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openFile, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
-import { closeNode, graphBoard, methodName, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
+import { closeNode, graphBoard, miniMap, nodeName, nodeStage, stageNode } from "./graph.js";
 import { dropVersion, engineStill } from "./project.js";
 import { t } from "../i18n/i18n.js";
 import { studioScreen, titleContent, statusContent } from "./studio.js";
@@ -112,8 +109,6 @@ export function renderStatus() {
 		$("#statusbar"),
 		h("span", { className: "st-file" }, d.path ? d.path : t("New unsaved file")),
 		m ? h("span", {}, t("{w}×{h} · {dirs} directions · animations: {anims} · frames: {frames}", { w: m.w, h: m.h, dirs: d.dirs, anims: d.anims.length, frames: m.frames })) : null,
-		// the 3D method, once the model is being made with it
-		d.created ? h("span", { title: t("3D method") }, methodName(d)) : null,
 		h("span", { className: "grow" }),
 		d.job ? h("span", { className: "st-agent" }, h("i"), t("Agent working · {step}", { step: d.job.steps.at(-1)?.label ?? t("Starting") })) : h("span", {}, t("Agent idle")),
 		engineButtons(d),
@@ -245,29 +240,17 @@ export function stageState(d, s) {
 	if (s === "voxel") return d.voxel ? "done" : "none";
 	return d.versions.length ? "done" : "none";
 }
-const voxTools = () => [
-	["paint", "brush", t("Paint"), "B", t("Paints the clicked voxel with the chosen color")],
-	["erase", "eraser", t("Delete"), "E", t("Removes the clicked voxel")],
-	["add", "boxAdd", t("Add"), "A", t("Adds a voxel of the same part on the clicked face")],
-	["pick", "pipette", t("Pick color"), "I", t("Sets the paint color to the clicked voxel's color")],
-];
-// Voxel tools only work while the voxel 3D view is visible
-export const voxEditing = (d) => !!d && d.stage === "voxel" && !!d.model && !isMesh(d) && !isEngine(d) && VOX_TOOLS.includes(S.tool);
-// Left toolbox: files on top, then the current stage's own tools (voxel editing in the voxel stage). The mark tool sits by the
-// request input; the view is moved with Space-drag or the middle button and zoomed with the wheel or the zoom bar
+// Left toolbox: the file explorer. The mark tool sits by the request input; the view is moved with Space-drag or the
+// middle button and zoomed with the wheel or the zoom bar
 export function toolRail(d) {
-	const btn = ([k, ic, name, key, tip], off = false) => h("button", { type: "button", className: `rail-btn${S.tool === k ? " on" : ""}`, "aria-pressed": String(S.tool === k), disabled: off, title: `${name} (${key}) — ${tip}`, "aria-label": name, onclick: () => toggleTool(k) }, icon(ic, 18));
-	const vox = !!d && !d.blank && d.stage === "voxel" && !!d.model && !isMesh(d) && !isEngine(d); // cell tools: voxel models only
 	return h(
 		"div",
 		{ className: "rail", role: "toolbar", "aria-label": t("Tools"), "aria-orientation": "vertical" },
 		h("button", { type: "button", className: `rail-btn rail-files${S.explorer ? " on" : ""}`, "aria-pressed": String(S.explorer), title: `${t("File explorer")} (${MOD}B)`, "aria-label": t("File explorer"), onclick: toggleExplorer }, icon("folder", 18)),
-		vox ? h("div", { className: "rail-sep", role: "separator" }) : null,
-		...(vox ? voxTools().map((x) => btn(x, !!d.job)) : []),
 	);
 }
 
-// Stage bar: the file's three results (reference image → voxel → animation), each a tab; save and export on the right.
+// Stage bar: the file's three results (reference image → 3D model → animation), each a tab; save and export on the right.
 // The dot shows whether a stage has a result; the name of its state is in the tooltip
 // The settings live in the right panel; on the start screen (nothing to show yet) the right panel is hidden
 // and the first settings (palette · view angle · size) sit under the request bar instead
@@ -286,26 +269,14 @@ export function stageBar(d) {
 		h("button", { type: "button", className: `crumb${d.focus ? "" : " on"}`, "aria-current": d.focus ? null : "page", disabled: !d.focus, title: d.focus ? `${t("Overview")} (Esc)` : null, onclick: () => closeNode(d) }, t("Overview")),
 		d.focus ? h("span", { className: "stage-arrow", "aria-hidden": "true" }, icon("right", 12)) : null,
 		d.focus ? h("span", { className: "crumb on", "aria-current": "page" }, nodeName(d, d.focus)) : null,
-		h("span", { className: "ct-info" }, d.focus ? info : null, d.stage === "anim" && v && renderPending(d) && d.viewing == null ? h("em", { className: "ct-preview", title: t("Settings differ from the current version, so only the first frame is drawn. The other frames are drawn when you make a new version.") }, t("Preview · first frame")) : null),
-		d.stage === "anim" && v ? cellWarn(d, sheetOf(v.src)) : null,
+		h("span", { className: "ct-info" }, d.focus ? info : null),
 		h("span", { className: "grow" }),
 		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
 		h("button", { type: "button", className: d.dirty ? "primary" : "", onclick: () => save(d), disabled: pristine(d), title: `${t("Save")} (${MOD}S)` }, icon("save", 15), t("Save")),
 	);
 }
 
-// Frames of a fixed-size version whose pose reached past the frame edge (that part is cut off)
-function cellWarn(d, meta) {
-	const over = meta.over ?? [];
-	if (!over.length) return null;
-	const n = over.reduce((a, o) => a + o.frames, 0);
-	const anim = (tag) => tag.replace(/_(?:[a-z]+|a\d+)$/, "");
-	const dir = (tag) => tag.slice(anim(tag).length + 1);
-	const rows = over.map((o) => t("{anim} · {dir}: {n} frames, up to {px}px", { anim: animLabel(d, anim(o.tag)), dir: DIR_NAME[dir(o.tag)] ? t(DIR_NAME[dir(o.tag)]) : dir(o.tag), n: o.frames, px: o.px }));
-	return h("span", { className: "ct-warn", title: `${t("Parts outside the frame are cut off. Ask the agent to keep these poses inside it, or make the frame larger.")}\n${rows.join("\n")}` }, icon("warn", 13), t("{n} frames go past the frame edge", { n }));
-}
-
-// Switching stages (keys 1–3, voxel tools) opens that stage's node
+// Switching stages (keys 1–3) opens that stage's node
 export function setStage(d, s) {
 	d.stage = s;
 	d.follow = false;
@@ -350,11 +321,8 @@ export function canvasArea(d) {
 // so one zoom value does not suit both. zoom 0 = fit to the board
 export const stageView = (d) => ((d.view.byStage ??= {})[d.stage] ??= { zoom: 0, pan: { x: 0, y: 0 } });
 
-// Image candidates zoom relative to source pixels (1 = 100%); sprite boards use screen px per pixel.
-// The voxel stage zooms its 3D view (the viewer keeps that zoom)
+// Image candidates zoom relative to source pixels (1 = 100%); the model view and the sprite boards use screen px per pixel
 const ZOOM_STEPS = { image: [0.25, 0.33, 0.5, 0.67, 1, 1.5, 2, 3, 4, 6, 8], other: [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24] };
-// An engine project has no 3D viewer: its model view is a picture that zooms like the sprite boards
-const view3d = (d) => (d.stage === "voxel" && d.model && !isEngine(d) ? d._v3?.viewer : null);
 function nextZoom(d, dir) {
 	const cur = stageView(d).zoom || d._fit || 4;
 	const steps = ZOOM_STEPS[d.stage === "image" ? "image" : "other"];
@@ -365,8 +333,6 @@ function nextZoom(d, dir) {
 // at: screen point. Adjusts the pan so the point under it stays put after zooming
 export function zoomBy(d, dir, at = null) {
 	if (!d) return;
-	const v3 = view3d(d);
-	if (v3) return v3.zoomStep(dir);
 	const sv = stageView(d);
 	const old = sv.zoom || d._fit || 4;
 	sv.zoom = nextZoom(d, dir);
@@ -386,15 +352,13 @@ export function fitView(d) {
 	const sv = stageView(d);
 	sv.zoom = 0;
 	sv.pan = { x: 0, y: 0 };
-	view3d(d)?.fit();
 	renderAll();
 }
 export function showZoom(d) {
 	const z = $(".zoom-val");
 	if (!z) return;
-	const v3 = view3d(d);
-	const zoom = v3 ? v3.zoom : stageView(d).zoom;
-	z.textContent = v3 ? `${Math.round(zoom * 100)}%` : zoom ? `${Math.round(zoom * 100)}%` : `${t("Fit")} ${Math.round((d._fit ?? 1) * 100)}%`;
+	const zoom = stageView(d).zoom;
+	z.textContent = zoom ? `${Math.round(zoom * 100)}%` : `${t("Fit")} ${Math.round((d._fit ?? 1) * 100)}%`;
 }
 
 // Draw once the board size is known
@@ -425,15 +389,9 @@ export function pinsFor(d, match, place) {
 			return h("span", { className: `pin${faded ? " faded" : ""}`, style: `left:${x}px;top:${y}px`, title: m.label }, String(i + 1));
 		});
 }
-// Tools toggle on and off. With none on, clicking does nothing and dragging rotates the 3D view
+// The mark tool toggles on and off. With it off, clicking the canvas does nothing
 export function toggleTool(k) {
-	// Engine models are edited in the studio, not cell by cell
-	if (VOX_TOOLS.includes(k) && isEngine(doc())) return;
 	S.tool = S.tool === k ? null : k;
-	// Paint color and undo live in the inspector
-	if (VOX_TOOLS.includes(S.tool)) S.leftTab = "inspect";
-	const cd = doc();
-	if (cd?.model && VOX_TOOLS.includes(S.tool) && cd.stage !== "voxel") return setStage(cd, "voxel");
 	renderAll();
 }
 export function addMark(d, m) {
@@ -447,23 +405,22 @@ export function addMark(d, m) {
 
 export function spriteBox(d, v, scale, dir, label) {
 	const cv = h("canvas", { className: "sprite-cv", "aria-label": t("{anim} · {dir} direction", { anim: animLabel(d, d.view.anim), dir: t(DIR_NAME[dir]) }) });
-	// While render settings are changed, show the preview sheet; with game lighting on, the image lit by the normal map
-	const first = v.raw ? v : shownSheet(d, v);
-	const m = first.meta;
+	// With the game-light preview on, the frame is the unshaded color lit by the normal map
+	const sh = shownSheet(d, v);
+	const m = sh.meta;
 	const draw = () => {
-		const sh = v.raw ? v : shownSheet(d, v);
-		const tag = tagFor(sh.meta, d.view.anim, dir);
+		const tag = tagFor(m, d.view.anim, dir);
 		const n = tag ? tag.to - tag.from + 1 : 1;
-		paintFrame(cv, sh, tag ? tag.from + (((d.view.frame % n) + n) % n) : 0, scale, shadingOf(d) === "live" ? d.view.glight : null);
+		paintFrame(cv, sh, tag ? tag.from + (((d.view.frame % n) + n) % n) : 0, scale, gameLight(d));
 	};
 	draw();
 	drawers.push({ tick: draw });
 	const len = animLen(v.src, d.view.anim);
 	const wrap = h(
 		"div",
-		{ className: `sprite-wrap${m.cell ? " fixed" : ""}`, title: t("One frame: {w}×{h}px", { w: m.w, h: m.h }), style: `width:${m.w * scale}px;height:${m.h * scale}px` },
+		{ className: "sprite-wrap", title: t("One frame: {w}×{h}px", { w: m.w, h: m.h }), style: `width:${m.w * scale}px;height:${m.h * scale}px` },
 		cv,
-		shadingOf(d) === "live" && !v.raw && first.maps ? lightHandle(d, scale) : null,
+		gameLight(d) && sh.maps ? lightHandle(d, scale) : null,
 		...pinsFor(
 			d,
 			(k) => k.kind === "sprite" && k.ver === v.n && k.anim === d.view.anim && k.dir === dir,
@@ -509,14 +466,13 @@ function animBar(d, v) {
 	if (anims.length && !anims.includes(d.view.anim)) d.view.anim = anims[0];
 	const counter = h("span", { className: "v3-frame" });
 	// Frame strip: frames of the current anim and direction (the chosen one when all 8 show); click to stop on that frame
-	const sh = v.raw ? v : shownSheet(d, v);
+	const sh = shownSheet(d, v);
 	const tag = tagFor(sh.meta, d.view.anim, d.view.dir) ?? sh.meta.tags.find((x) => x.name.startsWith(`${d.view.anim}_`));
-	// Preview sheets only have the first frame, so use its duration
-	const len = sh.preview && tag ? tag.to - tag.from + 1 : animLen(v.src, d.view.anim);
+	const len = animLen(v.src, d.view.anim);
 	const cells = tag
 		? Array.from({ length: tag.to - tag.from + 1 }, (_, i) => {
 				const cv = h("canvas", {});
-				paintFrame(cv, sh, tag.from + i, 1, shadingOf(d) === "live" ? d.view.glight : null);
+				paintFrame(cv, sh, tag.from + i, 1, gameLight(d));
 				return h("button", { type: "button", className: "frame-cell", title: t("Frame {n}", { n: i + 1 }), "aria-label": t("Frame {n}", { n: i + 1 }), onclick: () => ((d.view.frame = i), (d.view.playing = false), renderAll()) }, cv, h("span", {}, String(i + 1)));
 			})
 		: [];
@@ -615,14 +571,10 @@ export function imageStage(d, box, r) {
 	put(box, frame);
 }
 
+// The model: the rest pose drawn by the engine at the board's height, view angle and palette, turned in steps of 45°.
+// The asset itself is edited in the studio
 export function voxelStage(d, box, r) {
 	if (!d.model) return put(box, placeholder(d.job ? "" : t("No 3D model yet."), !!d.job));
-	return isEngine(d) ? engineStage(d, box, r) : voxel3d(d, box, r);
-}
-
-// Engine model: the rest pose drawn by the engine at the board's height, view angle and palette, turned in steps of 45°.
-// The asset itself is edited in the studio
-function engineStage(d, box, r) {
 	const stage = $("#stage");
 	$(".eng-bar", stage)?.remove();
 	const turn = (((d.view.turn ?? 0) % 8) + 8) % 8;
@@ -659,211 +611,13 @@ function engineStage(d, box, r) {
 }
 
 
-// Model: center is the 3D cube (drag to rotate · wheel to zoom, view only); the corner shows the sprite drawn at the current angle and view
-export function voxel3d(d, box, r) {
-	let V = d._v3;
-	if (!V) {
-		const cv = h("canvas", { className: "v3-cv", "aria-label": t("3D model view") });
-		const prev = h("canvas", { className: "v3-prev-cv" });
-		const prevLabel = h("span", {});
-		const pins = h("div", { className: "v3-pins" });
-		const wrap = h("div", { className: "v3-wrap" }, cv, pins);
-		// Preview and hints attach to the frame so they stay put when panning with the hand tool
-		const bar = h("div", { className: "v3-play", role: "toolbar", "aria-label": t("Animation playback") });
-		const hint = h("div", { className: "v3-hint" });
-		const hud = h("div", { className: "v3-hud" }, h("div", { className: "v3-prev" }, prev, prevLabel), bar, hint);
-		V = d._v3 = { wrap, hud, bar, hint, cv, prev, prevLabel, pins, model: null, prevKey: null, anim: null, playing: false, f: 0, timer: 0, sheet: null };
-		V.viewer = createViewer(cv, { yaw: d.view.yaw ?? 0, pitch: d.view.pitch ?? Math.max(15, d.elev), canDrag: () => !S.space, onView: (y, p) => ((d.view.yaw = y), (d.view.pitch = p), v3Overlay(d)), onResize: () => doc() === d && v3Overlay(d), onZoom: () => doc() === d && (showZoom(d), v3Overlay(d)) });
-		let down = null;
-		cv.addEventListener("pointerdown", (e) => (down = e.button === 0 && !S.space ? { x: e.clientX, y: e.clientY } : null));
-		// Voxel tools: outline the cell under the mouse (for add, where it would attach)
-		const hover = (e) => {
-			const cur = doc();
-			if (!cur || !voxEditing(cur) || cur.job || e.buttons) return V.viewer.highlight(null);
-			const hit = V.viewer.pick(e.clientX, e.clientY);
-			if (!hit) return V.viewer.highlight(null);
-			const add = S.tool === "add";
-			V.viewer.highlight(hit.part, add ? hit.voxel.map((v, a) => v + hit.face[a]) : hit.voxel, S.tool === "erase" ? [1, 0.35, 0.35] : [1, 1, 1]);
-		};
-		V.hover = hover;
-		cv.addEventListener("pointermove", hover);
-		cv.addEventListener("pointerleave", () => V.viewer.highlight(null));
-		cv.addEventListener("pointerup", (e) => {
-			const g = down;
-			down = null;
-			if (!g || Math.hypot(e.clientX - g.x, e.clientY - g.y) > 4) return;
-			const cur = doc();
-			if (cur && voxEditing(cur)) {
-				const hit = V.viewer.pick(e.clientX, e.clientY);
-				if (!hit) return;
-				// Alt + click = pick that cell's color (tool stays)
-				if (e.altKey) return ((cur.voxColor = hit.color), renderAll());
-				editVoxel(cur, S.tool, hit);
-				V.lastPointer = e;
-				return;
-			}
-			if (S.tool !== "mark") return;
-			const hit = V.viewer.pick(e.clientX, e.clientY);
-			if (!hit) return toast(t("Click on the model to add a mark."));
-			if (!hit.voxel) {
-				const [x, y, z] = hit.point;
-				return addMark(d, { kind: "voxel", part: hit.part, point: hit.point, world: hit.world, label: t("Mesh · part {part} · point ({x}, {y}, {z}) · color {color}", { part: hit.part, x, y, z, color: hit.color }) });
-			}
-			const [x, y, z] = hit.voxel;
-			addMark(d, { kind: "voxel", part: hit.part, voxel: hit.voxel, world: hit.world, label: t("Voxel · part {part} · cell ({x}, {y}, {z}) · color {color}", { part: hit.part, x, y, z, color: hit.color }) });
-		});
-	}
-	if (V.model !== d.model) {
-		const keep = !!V.model && d._voxKeep === d.model;
-		V.model = d.model;
-		V.prevKey = null;
-		V.viewer.setModel(d.model, {}, keep);
-		if (keep && V.lastPointer) V.hover(V.lastPointer);
-		if (V.anim && !d.model.anims[V.anim]) ((V.anim = null), (V.playing = false));
-		V.f = 0;
-		if (V.anim) V.viewer.setPose(d.model.anims[V.anim].frames[0]);
-		v3Bar(d);
-	}
-	// Frame-size guide: what stays inside the fixed frame in every output direction
-	const gKey = d.cell ? JSON.stringify([d.cell, d.angles, d.elev, d.height]) : null;
-	if (V.guideKey !== gKey || V.guideModel !== d.model) {
-		V.guideKey = gKey;
-		V.guideModel = d.model;
-		V.viewer.setGuide(d.cell ? cellGuide(d.model, { angles: d.angles, elev: d.elev, height: d.height, cell: d.cell }) : null);
-	}
-	V.wrap.style.width = `${Math.max(200, r.width - 40)}px`;
-	V.wrap.style.height = `${Math.max(200, r.height - 40)}px`;
-	put(box, V.wrap);
-	const stage = $("#stage");
-	if (stage && V.hud.parentNode !== stage) stage.append(V.hud);
-	v3Overlay(d);
-	v3Edit(d);
-	if (V.playing && !V.timer) v3Tick(d);
-}
-// Picking a voxel tool changes the hint and cursor (paint color and undo are in the inspector)
-function v3Edit(d) {
-	const V = d._v3,
-		on = voxEditing(d);
-	const name = on && voxTools().find(([k]) => k === S.tool)[2];
-	V.hint.textContent = on ? t("Click = {tool} · Alt-click = pick color · drag to rotate · wheel to zoom · Space-drag to pan", { tool: name }) : t("Drag to rotate · wheel to zoom · Space or middle button drag to pan · double-click to reset");
-	V.cv.classList.toggle("editing", on);
-	if (!on) V.viewer.highlight(null);
-}
-function v3Stop(V) {
-	clearTimeout(V.timer);
-	V.timer = 0;
-}
-function v3Bar(d) {
-	const V = d._v3, names = Object.keys(d.model.anims);
-	const pick = (a) => {
-		v3Stop(V);
-		V.anim = a;
-		V.f = 0;
-		V.playing = !!a;
-		V.viewer.setPose(a ? d.model.anims[a].frames[0] : {});
-		v3Bar(d);
-		v3Overlay(d);
-		if (V.playing) v3Tick(d);
-	};
-	const toggle = () => {
-		V.playing = !V.playing;
-		if (V.playing) v3Tick(d);
-		else v3Stop(V);
-		v3Bar(d);
-	};
-	const btn = (label, on, onclick, extra = {}) => h("button", { type: "button", className: `v3-btn${on ? " on" : ""}`, "aria-pressed": on == null ? null : String(on), onclick, ...extra }, label);
-	const A = V.anim && d.model.anims[V.anim];
-	if (!names.length) return put(V.bar, h("span", { className: "v3-frame" }, t("No animations")));
-	put(
-		V.bar,
-		btn(t("Rest pose"), !V.anim, () => pick(null)),
-		names.map((a) => btn(animLabel(d, a), V.anim === a, () => pick(a))),
-		// Keep the play button's slot even at rest so the centered bar doesn't shift when picking an anim
-		h("span", { className: "v3-sep" }),
-		btn(V.playing && A ? t("Pause") : t("Play"), null, toggle, { disabled: !A }),
-		btn("◀", null, () => v3Step(d, -1), { "aria-label": t("Previous frame"), disabled: !A }),
-		h("span", { className: "v3-frame" }, A ? `${V.f + 1} / ${A.frames.length}` : "– / –"),
-		btn("▶", null, () => v3Step(d, 1), { "aria-label": t("Next frame"), disabled: !A }),
-	);
-}
-function v3Step(d, k) {
-	const V = d._v3, A = d.model.anims[V.anim];
-	v3Stop(V);
-	V.playing = false;
-	V.f = (V.f + k + A.frames.length) % A.frames.length;
-	V.viewer.setPose(A.frames[V.f]);
-	v3Bar(d);
-	v3Overlay(d);
-}
-function v3Tick(d) {
-	const V = d._v3;
-	v3Stop(V);
-	const A = V.anim && d.model.anims[V.anim];
-	// Stop when off screen (resumes when redrawn)
-	if (!A || !V.playing || !V.wrap.isConnected) return;
-	V.viewer.setPose(A.frames[V.f]);
-	v3Overlay(d);
-	const span = V.bar.querySelector(".v3-frame");
-	if (span) span.textContent = `${V.f + 1} / ${A.frames.length}`;
-	V.timer = setTimeout(() => ((V.f = (V.f + 1) % A.frames.length), v3Tick(d)), 1000 / A.fps);
-}
-export function v3Overlay(d) {
-	const V = d._v3;
-	if (!V) return;
-	const yaw = Math.round(V.viewer.yaw),
-		elev = Math.round(V.viewer.pitch);
-	const key = `${yaw}:${elev}:${d.height}:${d.palette?.colors?.join()}:${V.anim}:${renderKey(d)}:${JSON.stringify(d.cell ?? null)}`;
-	if (V.anim) {
-		// Anims draw all frames in one frame box: foot position and body drop show in the preview too
-		if (V.prevKey !== key) {
-			V.prevKey = key;
-			V.sheet = renderSheet(d.model, { angles: [yaw], elev, height: d.height, anims: [V.anim], palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d), cell: d.cell ?? null });
-			V.prevLabel.textContent = `${t("Sprite · {anim} · {yaw}° · view angle {elev}°", { anim: animLabel(d, V.anim), yaw, elev })}${elev === d.elev ? "" : ` ${t("(set to {elev}°)", { elev: d.elev })}`}`;
-		}
-		const sh = V.sheet,
-			w = sh.meta.w,
-			fh = sh.meta.h,
-			f = Math.min(sh.meta.frames - 1, V.f);
-		const k = Math.max(1, Math.floor(160 / Math.max(w, fh)));
-		if (V.prev.width !== w * k || V.prev.height !== fh * k) ((V.prev.width = w * k), (V.prev.height = fh * k));
-		const c = Object.assign(document.createElement("canvas"), { width: sh.width, height: sh.height });
-		c.getContext("2d").putImageData(new ImageData(sh.data, sh.width, sh.height), 0, 0);
-		const ctx = V.prev.getContext("2d");
-		ctx.imageSmoothingEnabled = false;
-		ctx.clearRect(0, 0, V.prev.width, V.prev.height);
-		ctx.drawImage(c, f * w, 0, w, fh, 0, 0, w * k, fh * k);
-	} else if (V.prevKey !== key) {
-		const im = renderVoxel(d.model, { angle: yaw, elev, scale: Math.max(0.1, d.height / restH(d)), palette: d.palette?.colors ?? null, outline: outlineColor(d), style: styleOf(d), lightDir: lightOf(d) });
-		V.prevKey = key; // after drawing, so a failed drawing is tried again
-		const k = Math.max(1, Math.floor(160 / Math.max(im.w, im.h)));
-		V.prev.width = im.w * k;
-		V.prev.height = im.h * k;
-		const c = Object.assign(document.createElement("canvas"), { width: im.w, height: im.h });
-		c.getContext("2d").putImageData(new ImageData(im.data, im.w, im.h), 0, 0);
-		const ctx = V.prev.getContext("2d");
-		ctx.imageSmoothingEnabled = false;
-		ctx.drawImage(c, 0, 0, V.prev.width, V.prev.height);
-		V.prevLabel.textContent = `${t("Sprite · {yaw}° · view angle {elev}°", { yaw, elev })}${elev === d.elev ? "" : ` ${t("(set to {elev}°)", { elev: d.elev })}`}`;
-	}
-	V.pins.replaceChildren(
-		...pinsFor(
-			d,
-			(k) => k.kind === "voxel" && k.world,
-			(k) => V.viewer.project(k.world) ?? [-99, -99],
-		),
-	);
-}
-export const restH = (d) => restHeight(d.model);
-
 // Canvas input: wheel (with Ctrl · Cmd · Alt) = zoom at cursor; middle button · Space + drag · hand tool = pan; zoom tool = click to zoom (Alt zooms out)
-const STAGE_UI = ".anim-bar, .v3-hud, .eng-bar, .view-hud";
+const STAGE_UI = ".anim-bar, .eng-bar, .view-hud";
 let wheelAcc = 0;
 export function bindStage(d, stage) {
-	const is3d = () => d.stage === "voxel" && !!d.model && !isEngine(d);
 	stage.onwheel = (e) => {
 		if (e.target.closest(STAGE_UI)) return;
 		e.preventDefault();
-		if (is3d()) return; // the 3D view zooms its own canvas
 		// Trackpads and hi-res wheels send many small deltas: accumulate them into one step
 		wheelAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
 		if (Math.abs(wheelAcc) < 50) return;
@@ -1004,22 +758,6 @@ export function setLeftTab(k) {
 	localStorage.setItem("zoetropixel-left-tab", k);
 	renderAll();
 }
-// Voxel editing (one inspector section, mounted by React)
-export function voxInspector(d) {
-	const cur = voxColor(d).toLowerCase();
-	return h(
-		"div",
-		{ className: "rp" },
-		h("h3", {}, t("Paint color")),
-		h("div", { className: "insp-cur" }, h("span", { className: "v3-edit-cur", style: `background:${cur}` }), h("code", {}, cur)),
-		h(
-			"div",
-			{ className: "insp-swatches", role: "radiogroup", "aria-label": t("Paint color") },
-			...voxColors(d).map((c) => h("button", { type: "button", role: "radio", className: `v3-sw${c.toLowerCase() === cur ? " on" : ""}`, "aria-checked": String(c.toLowerCase() === cur), "aria-label": c, title: c, style: `background:${c}`, onclick: () => ((d.voxColor = c), renderAll()) })),
-		),
-		h("div", { className: "rp-actions" }, h("button", { type: "button", disabled: !canUndoVox(d) || !!d.job, title: `${t("Undo voxel edit")} (${MOD}Z)`, onclick: () => undoVoxel(d) }, t("Undo"))),
-	);
-}
 export function expRow({ name, brief, src, info, path, doc: d, onclick: pick }) {
 	const onclick = () => (closeExplorer(), pick());
 	const active = d && d.id === S.active;
@@ -1152,7 +890,8 @@ export function versionsPanel(d) {
 							h(
 								"div",
 								{ className: "ver-actions" },
-								v.n !== d.current ? h("button", { type: "button", className: "small ghost", title: t("Set v{n} as the current version", { n: v.n }), onclick: () => restore(d, v.n) }, icon("undo", 13), t("Undo")) : null,
+								// A version made with an earlier 3D method has no asset to go back to: it can be viewed, not set as current
+								v.n !== d.current && hasSnapshot(d, v.n) ? h("button", { type: "button", className: "small ghost", title: t("Set v{n} as the current version", { n: v.n }), onclick: () => restore(d, v.n) }, icon("undo", 13), t("Undo")) : null,
 								h("button", { type: "button", className: "icon small ghost", title: t("Rename"), "aria-label": t("Rename v{n}", { n: v.n }), disabled: !!d.job, onclick: () => editVersionName(d, v.n) }, icon("pencil", 13)),
 								h("button", { type: "button", className: "icon small ghost ver-del", title: t("Delete"), "aria-label": t("Delete v{n}", { n: v.n }), disabled: !!d.job, onclick: () => deleteVersion(d, v.n) }, icon("trash", 13)),
 							),
@@ -1198,28 +937,26 @@ async function deleteVersion(d, n) {
 	touch(d);
 	renderAll();
 }
+// Version n again as the project's current state: its asset and its sheet settings.
+// A version made with an earlier 3D method has no record in Rust: it is only shown
 export function restore(d, n) {
-	// An engine project: the asset and the sheet settings of that version become the project's again
-	if (isEngine(d) && !d._restored) {
-		if (d.job) return toast(t("Versions cannot be restored while a job is running."));
-		return engineRestore(d, n).then(
-			() => {
-				d._restored = true;
-				try {
-					restore(d, n);
-				} finally {
-					d._restored = false;
-				}
-			},
-			(err) => toast(t("Could not restore v{n}: {err}", { n, err: err.message ?? err })),
-		);
+	if (!hasSnapshot(d, n)) {
+		d.viewing = n === d.current ? null : n;
+		d.stage = "anim";
+		return renderAll();
 	}
-	d.current = n;
-	d.viewing = null;
-	say(d, { who: "user", text: t("Restore version v{n}.", { n }), version: n, auto: true });
-	touch(d);
-	renderAll();
-	toast(t("Set v{n} as the current version. The next feedback continues from v{n}.", { n }));
+	if (d.job) return toast(t("Versions cannot be restored while a job is running."));
+	return engineRestore(d, n).then(
+		() => {
+			d.current = n;
+			d.viewing = null;
+			say(d, { who: "user", text: t("Restore version v{n}.", { n }), version: n, auto: true });
+			touch(d);
+			renderAll();
+			toast(t("Set v{n} as the current version. The next feedback continues from v{n}.", { n }));
+		},
+		(err) => toast(t("Could not restore v{n}: {err}", { n, err: err.message ?? err })),
+	);
 }
 
 // The chat is drawn with assistant-ui (React): built from chat-src/ into chat/chat.js

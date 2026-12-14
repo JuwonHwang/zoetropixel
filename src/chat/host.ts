@@ -2,8 +2,8 @@
 export type Mark = { label: string };
 export type Step = { t: number; label: string };
 export type Stage = "image" | "voxel" | "anim";
-export type RedoKind = "refit" | "sprite" | "cands";
-export type PipeStep = "anim" | "frames" | "view" | "dirs" | "cell" | "render" | "shade";
+export type RedoKind = "sprite" | "cands";
+export type PipeStep = "anim" | "frames" | "view" | "dirs" | "cell";
 export type PanelKind = "setup" | "palette" | "view" | "size" | "cands" | "voxel" | "sprite" | "anim" | "export";
 export type Dir = "s" | "sw" | "w" | "nw" | "n" | "ne" | "e" | "se";
 export type Entry = {
@@ -27,8 +27,7 @@ export type PaletteDraft = { name: string; colors: string[] };
 // One finding of the engine's check of a model or a clip
 export type Diag = { level: "error" | "warning"; code: string; section: string; message: string };
 export type CheckState = "checked" | "edited" | "missing";
-export type Method = "engine" | "voxel" | "mesh";
-export type PlanKey = "palette" | "elev" | "height" | "method" | "angles" | "anims";
+export type PlanKey = "palette" | "elev" | "height" | "angles" | "anims";
 export type DocVM = {
 	created: boolean;
 	// Selected node of the pipeline board: prompt · style · cands · model · anim:<id> · anims (add a motion) · sheet
@@ -44,7 +43,7 @@ export type DocVM = {
 	promptAction: "plan" | "cands" | null; // what the prompt's main button does now
 	has3d: boolean;
 	engine: { agent: string; image: string; agentDefault: string; imageDefault: string; agentOverride: string | null; imageOverride: string | null; agents: Record<string, string>; images: Record<string, string> };
-	phase: "pick" | "voxel" | "sprite" | null;
+	phase: "pick" | "sprite" | null;
 	elev: number;
 	viewPreset: "side" | "quarter" | "top" | "custom";
 	sideTurn: number | null; // side preset: the left/right pair the directions match (null: other directions)
@@ -53,13 +52,7 @@ export type DocVM = {
 	suggest: number | null;
 	angles: number[];
 	height: number;
-	// Fixed frame size, or null = auto (fits the poses). frameSize: the current version's frame
-	cell: { w: number; h: number } | null;
-	frameSize: { w: number; h: number } | null;
-	// 3D method: the engine's asset (shapes on bones), a model made of cells, or one made of shapes
-	method: Method;
-	isEngine: boolean;
-	// Engine projects: the state and the check findings of the model and of each clip, and what is not handed to the engine yet
+	// The state and the check findings of the model and of each clip, and what is not handed to the engine yet
 	eng: null | { model: CheckState; modelReport: Diag[]; clips: Record<string, { state: CheckState; sec: number; loop: boolean; report: Diag[] }>; pending: { asset: boolean; settings: boolean } };
 	// Requested loop setting per motion (null or absent: the agent decides)
 	loops: Record<string, boolean | null>;
@@ -68,23 +61,18 @@ export type DocVM = {
 	animNames: Record<string, string>;
 	animDescs: Record<string, string>;
 	frames: { fps: number | null; per: Record<string, { sec?: number; fps?: number }>; base: Record<string, { frames: number; fps: number }> };
-	dirNames: Record<Dir, string>;
 	stage: Stage;
 	jobStage: Stage | null;
 	cands: { i: number; url: string }[];
 	generating: boolean;
 	candSlots: number[];
-	refit: boolean;
 	redo: RedoKind[];
-	pipe: { steps: Record<PipeStep, boolean>; other: boolean; pending: boolean; next: number; shading: "none" | "baked" | "live"; missing: string[]; inModel: string[] };
-	renderer: string;
-	rendererName: string;
+	pipe: { steps: Record<PipeStep, boolean>; other: boolean; pending: boolean; next: number; missing: string[]; inModel: string[] };
 	reached: PanelKind[];
 	concept: number | null;
 	sel: number | null;
 	why: string;
 	voxel: boolean;
-	turn: Dir;
 	versions: { n: number; note: string }[];
 	current: number | null;
 	shown: { n: number; src: string; len: number; ms: number; anims: string[] } | null;
@@ -120,7 +108,7 @@ export type Host = {
 	setDraft(text: string): void;
 	showHistory(): void;
 	// Tool panels
-	set(key: "style" | "elev" | "height" | "dirs" | "angles" | "cell" | "method", value: string | number | number[] | { w: number; h: number } | null): void;
+	set(key: "style" | "elev" | "height" | "dirs" | "angles", value: string | number | number[] | null): void;
 	setStill(): void;
 	pipeRun(): void;
 	pipeRevert(): void;
@@ -147,11 +135,8 @@ export type Host = {
 	addOwnImage(): void;
 	addRefs(): void;
 	removeRef(key: string): void;
-	approveVoxel(): void;
 	redo(what: RedoKind): void;
 	openExport(): void;
-	inspectorPart(part: "renderer" | "shading" | "voxedit"): HTMLElement;
-	setTurn(dir: Dir): void;
 	exSet(key: "fmt" | "ver" | "dirs" | "name" | "engine" | "albedo" | "normal", value: string | number | boolean): void;
 	exToggleAnim(anim: string): void;
 	exPickDir(): void;
@@ -167,4 +152,4 @@ export type Host = {
 	parseHex(text: string): string[];
 	exportPalette(p: PaletteDraft): void;
 };
-export const STAGE_NAME: Record<Stage, string> = { image: "Image", voxel: "Voxel", anim: "Animation" };
+export const STAGE_NAME: Record<Stage, string> = { image: "Image", voxel: "3D model", anim: "Animation" };

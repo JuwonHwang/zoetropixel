@@ -281,7 +281,7 @@ fn save_reopen_and_export_keep_the_edit() {
     let text = zpx::compose(&board, Some(&e)).unwrap();
     // the file is self-contained: opening the text from any path gives the same project
     let x = zpx::parse(&text, "/elsewhere/frog.zpx").unwrap();
-    assert_eq!(x["version"], 5);
+    assert_eq!(x["version"], 6);
     let mut again = zpx::engine(&x).unwrap().unwrap();
     assert_eq!(again.asset, e.asset);
     assert_eq!(again.versions, e.versions);
@@ -311,25 +311,60 @@ fn save_reopen_and_export_keep_the_edit() {
 }
 
 #[test]
-fn older_project_files_open_unchanged() {
-    // a voxel project of format 4, and one from before the method field
-    let v4 = json!({ "format": "zoetropixel", "version": 4, "doc": { "method": "mesh", "modelSrc": "export default function build(k) {}", "versions": [{ "n": 1, "src": "w:v1" }], "current": 1 }, "assets": { "w:v1": { "url": "data:x", "meta": { "w": 8, "h": 8, "frames": 1 } } } });
-    let x = zpx::parse(&v4.to_string(), "a.zpx").unwrap();
-    assert_eq!(x["version"], 5);
-    assert_eq!(x["doc"], v4["doc"]);
-    assert_eq!(x["assets"], v4["assets"]);
-    assert!(zpx::engine(&x).unwrap().is_none());
+fn older_project_files_become_engine_projects() {
+    // a mesh project of format 5: it becomes an engine project that stands before the model step
+    let v5 = json!({ "format": "zoetropixel", "version": 5, "savedAt": 7, "doc": {
+        "method": "mesh", "modelSrc": "export default function build(k) {}", "model": { "parts": [] }, "fitHeight": 32, "fitCells": 64, "cell": { "w": 40, "h": 40 }, "renderer": "app", "renderOpt": {}, "light": [0, 0, 1],
+        "voxel": true, "phase": "sprite", "agentSession": "s1", "src": { "method": "plan", "height": "user" },
+        "prompt": "a slime", "style": "pixel", "height": 32, "elev": 30, "angles": [0, 90], "anims": ["walk"], "frames": { "fps": 8, "per": {} }, "palette": { "id": "p", "colors": ["#000000"] },
+        "cands": [0, 1, 2], "concept": 1, "mine": [2], "verSeq": 3, "versions": [{ "n": 1, "src": "w:v1" }, { "n": 3, "src": "w:v3" }], "current": 3 },
+        "assets": { "w:v1": { "url": "data:x", "meta": { "w": 8, "h": 8, "frames": 1 } }, "w:v3": { "url": "data:y", "meta": { "w": 8, "h": 8, "frames": 1 } } } });
+    let x = zpx::parse(&v5.to_string(), "a.zpx").unwrap();
+    assert_eq!(x["version"], 6);
+    let d = &x["doc"];
+    assert_eq!(d["method"], "engine");
+    for k in ["modelSrc", "model", "fitHeight", "fitCells", "cell", "renderer", "renderOpt", "light", "agentSession"] {
+        assert!(d.get(k).is_none(), "{k} is dropped");
+    }
+    assert!(d["src"].get("method").is_none());
+    assert_eq!(d["src"]["height"], "user");
+    assert_eq!(d["voxel"], false);
+    assert_eq!(d["phase"], "pick");
+    assert_eq!(d["candSel"], 1, "the chosen candidate is selected for Start");
+    assert_eq!(d["plan"], json!({ "at": 7, "quotes": [] }));
+    // what the user made stays
+    for k in ["prompt", "style", "height", "elev", "angles", "anims", "frames", "palette", "cands", "concept", "mine", "versions", "current"] {
+        assert_eq!(d[k], v5["doc"][k], "{k} is kept");
+    }
+    assert_eq!(x["assets"], v5["assets"]);
+    // the engine section has no asset and no versions; the next version is numbered after the kept ones
+    let mut e = zpx::engine(&x).unwrap().unwrap();
+    assert!(e.asset.is_none() && e.versions.is_empty());
+    assert_eq!(e.ver_seq, 3);
+    let (rev, s) = (e.rev, e.settings.clone());
+    let v = e.add_version(rev, &json!({}), &s, vec![], "", 0, "w").unwrap();
+    assert_eq!((v.n, v.sheet.as_str()), (4, "w:v4"));
+    // a file from before the method field, with no candidates
     let v1 = json!({ "format": "zoetropixel", "doc": { "modelSrc": "x" } });
-    assert_eq!(zpx::parse(&v1.to_string(), "b.zpx").unwrap()["doc"]["method"], "voxel");
-    // saving a voxel project adds no engine section
-    let out: Value = serde_json::from_str(&zpx::compose(&x.to_string(), None).unwrap()).unwrap();
-    assert!(out.get("engine").is_none());
-    assert_eq!(out["doc"], v4["doc"]);
+    let y = zpx::parse(&v1.to_string(), "b.zpx").unwrap();
+    assert_eq!(y["doc"]["method"], "engine");
+    assert!(y["doc"]["phase"].is_null() && y["doc"]["candSel"].is_null());
+    assert!(y["doc"].get("modelSrc").is_none());
+    // an engine project of format 5 keeps its doc and its engine section
+    let mut e5 = project();
+    e5.ver_seq = 2;
+    let text5 = zpx::compose(&json!({ "doc": { "method": "engine", "voxel": true, "phase": "sprite" } }).to_string(), Some(&e5)).unwrap();
+    let mut old: Value = serde_json::from_str(&text5).unwrap();
+    old["version"] = json!(5);
+    let z = zpx::parse(&old.to_string(), "h.zpx").unwrap();
+    assert_eq!(z["version"], 6);
+    assert_eq!(z["doc"], old["doc"]);
+    assert_eq!(z["engine"], old["engine"]);
     // refused: a newer format, another kind of file, a broken engine section
-    assert!(zpx::parse(&json!({ "format": "zoetropixel", "version": 6, "doc": {} }).to_string(), "c.zpx").unwrap_err().contains("newer"));
+    assert!(zpx::parse(&json!({ "format": "zoetropixel", "version": 7, "doc": {} }).to_string(), "c.zpx").unwrap_err().contains("newer"));
     assert!(zpx::parse("{\"name\":\"slime\"}", "d.zpx").is_err());
     assert!(zpx::parse("not json", "e.zpx").is_err());
-    assert!(zpx::parse(&json!({ "format": "zoetropixel", "version": 5, "doc": {}, "engine": { "versions": 3 } }).to_string(), "f.zpx").is_err());
+    assert!(zpx::parse(&json!({ "format": "zoetropixel", "version": 6, "doc": {}, "engine": { "versions": 3 } }).to_string(), "f.zpx").is_err());
     // a job that was running when the file was written reads as cancelled
     let mut e = project();
     let job = e.start(&Ask::Build).unwrap();

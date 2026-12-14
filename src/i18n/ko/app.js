@@ -1,4 +1,5 @@
 export default {
+	"Image · 3D model · Animation": "그림 · 3D 모델 · 동작",
 	"Menu": "메뉴",
 	"Open files": "열린 파일",
 	"Minimize": "최소화",
@@ -29,7 +30,6 @@ export default {
 	"Compare with previous version": "앞 버전과 비교",
 	"Help": "도움말",
 	"Keyboard shortcuts": "단축키",
-	"Image · Voxel · Animation": "그림 · 복셀 · 동작",
 	"Play · Pause": "재생 · 멈추기",
 	"Previous · Next frame": "앞 · 다음 프레임",
 	"Rotate direction": "방향 돌리기",
@@ -65,7 +65,6 @@ export default {
 	"The agent is working. Send after it finishes.": "에이전트가 작업 중이다. 끝난 뒤 보낸다.",
 	"{path}: Not a project file (.zpx).": "{path}: 작업 파일 (.zpx) 형식이 아니다.",
 	"Could not open: {err}": "열지 못했다: {err}",
-	"Could not rebuild the 3D model: {err}": "3D 모델을 다시 만들지 못했다: {err}",
 	"Untitled {n}": "제목 없음 {n}",
 	"Sprite project file": "스프라이트 작업 파일",
 	"Palette": "팔레트",
