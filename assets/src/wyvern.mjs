@@ -172,20 +172,21 @@ function glide(p) {
 k.clip("glide", { duration: GT, desc: "Banked glide: wings spread, slow roll and yaw, wing tips fluttering, legs tucked", osc: flutter },
 	Array.from({ length: GN }, (_, i) => K((i / GN) * GT, glide(i / GN), "linear")));
 
-// dive: rear up, fold, plunge, flare, then two hard beats back up to the hover position
-const H = hover(0), LOW = { y: -0.6, z: 0.35 };
+// dive (in place: the game carries the sprite down and forward; the root only leans into the plunge).
+// Rear up, fold, plunge, flare, then two hard beats back up to the hover position
+const H = hover(0), LOW = { y: -0.054, z: 0.1 };
 const tight = { flap: -22, fold: 1, sweep: 18, tip: 0 };
 const RT = 1.1, BT = 0.5;
-k.clip("dive", { duration: RT + 2 * BT, loop: false, desc: "Dive attack: rear up, fold the wings, plunge down and forward, flare with the talons out, two hard beats back up. Starts and ends in the first pose of flap",
+k.clip("dive", { duration: RT + 2 * BT, loop: false, desc: "Dive attack: rear up, fold the wings, plunge, flare with the talons out, two hard beats back up. Starts and ends in the first pose of flap",
 	smears: [{ bone: "root", from: 0.58, to: 0.84, span: 0.035, samples: 2 }] }, [
 	K(0, H),
-	K(0.3, { ...H, pitch: -62, y: 0.12, z: -0.04, wing: { flap: 66, tip: 12, sweep: -10, fan: -8 }, neck: [-14, -2, 30], head: 34, jaw: 14, tail: [-22, -16, -8, 0], legs: [10, -60, 30] }, "out"),
-	K(0.4, { ...H, pitch: -66, y: 0.15, z: -0.06, wing: { flap: 70, tip: 16, sweep: -12, fan: -10 }, neck: [-18, -4, 32], head: 38, jaw: 18, tail: [-26, -18, -8, 2], legs: [6, -64, 30] }, "inout"),
-	K(0.53, { pitch: 38, y: 0.12, z: 0.0, wing: tight, neck: [8, 4, -6], head: -4, jaw: 2, tail: [8, 6, 4, 0], legs: [70, -40, 40] }, "in3"),
-	K(0.58, { pitch: 50, y: 0.04, z: 0.06, long: 1.1, wing: tight, neck: [6, 2, -6], head: -6, jaw: 4, tail: [4, 2, 0, 0], legs: [78, -40, 40] }, "linear"),
-	K(0.8, { pitch: 52, y: -0.56, z: 0.3, long: 1.2, wing: { ...tight, flap: -26 }, neck: [4, 0, -6], head: -8, jaw: 10, tail: [2, 0, 0, 0], legs: [80, -40, 40] }, "in"),
-	K(0.87, { pitch: -46, y: -0.68, z: 0.38, long: 0.9, wing: { flap: 18, twist: -28, tip: 28, fan: -10, sweep: -8 }, neck: [30, 22, 10], head: 14, jaw: 36, tail: [22, 16, 10, 6], legs: [-58, 26, -34] }, "out"),
-	K(0.97, { pitch: -56, y: -0.72, z: 0.4, wing: { flap: 50, twist: -10, tip: -14, fan: -4 }, neck: [24, 20, 14], head: 10, jaw: 22, tail: [-4, 4, 12, 18], legs: [-30, 0, -10] }, "out"),
+	K(0.3, { ...H, pitch: -62, y: 0.036, z: -0.012, wing: { flap: 66, tip: 12, sweep: -10, fan: -8 }, neck: [-14, -2, 30], head: 34, jaw: 14, tail: [-22, -16, -8, 0], legs: [10, -60, 30] }, "out"),
+	K(0.4, { ...H, pitch: -66, y: 0.045, z: -0.018, wing: { flap: 70, tip: 16, sweep: -12, fan: -10 }, neck: [-18, -4, 32], head: 38, jaw: 18, tail: [-26, -18, -8, 2], legs: [6, -64, 30] }, "inout"),
+	K(0.53, { pitch: 38, y: 0.036, z: 0.0, wing: tight, neck: [8, 4, -6], head: -4, jaw: 2, tail: [8, 6, 4, 0], legs: [70, -40, 40] }, "in3"),
+	K(0.58, { pitch: 50, y: 0.012, z: 0.018, long: 1.1, wing: tight, neck: [6, 2, -6], head: -6, jaw: 4, tail: [4, 2, 0, 0], legs: [78, -40, 40] }, "linear"),
+	K(0.8, { pitch: 52, y: -0.168, z: 0.09, long: 1.2, wing: { ...tight, flap: -26 }, neck: [4, 0, -6], head: -8, jaw: 10, tail: [2, 0, 0, 0], legs: [80, -40, 40] }, "in"),
+	K(0.87, { pitch: -46, y: -0.204, z: 0.114, long: 0.9, wing: { flap: 18, twist: -28, tip: 28, fan: -10, sweep: -8 }, neck: [30, 22, 10], head: 14, jaw: 36, tail: [22, 16, 10, 6], legs: [-58, 26, -34] }, "out"),
+	K(0.97, { pitch: -56, y: -0.216, z: 0.12, wing: { flap: 50, twist: -10, tip: -14, fan: -4 }, neck: [24, 20, 14], head: 10, jaw: 22, tail: [-4, 4, 12, 18], legs: [-30, 0, -10] }, "out"),
 	...Array.from({ length: 24 }, (_, i) => {
 		const u = i / 24, v = Math.min(1, u * 1.15);
 		return K(RT + u * 2 * BT, hover(u * 2, { y: lerp(LOW.y, 0, ss(v)), z: lerp(LOW.z, 0, ss(v)) }), i ? "linear" : "inout");

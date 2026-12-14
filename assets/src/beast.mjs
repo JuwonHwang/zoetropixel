@@ -230,14 +230,15 @@ k.clip("gallop", { duration: GT, desc: "Rotary gallop in place: hind pair, exten
 		}, "linear");
 	}));
 
-// leap: crouch, launch, arc, landing squash, recovery. Ends LEAP units ahead of the start.
-const LEAP = 0.4;
+// leap, in place: crouch, launch, the poses of the arc, landing squash, recovery. The game carries the sprite along the arc;
+// in the air the body only rises and reaches forward as far as a pose may (4% of the frame)
+const LEAP = 0;
 const lerp = (a, b, u) => a + (b - a) * u;
 const off = (o, f) => Object.fromEntries(Object.entries(f).map(([n, v]) => [n, [v[0] + (o.y ?? 0), v[1] + (o.z ?? 0)]]));
 const land = { fl: [0.12, 0.5 + LEAP], fr: [0.12, 0.5 + LEAP], hl: [0.09, -0.92 + LEAP], hr: [0.09, -0.92 + LEAP] };
 const air = (u) => {
 	// u 0..1 from lift-off to the fore paws touching down
-	const o = { y: 0.34 + 0.85 * 4 * u * (1 - u) - 0.22 * u, z: lerp(0.42, LEAP - 0.1, u), pitch: lerp(-30, 26, Math.pow(u, 0.8)), flex: lerp(-1, 0.3, u * u), long: lerp(1.1, 1.0, u),
+	const o = { y: lerp(0.14, 0.04, u), z: lerp(0.12, -0.04, u), pitch: lerp(-30, 26, Math.pow(u, 0.8)), flex: lerp(-1, 0.3, u * u), long: lerp(1.1, 1.0, u),
 		neck: lerp(14, -18, u), head: lerp(4, -2, u), jaw: lerp(16, 28, u), ears: -35, tail: [lerp(14, -6, u), 4, -18, -26] };
 	// paws relative to the body: fore pair reaches ahead, then down for the ground; hind pair trails straight behind, then gathers
 	const tuck = Math.sin(u * Math.PI), g = u * u;
@@ -248,7 +249,7 @@ const air = (u) => {
 };
 const crouch = { y: -0.3, z: -0.22, pitch: 9, flex: 0.55, neck: -22, head: 8, ears: -30, tail: [-12, -8, 12, 20] };
 const AIR0 = 0.56, AIRT = 0.46, TD = AIR0 + AIRT;
-k.clip("leap", { duration: 1.6, loop: false, desc: `Pounce: crouch, launch, arc, landing squash, recovery. Ends ${LEAP} units ahead of the start (root motion in +z)`,
+k.clip("leap", { duration: 1.6, loop: false, desc: "Pounce in place: crouch, launch, the poses of the arc, landing squash, recovery",
 	bursts: [{ t: 0.55, pos: [0, 0.05, -0.95], n: 7, dir: [0, 1, -1], speed: 1.6, spread: 0.35, gravity: 3, life: 0.3, size: 0.12, material: "dust", seed: 5 },
 		{ t: TD + 0.02, pos: [0, 0.05, 0.6 + LEAP], n: 9, dir: [0, 1, 0.5], speed: 1.7, spread: 0.4, gravity: 3, life: 0.3, size: 0.13, material: "dust", seed: 9 }] }, [
 	K(0, idleBase),

@@ -346,6 +346,14 @@ fn standalone_assets_pass_the_same_check() {
         let a: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/../assets/{name}.zpa.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
         assert!(structure(&a).is_ok(), "{name}");
     }
+    // every clip of every built-in asset stays in place (the game moves the sprite)
+    for name in ["beast", "crustacean", "mech", "slime", "swordsman", "thornbloom", "wisp", "wyvern"] {
+        let a: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/../assets/{name}.zpa.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        let clips: Vec<String> = a["clips"].as_object().unwrap().keys().cloned().collect();
+        let s = RenderSettings { height: 32, angles: vec![0.0], ..Default::default() };
+        let found = check_file(&a, &s, &[]);
+        assert!(found.iter().all(|d| d.code != "clip.move"), "{name}: {:?} {clips:?}", found.iter().filter(|d| d.code == "clip.move").collect::<Vec<_>>());
+    }
     let found = check_file(&fx("frog-full"), &settings(), &["jump".to_string()]);
     assert!(found.iter().all(|d| !d.is_error()), "{found:?}");
     assert!(check_file(&fx("frog-idle"), &settings(), &["jump".to_string()]).iter().any(|d| d.code == "clip.missing"));
