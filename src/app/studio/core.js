@@ -47,6 +47,9 @@ export const ST = {
 	frame: 0,
 	zoom: 0, // 0 = fit
 	pan: [0, 0],
+	modelZoom: 0, // the model view's own zoom and pan (0 = fit)
+	modelPan: [0, 0],
+	mouse: ["select", "orbit", "pan"].includes(P.mouse) ? P.mouse : "select", // what a left drag or click does in the views
 	grid: !!P.grid,
 	bg: P.bg ?? "checker", // checker | dark | light | #rrggbb
 	overlay: P.overlay ?? true, // selection outline and light handles
@@ -85,9 +88,9 @@ let saveTimer = 0;
 export function savePrefs() {
 	clearTimeout(saveTimer);
 	saveTimer = setTimeout(() => {
-		const { cur, ws, chan, layout, sizesShown, sizesTrue, modelCam, speed, grid, bg, overlay, lights, env, exp, panel, sections, tlBones } = ST;
+		const { cur, ws, chan, layout, sizesShown, sizesTrue, modelCam, speed, grid, bg, overlay, lights, env, exp, panel, sections, tlBones, mouse } = ST;
 		try {
-			localStorage.setItem(PREF_KEY, JSON.stringify({ cur, res: ST.style.res, ws, chan, layout, sizesShown, sizesTrue, modelCam: { res: modelCam.res }, speed, grid, bg, overlay, lights, env, exp, panel, sections, tlBones }));
+			localStorage.setItem(PREF_KEY, JSON.stringify({ cur, res: ST.style.res, ws, chan, layout, sizesShown, sizesTrue, modelCam: { res: modelCam.res }, speed, grid, bg, overlay, lights, env, exp, panel, sections, tlBones , mouse}));
 		} catch {}
 	}, 300);
 }
