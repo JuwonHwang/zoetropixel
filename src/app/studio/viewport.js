@@ -4,7 +4,7 @@
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
 import { ST, bus, cur, chan, setChan, CHANNELS, CHANNEL_NAME, SIZES, layoutNow, savePrefs, setStyle, styleNow, styleSource, STYLE_DEFAULT, keepOverrides, edit, CAMERA_KEYS, undo, canUndo } from "./core.js";
-import { aux, auxBusy, sizeSet, modelSet, selectionMask, drawFrame, drawSheet, addDrawer, invalidate, pixelAt, materialAt, shapeAt, setPointer, lightPos, schedule } from "./engine.js";
+import { aux, auxBusy, sizeSet, modelSet, modelCamera, selectionMask, drawFrame, drawSheet, addDrawer, invalidate, pixelAt, materialAt, shapeAt, setPointer, lightPos, schedule } from "./engine.js";
 import { ibtn, icon, seg, select, slider, num, popup, closePopup, contextMenu, row, splitter } from "./widgets.js";
 
 const LAYOUTS = [["single", "single", "One view"], ["split", "split", "Two views"], ["sizes", "sizes", "Compare sizes"], ["maps", "maps", "All maps"], ["sheet", "sheet", "Sprite sheet"]];
@@ -82,7 +82,7 @@ export function paintBar() {
 		seg(ST.style.res, SIZES, (v) => setStyle("res", +v), { cls: "res" }),
 		h("button", { type: "button", className: `zs-ib txt${camOver ? " mod" : ""}`, title: t("Camera: direction, elevation, projection"), onclick: (e) => cameraPopup(e.currentTarget) }, icon("camera", 14), h("span", {}, `${Math.round(styleNow("angle"))}° · ${Math.round(styleNow("elev"))}°`)),
 		h("span", { className: "grow" }),
-		ibtn("eye", t("Selection outline and light handles"), () => ((ST.overlay = !ST.overlay), savePrefs(), paintBar(), build()), { on: ST.overlay }),
+		ibtn("eye", t("Selection outline, light handles and axes"), () => ((ST.overlay = !ST.overlay), savePrefs(), paintBar(), build()), { on: ST.overlay }),
 		ibtn("grid", t("Pixel grid") + " (G)", toggleGrid, { on: ST.grid }),
 		h("button", { type: "button", className: "zs-ib", title: t("Background"), "aria-label": t("Background"), onclick: (e) => bgPopup(e.currentTarget) }, h("i", { className: `zs-bgsw bg-${/^#/.test(ST.bg) ? "custom" : ST.bg}`, style: /^#/.test(ST.bg) ? `background:${ST.bg}` : "" })),
 		h("span", { className: "zs-sep" }),
@@ -95,6 +95,25 @@ export function paintBar() {
 	);
 }
 // share of the width the left view takes in the two-view layout (the model workspace gives the pixel result more)
+// The model view back at fit: no zoom or pan, and it turns about the middle of the skeleton again
+function fitModel(draw = true) {
+	(ST.modelZoom = 0), (ST.modelPan = [0, 0]);
+	if (ST.modelCam.target) delete ST.modelCam.target, modelSet();
+	if (draw) place();
+}
+// The model view's 2D pan becomes part of its center point: the point now at the middle of the pane is what the
+// next rotation turns about (on the plane through the old center point that faces the screen)
+function panToTarget(p) {
+	const [dx, dy] = ST.modelPan;
+	if (!ST.modelZoom || (!dx && !dy)) return;
+	const a = cur();
+	if (!a) return;
+	const cam = modelCamera(a.doc);
+	const res = outOf(p)?.meta.frame ?? ST.modelCam.res ?? 256;
+	const k = cam.size / (res * p.z); // model units per screen pixel
+	ST.modelCam.target = cam.center.map((c, i) => c - cam.right[i] * dx * k + cam.up[i] * dy * k);
+	ST.modelPan = [0, 0];
+}
 const splitShare = () => ST.splitAt[ST.ws] ?? (ST.ws === "model" ? 0.4 : 0.5);
 const mainPane = () => panes.find((p) => p.src !== "model") ?? null;
 const zoomText = (z) => (z < 1 ? `${+z.toFixed(3)}` : `${+z.toFixed(2)}`);
@@ -123,7 +142,7 @@ export function setLayout(k) {
 export function setZoom(z) {
 	ST.zoom = z;
 	ST.pan = [0, 0];
-	if (!z) (ST.modelZoom = 0), (ST.modelPan = [0, 0]);
+	if (!z) fitModel(false);
 	place();
 	paintBar();
 }
@@ -173,9 +192,11 @@ export function build() {
 		const grid = h("i", { className: "zs-grid" });
 		const frame = h("div", { className: "zs-frame" }, cv, ov, grid);
 		const msg = h("div", { className: "zs-pane-msg" });
-		const body = h("div", { className: "zs-pane-body" }, frame, msg);
+		// the model view's axes are drawn at screen resolution over the image, not into the rendered frame
+		const axes = p.src === "model" ? h("canvas", { className: "zs-axes" }) : null;
+		const body = h("div", { className: "zs-pane-body" }, frame, axes, msg);
 		const info = h("span", { className: "inf" });
-		const pane = { ...p, cv, ov, grid, frame, body, msg, info, z: 1, handles: [] };
+		const pane = { ...p, cv, ov, grid, frame, body, msg, info, axes, z: 1, handles: [] };
 		const head = h("div", { className: "zs-pane-head" }, p.label ? h("b", {}, p.label) : null, null, h("span", { className: "grow" }), info,
 			p.src === "model" ? [seg(ST.modelCam.res ?? 256, [128, 256], (v) => ((ST.modelCam.res = +v), savePrefs(), build()), { cls: "res" }), ibtn("reset", t("Back to the sprite camera"), () => ((ST.modelCam = { res: ST.modelCam.res, channel: ST.modelCam.channel }), build()), { disabled: ST.modelCam.angle === undefined && ST.modelCam.elev === undefined })] : null);
 		pane.el = h("div", { className: `zs-pane${p.small ? " small" : ""}`, "data-src": p.src }, head, body);
@@ -243,6 +264,7 @@ export function place() {
 		p.grid.classList.toggle("cells", !!p.sheet);
 		const sm = p.sheet ? outOf(p)?.meta : null;
 		p.info.textContent = sm ? `${ST.clip ?? t("Base pose")} · ${sm.frames} ${t("frames")} · ${zoomText(p.z)}×` : l === "maps" ? "" : `${zoomText(p.z)}×`;
+		if (p.axes) drawAxes(p);
 	});
 	const z = root.querySelector(".zs-zoom");
 	if (z) z.textContent = zoomLabel();
@@ -300,6 +322,7 @@ function wire(p) {
 		const model = p.src === "model";
 		e.preventDefault();
 		b.setPointerCapture(e.pointerId);
+		if (orbit && model) panToTarget(p), place();
 		const start = { x: e.clientX, y: e.clientY, pan: [...(model ? (ST.modelZoom ? ST.modelPan : [0, 0]) : ST.zoom ? ST.pan : [0, 0])], moved: false };
 		const cam0 = p.src === "model" ? { angle: ST.modelCam.angle ?? styleNow("angle"), elev: ST.modelCam.elev ?? styleNow("elev") } : { angle: styleNow("angle"), elev: styleNow("elev") };
 		const move = (ev) => {
@@ -341,7 +364,7 @@ function wire(p) {
 	});
 	b.addEventListener("dblclick", (e) => {
 		if (e.target.closest(".zs-lh")) return;
-		if (p.src === "model") return (ST.modelZoom = 0), (ST.modelPan = [0, 0]), place();
+		if (p.src === "model") return fitModel();
 		setZoom(0);
 	});
 	b.addEventListener("contextmenu", (e) => contextMenu(e, [[t("Fit"), () => setZoom(0), { key: "F" }], [t("Actual size (1×)"), () => setZoom(1)], "-", [t("Pixel grid"), toggleGrid, { checked: ST.grid, key: "G" }], [t("Selection outline and light handles"), () => ((ST.overlay = !ST.overlay), savePrefs(), build()), { checked: ST.overlay }], "-", ...LAYOUTS.map(([k, , name]) => [t(name), () => setLayout(k), { checked: layoutNow() === k }])]));
@@ -436,6 +459,87 @@ function placeHandles(p, now) {
 	}
 }
 
+// ---------- Axes of the model view ----------
+// The model axes through the origin (X red, Y green up, Z blue toward the front) with ticks, the point the view
+// turns about, and a direction marker in the corner. Drawn while overlays are on.
+const AXES = [["X", [1, 0, 0], "#e5534b"], ["Y", [0, 1, 0], "#5cc46a"], ["Z", [0, 0, 1], "#4f8ff7"]];
+const dot3 = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+function drawAxes(p) {
+	const a = cur();
+	const cv = p.axes;
+	const w = p.body.clientWidth, hgt = p.body.clientHeight, dpr = devicePixelRatio || 1;
+	const on = ST.overlay && a && layoutNow() !== "maps";
+	const cam = on ? modelCamera(a.doc) : null;
+	const fw = p.frame.offsetWidth, fl = p.frame.offsetLeft, ft = p.frame.offsetTop;
+	const key = on ? JSON.stringify([w, hgt, dpr, fw, fl, ft, cam.pivot, cam.right, cam.up]) : "off";
+	if (p.axesKey === key) return;
+	p.axesKey = key;
+	if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) (cv.width = Math.round(w * dpr)), (cv.height = Math.round(hgt * dpr));
+	const g = cv.getContext("2d");
+	g.setTransform(dpr, 0, 0, dpr, 0, 0);
+	g.clearRect(0, 0, w, hgt);
+	if (!on || !fw) return;
+	const toScreen = (pt) => { const [fx, fy] = cam.project(pt); return [fl + fx * fw, ft + fy * fw]; };
+	const perUnit = fw / cam.size; // screen pixels per model unit
+	const step = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10].find((s) => s * perUnit >= 24) ?? 10;
+	const len = Math.max(step * 2, Math.ceil((cam.size * 0.45) / step) * step);
+	const fmt = (v) => `${+v.toFixed(2)}`;
+	const mono = "10px ui-monospace, SFMono-Regular, Menlo, monospace", bold = "bold 11px ui-sans-serif, system-ui, sans-serif";
+	g.lineCap = "round";
+	// far axes first
+	const order = [...AXES].sort((x, y) => dot3(x[1], cam.toward) - dot3(y[1], cam.toward));
+	for (const [name, dir, color] of order) {
+		const o = toScreen([0, 0, 0]), e = toScreen(dir.map((v) => v * len)), n = toScreen(dir.map((v) => -v * len));
+		const sx = e[0] - o[0], sy = e[1] - o[1], sl = Math.hypot(sx, sy);
+		g.strokeStyle = color;
+		g.fillStyle = color;
+		g.globalAlpha = 0.35;
+		g.lineWidth = 1;
+		g.setLineDash([3, 3]);
+		g.beginPath(), g.moveTo(o[0], o[1]), g.lineTo(n[0], n[1]), g.stroke();
+		g.setLineDash([]);
+		g.globalAlpha = 0.9;
+		g.lineWidth = 1.5;
+		g.beginPath(), g.moveTo(o[0], o[1]), g.lineTo(e[0], e[1]), g.stroke();
+		if (sl < 6) continue; // the axis points at the viewer: no ticks
+		const nx = -sy / sl, ny = sx / sl; // across the axis on screen
+		const every = (step / len) * sl >= 40 ? 1 : 2;
+		g.font = mono;
+		g.lineWidth = 1;
+		for (let i = 1; i * step <= len + 1e-6; i++) {
+			const q = toScreen(dir.map((v) => v * i * step));
+			const big = i % every === 0, tk = big ? 4 : 2.5;
+			g.beginPath(), g.moveTo(q[0] - nx * tk, q[1] - ny * tk), g.lineTo(q[0] + nx * tk, q[1] + ny * tk), g.stroke();
+			if (big && i * step < len - 1e-6) g.fillText(fmt(i * step), q[0] + nx * 6 + 2, q[1] + ny * 6 + 3);
+		}
+		g.font = bold;
+		g.fillText(`${name} ${fmt(len)}`, e[0] + (sx / sl) * 6 - 4, e[1] + (sy / sl) * 6 + 4);
+	}
+	// the point the view turns about: always the middle of the pane (a pan becomes the new center at the next rotation)
+	const c = [w / 2, hgt / 2];
+	g.globalAlpha = 0.9;
+	g.strokeStyle = "#ffffff";
+	g.lineWidth = 1.5;
+	g.beginPath(), g.arc(c[0], c[1], 5, 0, Math.PI * 2), g.stroke();
+	g.beginPath();
+	for (const [x0, y0, x1, y1] of [[-9, 0, -3, 0], [3, 0, 9, 0], [0, -9, 0, -3], [0, 3, 0, 9]]) g.moveTo(c[0] + x0, c[1] + y0), g.lineTo(c[0] + x1, c[1] + y1);
+	g.stroke();
+	// direction marker in the lower left corner
+	const gx = 30, gy = hgt - 30, gl = 20;
+	g.globalAlpha = 0.6;
+	g.fillStyle = "#000000";
+	g.beginPath(), g.arc(gx, gy, 27, 0, Math.PI * 2), g.fill();
+	g.globalAlpha = 1;
+	g.font = "bold 10px ui-sans-serif, system-ui, sans-serif";
+	for (const [name, dir, color] of order) {
+		const ex = gx + dot3(dir, cam.right) * gl, ey = gy - dot3(dir, cam.up) * gl;
+		g.strokeStyle = color, g.fillStyle = color, g.lineWidth = 2;
+		g.beginPath(), g.moveTo(gx, gy), g.lineTo(ex, ey), g.stroke();
+		g.fillText(name, ex + (ex - gx) * 0.25 - 3, ey + (ey - gy) * 0.25 + 4);
+	}
+	g.globalAlpha = 1;
+}
+
 // ---------- Selection outline (model workspace) ----------
 function drawOutline(p, f) {
 	const g = p.ov.getContext("2d");
@@ -486,6 +590,7 @@ function drawAll(now) {
 			const f = p.src === "model" ? 0 : ST.frame;
 			drawFrame(p.cv, out, f, p.ch(), now);
 			drawOutline(p, f);
+			if (p.axes) drawAxes(p);
 			if (p.handles.length) placeHandles(p, now);
 		}
 		if (p.cv.width !== before) resized = true;

@@ -129,9 +129,9 @@
 .zs-vp[data-mouse="pan"] .zs-pane-body, .zs-vp.space .zs-pane-body { cursor: grab; }
 .zs-vp[data-mouse="orbit"] .zs-pane-body { cursor: move; }
 .zs-pane-body.panning { cursor: grabbing; }
-.zs-pane[data-src="model"] .zs-pane-body { cursor: move; }
 .zs-pane-body.picking { cursor: progress; }
 .zs-frame { position: absolute; }
+.zs-axes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .zs-stage[data-bg="checker"] .zs-frame { background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 0 0 / 16px 16px; }
 .zs-stage[data-bg="dark"] .zs-pane { background: #101114; }
 .zs-stage[data-bg="mid"] .zs-pane { background: #5a5e68; }
