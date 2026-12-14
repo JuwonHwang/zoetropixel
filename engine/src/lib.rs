@@ -2,13 +2,17 @@
 pub mod anim;
 pub mod cli;
 pub mod color;
+pub mod diagnose;
 pub mod export;
 pub mod math;
 pub mod preview;
+pub mod project;
 pub mod relight;
 pub mod render;
 pub mod sdf;
+pub mod sheet;
 pub mod spec;
+pub mod zpx;
 
 use rayon::prelude::*;
 use render::{Ctx, Layers, Stable};

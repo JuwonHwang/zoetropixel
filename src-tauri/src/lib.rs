@@ -1,6 +1,7 @@
 mod capture;
 mod engine;
 mod mcp;
+mod project;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -28,7 +29,7 @@ fn read_text(path: String) -> Result<String, String> {
 }
 
 // Write alongside then swap, so the original survives a failed write
-fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
     let p = Path::new(path);
     if let Some(dir) = p.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -475,6 +476,7 @@ pub fn run() {
         .manage(Procs::default())
         .manage(Opens::default())
         .manage(mcp::Mcp::default())
+        .manage(project::Projects::default())
         .setup(|app| {
             log::info!("{} {} starting", app.package_info().name, app.package_info().version);
             let args: Vec<String> = std::env::args().skip(1).collect();
@@ -505,7 +507,26 @@ pub fn run() {
             engine::engine_render,
             engine::engine_check,
             engine::engine_export,
-            engine::engine_list
+            engine::engine_list,
+            project::project_parse,
+            project::project_open,
+            project::project_close,
+            project::project_save,
+            project::project_get,
+            project::project_asset,
+            project::project_configure,
+            project::project_start,
+            project::project_begin,
+            project::project_submit,
+            project::project_fail,
+            project::project_cancel,
+            project::project_edit,
+            project::project_render,
+            project::project_sheet,
+            project::project_restore,
+            project::project_drop_version,
+            project::project_export,
+            project::project_tool
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the sprite studio app")

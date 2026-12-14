@@ -1,0 +1,478 @@
+{
+ "name": "frog",
+ "desc": "A frog in a yellow raincoat",
+ "view": {
+  "size": 2.6,
+  "pivot": [
+   0.5,
+   0.9
+  ]
+ },
+ "bones": [
+  {
+   "name": "root",
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "tip": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "name": "body",
+   "pos": [
+    0,
+    0.3,
+    0
+   ],
+   "parent": "root",
+   "tip": [
+    0,
+    0.9,
+    0
+   ]
+  },
+  {
+   "name": "head",
+   "pos": [
+    0,
+    0.85,
+    0.02
+   ],
+   "parent": "body",
+   "tip": [
+    0,
+    1.3,
+    0.02
+   ]
+  },
+  {
+   "name": "legL",
+   "pos": [
+    0.26,
+    0.28,
+    0
+   ],
+   "parent": "root",
+   "tip": [
+    0.3,
+    0,
+    0.12
+   ]
+  },
+  {
+   "name": "legR",
+   "pos": [
+    -0.26,
+    0.28,
+    0
+   ],
+   "parent": "root",
+   "tip": [
+    -0.3,
+    0,
+    0.12
+   ]
+  },
+  {
+   "name": "armL",
+   "pos": [
+    0.36,
+    0.72,
+    0.05
+   ],
+   "parent": "body",
+   "tip": [
+    0.5,
+    0.42,
+    0.1
+   ]
+  },
+  {
+   "name": "armR",
+   "pos": [
+    -0.36,
+    0.72,
+    0.05
+   ],
+   "parent": "body",
+   "tip": [
+    -0.5,
+    0.42,
+    0.1
+   ]
+  }
+ ],
+ "materials": {
+  "coat": {
+   "kind": "cloth",
+   "color": "#f2c230"
+  },
+  "skin": {
+   "kind": "skin",
+   "color": "#4f9d3a"
+  },
+  "belly": {
+   "kind": "skin",
+   "color": "#cfe08a"
+  },
+  "eye": {
+   "kind": "flat",
+   "color": "#1b1726"
+  },
+  "boot": {
+   "kind": "matte",
+   "color": "#c2452d"
+  }
+ },
+ "groups": {
+  "coat": {
+   "blend": 0.06
+  },
+  "skin": {
+   "blend": 0.05
+  }
+ },
+ "shapes": [
+  {
+   "bone": "body",
+   "material": "coat",
+   "prim": {
+    "type": "cone",
+    "h": 0.62,
+    "r1": 0.46,
+    "r2": 0.3,
+    "round": 0.08
+   },
+   "group": "coat",
+   "pos": [
+    0,
+    0.56,
+    0
+   ],
+   "name": "coat"
+  },
+  {
+   "bone": "head",
+   "material": "skin",
+   "prim": {
+    "type": "ellipsoid",
+    "r": [
+     0.4,
+     0.3,
+     0.36
+    ]
+   },
+   "group": "skin",
+   "pos": [
+    0,
+    1.02,
+    0.03
+   ],
+   "name": "head"
+  },
+  {
+   "bone": "head",
+   "material": "coat",
+   "prim": {
+    "type": "cone",
+    "h": 0.34,
+    "r1": 0.44,
+    "r2": 0.12,
+    "round": 0.06
+   },
+   "group": "coat",
+   "pos": [
+    0,
+    1.26,
+    -0.06
+   ],
+   "name": "hood"
+  },
+  {
+   "bone": "head",
+   "material": "skin",
+   "prim": {
+    "type": "sphere",
+    "r": 0.12
+   },
+   "group": "skin",
+   "pos": [
+    0.2,
+    1.24,
+    0.2
+   ],
+   "mirror": true,
+   "name": "eye bump"
+  },
+  {
+   "bone": "head",
+   "material": "eye",
+   "prim": {
+    "type": "sphere",
+    "r": 0.06
+   },
+   "group": "eyes",
+   "pos": [
+    0.2,
+    1.25,
+    0.3
+   ],
+   "mirror": true,
+   "landmark": [
+    1,
+    2
+   ],
+   "name": "eye"
+  },
+  {
+   "bone": "head",
+   "material": "belly",
+   "prim": {
+    "type": "ellipsoid",
+    "r": [
+     0.26,
+     0.1,
+     0.1
+    ]
+   },
+   "group": "skin",
+   "pos": [
+    0,
+    0.92,
+    0.3
+   ],
+   "name": "mouth"
+  },
+  {
+   "bone": "legL",
+   "material": "skin",
+   "prim": {
+    "type": "capsule",
+    "a": [
+     0.26,
+     0.3,
+     0
+    ],
+    "b": [
+     0.3,
+     0.1,
+     0.08
+    ],
+    "ra": 0.11,
+    "rb": 0.09
+   },
+   "group": "skin",
+   "mirror": true,
+   "name": "leg"
+  },
+  {
+   "bone": "legL",
+   "material": "boot",
+   "prim": {
+    "type": "ellipsoid",
+    "r": [
+     0.14,
+     0.1,
+     0.2
+    ]
+   },
+   "group": "boots",
+   "pos": [
+    0.3,
+    0.1,
+    0.12
+   ],
+   "mirror": true,
+   "name": "boot"
+  },
+  {
+   "bone": "armL",
+   "material": "coat",
+   "prim": {
+    "type": "capsule",
+    "a": [
+     0.36,
+     0.72,
+     0.05
+    ],
+    "b": [
+     0.5,
+     0.46,
+     0.1
+    ],
+    "ra": 0.1,
+    "rb": 0.08
+   },
+   "group": "coat",
+   "mirror": true,
+   "name": "sleeve"
+  },
+  {
+   "bone": "armL",
+   "material": "skin",
+   "prim": {
+    "type": "sphere",
+    "r": 0.08
+   },
+   "group": "hands",
+   "pos": [
+    0.52,
+    0.4,
+    0.11
+   ],
+   "mirror": true,
+   "name": "hand"
+  }
+ ],
+ "springs": [],
+ "ik": [],
+ "clips": {
+  "idle": {
+   "loop": true,
+   "duration": 1,
+   "desc": "Stands and breathes",
+   "keys": [
+    {
+     "t": 0,
+     "pose": {
+      "body": {
+       "stretch": 1
+      },
+      "head": {
+       "pos": [
+        0,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "t": 0.5,
+     "pose": {
+      "body": {
+       "stretch": 0.94
+      },
+      "head": {
+       "pos": [
+        0,
+        -0.02,
+        0
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "jump": {
+   "loop": false,
+   "duration": 1,
+   "desc": "Jumps once and lands heavily",
+   "keys": [
+    {
+     "t": 0,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0,
+        0
+       ],
+       "stretch": 1
+      }
+     }
+    },
+    {
+     "t": 0.2,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0,
+        0
+       ],
+       "stretch": 0.74
+      }
+     },
+     "ease": "out"
+    },
+    {
+     "t": 0.34,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0.3,
+        0
+       ],
+       "stretch": 1.2
+      }
+     },
+     "ease": "in3"
+    },
+    {
+     "t": 0.52,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0.8,
+        0
+       ],
+       "stretch": 1
+      }
+     },
+     "ease": "out"
+    },
+    {
+     "t": 0.68,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0,
+        0
+       ],
+       "stretch": 0.58
+      }
+     },
+     "ease": "in3"
+    },
+    {
+     "t": 0.84,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0,
+        0
+       ],
+       "stretch": 0.66
+      }
+     },
+     "ease": "hold"
+    },
+    {
+     "t": 1,
+     "pose": {
+      "root": {
+       "pos": [
+        0,
+        0,
+        0
+       ],
+       "stretch": 1
+      }
+     },
+     "ease": "back"
+    }
+   ]
+  }
+ },
+ "style": {}
+}
