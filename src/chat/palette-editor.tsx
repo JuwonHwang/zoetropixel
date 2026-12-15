@@ -14,20 +14,36 @@ type Draft = { id?: string; name: string; colors: string[] };
 
 // Color strip: fits all colors into one row of fixed width regardless of count
 type SampleImg = { url: string; w: number; h: number };
-const { paletteSample, randomSample } = paletteSampleJs as { paletteSample: (colors: string[] | null) => SampleImg; randomSample: () => SampleImg };
+const { paletteSample, drawnSample, randomSample } = paletteSampleJs as { paletteSample: (colors: string[] | null) => Promise<SampleImg>; drawnSample: (colors: string[] | null) => SampleImg | null; randomSample: () => Promise<SampleImg> };
 // The same small figure drawn with a palette, shown at a whole-number scale so its pixels stay square
 // cycle (with no palette): redraws the figure in random colors every 1.2 s, unless the system asks for reduced motion
 // fill: the figure takes the whole box it is in, at the largest whole-number scale that fits
 export const Sample: FC<{ colors: string[] | null; scale?: number; cycle?: boolean; fill?: boolean; className?: string }> = ({ colors, scale = 2, cycle, fill, className }) => {
-	const fixed = useMemo(() => paletteSample(colors), [colors?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+	// the engine draws the figure; until it arrives the figure drawn before (or nothing) is shown
+	const key = colors?.join() ?? "";
+	const [fixed, setFixed] = useState<SampleImg | null>(() => drawnSample(colors));
+	useEffect(() => {
+		let on = true;
+		const now = drawnSample(colors);
+		if (now) setFixed(now);
+		else paletteSample(colors).then((x) => on && setFixed(x), () => {});
+		return () => {
+			on = false;
+		};
+	}, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 	const [rand, setRand] = useState<SampleImg | null>(null);
 	const spin = !!cycle && !colors?.length;
 	useEffect(() => {
 		setRand(null);
 		if (!spin || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-		setRand(randomSample());
-		const id = setInterval(() => setRand(randomSample()), 1200);
-		return () => clearInterval(id);
+		let on = true;
+		const next = () => randomSample().then((x) => on && setRand(x), () => {});
+		next();
+		const id = setInterval(next, 1200);
+		return () => {
+			on = false;
+			clearInterval(id);
+		};
 	}, [spin]);
 	const s = (spin && rand) || fixed;
 	const box = useRef<HTMLDivElement>(null);
@@ -35,7 +51,7 @@ export const Sample: FC<{ colors: string[] | null; scale?: number; cycle?: boole
 	const [boxW, setBoxW] = useState(0);
 	useEffect(() => {
 		const el = box.current;
-		if (!fill || !el) return;
+		if (!fill || !el || !s) return;
 		// The box takes its parent's height; its width follows the figure's aspect ratio
 		const measure = () => {
 			const h = el.clientHeight;
@@ -46,7 +62,8 @@ export const Sample: FC<{ colors: string[] | null; scale?: number; cycle?: boole
 		const ro = new ResizeObserver(measure);
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [fill, s.w, s.h]);
+	}, [fill, s?.w, s?.h]); // eslint-disable-line react-hooks/exhaustive-deps
+	if (!s) return fill ? <div ref={box} className="relative h-full" /> : null;
 	const img = <img src={s.url} alt="" draggable={false} width={s.w * (fill ? fit : scale)} height={s.h * (fill ? fit : scale)} className={cn("shrink-0 [image-rendering:pixelated]", fill && "absolute inset-0 m-auto", className)} />;
 	// The image is out of the layout, so the box height comes from its parent only
 	return fill ? (

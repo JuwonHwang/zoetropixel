@@ -1,0 +1,139 @@
+{
+  "defaults": {
+    "bursts": {
+      "dir": [
+        0,
+        0,
+        0
+      ],
+      "drag": 0,
+      "gravity": 0,
+      "life": 0.4,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "seed": 0,
+      "size": 0.08,
+      "span": 0,
+      "speed": 1,
+      "spread": 1
+    },
+    "clip": {
+      "bursts": [],
+      "desc": "",
+      "hitstops": [],
+      "loop": true,
+      "on": 1,
+      "osc": [],
+      "smears": [],
+      "trails": []
+    },
+    "group": {
+      "blend": 0
+    },
+    "hitstops": {
+      "flash": 0,
+      "shake": 0
+    },
+    "ikkey": {
+      "w": 1
+    },
+    "material": {
+      "dither": false,
+      "emission": 0,
+      "kind": "matte"
+    },
+    "osc": {
+      "freq": 1,
+      "phase": 0
+    },
+    "prim": {
+      "box": {
+        "round": 0
+      },
+      "cone": {
+        "round": 0
+      },
+      "extrude": {
+        "bevel": 0,
+        "round": 0,
+        "smooth": 0
+      },
+      "lathe": {
+        "round": 0,
+        "smooth": 0
+      }
+    },
+    "region": {
+      "offset": 0,
+      "size": 1
+    },
+    "repeat": {
+      "linear": {
+        "scale": 1
+      },
+      "radial": {
+        "axis": "y",
+        "center": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "shape": {
+      "bend": 0,
+      "group": "body",
+      "inflate": 0,
+      "lod": [
+        0,
+        1000000000
+      ],
+      "min_px": 0,
+      "mirror": false,
+      "op": "add",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "priority": 0,
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "shadow": true,
+      "twist": 0
+    },
+    "smears": {
+      "samples": 4,
+      "span": 0.04
+    },
+    "spring": {
+      "damping": 10,
+      "gravity": 0,
+      "limit": 60,
+      "stiffness": 120
+    },
+    "trails": {
+      "life": 0.1,
+      "width": 0.06
+    }
+  },
+  "kinds": [
+    "matte",
+    "cloth",
+    "skin",
+    "metal",
+    "chitin",
+    "wood",
+    "stone",
+    "liquid",
+    "energy",
+    "flat"
+  ]
+}

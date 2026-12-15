@@ -5,6 +5,7 @@ pub mod color;
 pub mod diagnose;
 pub mod export;
 pub mod folder;
+pub mod game_export;
 pub mod math;
 pub mod preview;
 pub mod project;

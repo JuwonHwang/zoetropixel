@@ -192,7 +192,8 @@ pub fn render(asset: &Asset, s: &RenderSettings, cancelled: &(dyn Fn() -> bool +
     // units one frame side spans
     let st = Style::layered(asset, &s.style_for(0.0));
     let at = asset.view.at(st.elev, st.projection == "oblique");
-    let pivot = [(at[0] * res as f32 * 100.0).round() / 100.0, (at[1] * res as f32 * 100.0).round() / 100.0];
+    // rounded as f64, so the JSON says 27.09 and not the f32 value 27.0900001
+    let pivot = [((at[0] * res as f32) as f64 * 100.0).round() / 100.0, ((at[1] * res as f32) as f64 * 100.0).round() / 100.0];
     let meta = json!({
         "w": res, "h": res, "frames": all.len(), "cols": cols, "tags": tags, "ms": ms,
         "engine": { "fps": anim::FPS, "elev": s.elev, "pivot": pivot, "span": asset.view.size, "clips": clips, "angles": s.angles },

@@ -463,6 +463,8 @@ pub fn run() {
             mcp::mcp_port,
             capture::capture_window,
             engine::engine_render,
+            engine::export_game,
+            engine::palette_sample,
             engine::engine_check,
             engine::engine_list,
             project::project_open,

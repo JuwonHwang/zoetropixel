@@ -1,10 +1,12 @@
 // Studio state: the open assets' models, selection, view settings, preferences kept between runs, undo history.
 // Nothing here calls the engine or builds DOM; the other studio modules read and change this state.
 import { t } from "../../i18n/i18n.js";
+import ENGINE_FIELDS from "./engine-fields.json";
 
 export const BUILTIN = Object.entries(import.meta.glob("../../../assets/*.zpa.json", { eager: true, import: "default" })).map(([p, doc]) => ({ id: `builtin:${p.split("/").pop()}`, builtin: true, doc: structuredClone(doc), saved: JSON.stringify(doc) }));
 export const SIZES = [16, 32, 64, 128, 256];
-export const KINDS = ["matte", "cloth", "skin", "metal", "chitin", "wood", "stone", "liquid", "energy", "flat"];
+// material kinds (engine render.rs KINDS, through engine-fields.json)
+export const KINDS = ENGINE_FIELDS.kinds;
 export const EASES = ["linear", "hold", "in", "out", "inout", "in3", "out3", "inout3", "in5", "out5", "back", "backin", "elastic", "bounce", "smooth"];
 // Channels the viewer can show. "lit" is the runtime relighting of the same textures a game loads.
 export const CHANNELS = ["baked", "lit", "albedo", "normal", "normal_geo", "depth", "ao", "emission", "material", "motion"];

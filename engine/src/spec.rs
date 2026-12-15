@@ -546,3 +546,64 @@ impl Style {
         serde_json::from_value(v).unwrap_or_default()
     }
 }
+
+/// What the studio's field tables take from the engine (src/app/studio/engine-fields.json is generated from it):
+/// the material kinds, and by section the values the engine uses for document fields that are left out. Fields
+/// with no default (required ones) and fields whose absence means "automatic" (None) are not listed.
+pub fn studio_fields() -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+    // a section's defaults: the struct read from its required fields only and written back, without those fields
+    fn of<T: serde::de::DeserializeOwned + Serialize>(min: Value) -> Value {
+        let full = serde_json::to_value(serde_json::from_value::<T>(min.clone()).expect("minimal section")).expect("section JSON");
+        let req = min.as_object().cloned().unwrap_or_default();
+        Value::Object(full.as_object().cloned().unwrap_or_default().into_iter().filter(|(k, v)| !v.is_null() && !req.contains_key(k)).collect::<Map<_, _>>())
+    }
+    let v3 = json!([0, 0, 0]);
+    let prims = json!({
+        "sphere": { "type": "sphere", "r": 1 }, "ellipsoid": { "type": "ellipsoid", "r": v3 }, "box": { "type": "box", "size": v3 },
+        "capsule": { "type": "capsule", "a": v3, "b": v3, "ra": 1 }, "cone": { "type": "cone", "h": 1, "r1": 1, "r2": 1 },
+        "torus": { "type": "torus", "r": 1, "tube": 1 }, "bezier": { "type": "bezier", "a": v3, "b": v3, "c": v3, "ra": 1 },
+        "lathe": { "type": "lathe", "profile": [] }, "extrude": { "type": "extrude", "points": [], "depth": 1 },
+    });
+    let prim = prims.as_object().unwrap().iter().map(|(k, m)| (k.clone(), of::<Prim>(m.clone()))).filter(|(_, v)| v.as_object().is_some_and(|o| !o.is_empty())).collect::<Map<_, _>>();
+    let mut shape = of::<Shape>(json!({ "bone": "b", "material": "m", "prim": { "type": "sphere", "r": 1 } }));
+    // "name" is the shape's label, not a setting
+    shape.as_object_mut().unwrap().remove("name");
+    // empty values that the renderer reads as something: an empty kind is the first kind, an empty radial axis is y
+    // (render.rs), pose every 0 is every frame (anim.rs)
+    let mut radial = of::<Repeat>(json!({ "type": "radial", "n": 1 }));
+    radial["axis"] = json!("y");
+    let mut material = of::<Material>(json!({ "color": "#000000" }));
+    material["kind"] = json!(crate::render::KINDS[0]);
+    let mut clip = of::<Clip>(json!({ "duration": 1, "keys": [] }));
+    clip["on"] = json!(1);
+    // f32 values written as the decimals they were given in (0.4, not 0.4000000059604645), whole ones without a fraction
+    fn tidy(v: Value) -> Value {
+        match v {
+            Value::Number(n) if n.is_f64() => {
+                let x: f64 = (n.as_f64().unwrap() as f32).to_string().parse().unwrap();
+                if x.fract() == 0.0 && x.abs() < 1e15 { json!(x as i64) } else { json!(x) }
+            }
+            Value::Array(a) => Value::Array(a.into_iter().map(tidy).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, tidy(v))).collect()),
+            v => v,
+        }
+    }
+    let defaults = tidy(json!({
+        "shape": shape,
+        "prim": prim,
+        "repeat": { "radial": radial, "linear": of::<Repeat>(json!({ "type": "linear", "n": 1, "step": v3 })) },
+        "region": of::<Region>(json!({ "material": "m", "type": "t" })),
+        "material": material,
+        "group": of::<Group>(json!({})),
+        "spring": of::<Spring>(json!({ "bone": "b" })),
+        "clip": clip,
+        "osc": of::<Osc>(json!({ "bone": "b", "ch": "c", "amp": 1 })),
+        "hitstops": of::<HitStop>(json!({ "t": 0, "dur": 0 })),
+        "smears": of::<Smear>(json!({ "bone": "b", "from": 0, "to": 0 })),
+        "trails": of::<Trail>(json!({ "bone": "b", "a": v3, "b": v3, "from": 0, "to": 0, "material": "m" })),
+        "bursts": of::<Burst>(json!({ "t": 0, "n": 1, "material": "m" })),
+        "ikkey": of::<IkKey>(json!({ "pos": v3 })),
+    }));
+    json!({ "kinds": crate::render::KINDS, "defaults": defaults })
+}
