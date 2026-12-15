@@ -316,7 +316,15 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .ov-item:hover > .ov-acts, .ov-item:focus-within > .ov-acts, .ov-folder-head:hover .ov-acts, .ov-folder-head:focus-within .ov-acts { opacity: 1; }
 .ov-acts .icon { width: 24px; height: 24px; padding: 0; border-radius: var(--r-sm); background: rgb(14 15 18 / 0.82); color: var(--text-2); }
 .ov-acts .icon:hover { color: var(--text); background: var(--surface-3); }
-.ov-folder { margin-top: 22px; }
+.ov-folder { margin-top: 22px; border-radius: var(--r-lg); }
+/* moving an asset or a folder by dragging it: the folder under the pointer that takes it */
+.overview.drop-target { outline: 1px dashed var(--accent-line); outline-offset: -8px; }
+.ov-folder.drop-target, .ov-top.drop-target { outline: 1px dashed var(--accent-line); outline-offset: 4px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.tree-item.drop-target > .tree-row, .tree.drop-target { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+body.item-dragging, body.item-dragging * { cursor: grabbing !important; user-select: none; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 1000; display: flex; gap: 6px; align-items: baseline; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface-2); box-shadow: 0 4px 14px rgb(0 0 0 / 0.4); font-size: 12px; pointer-events: none; white-space: nowrap; }
+.drag-ghost span { color: var(--text-3); }
+.drag-ghost.ok span { color: var(--accent); }
 .ov-folder-head { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 8px; color: var(--text-2); border-bottom: 1px solid var(--line); }
 .ov-folder-head b { font-size: 13px; font-weight: 600; color: var(--text); }
 .ov-folder-head .ov-acts .icon { background: transparent; }
