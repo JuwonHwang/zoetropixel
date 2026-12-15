@@ -476,7 +476,8 @@ export function applyPlan(d, p) {
 		for (const x of list) {
 			custom[x.id] = { name: String(x.name).slice(0, 24), desc: String(x.desc ?? "").slice(0, 200) };
 			// A length, frame rate or loop setting the user set by hand stays; the plan fills the others
-			const o = planTiming(per[x.id], x, d.src?.timing?.[x.id] ?? {}, d.frames?.fps ?? null);
+			const mine = d.src?.timing?.[x.id] ?? {};
+			const o = planTiming(per[x.id], x, mine, d.frames?.fps ?? null);
 			if (o) per[x.id] = o;
 			else delete per[x.id];
 			if (!mine.loop) typeof x.loop === "boolean" ? (loops[x.id] = x.loop) : delete loops[x.id];
