@@ -126,7 +126,36 @@ function compare(angle) {
 	writeFileSync(file, writePng(img, w, h));
 	console.log(`${file}: concept | model at ${angle}°${elev == null ? "" : `, view angle ${elev}°`} | silhouettes at the same height (concept blue, model orange, both grey).`);
 	console.log(`width / height: concept ${(a.w / a.h).toFixed(2)}, model ${(b.w / b.h).toFixed(2)}; silhouette overlap ${Math.round((100 * both) / Math.max(1, any))}%.`);
+	const diff = reach(A, B, H);
+	if (diff.length) {
+		console.log("Where the outlines differ most (height from the top of the figure; reach from the figure's centre line, in figure heights; screen left/right):");
+		for (const d of diff) console.log(`  ${d.band} ${d.side}: concept ${d.c.toFixed(2)}, model ${d.m.toFixed(2)} (${d.c > d.m ? "the model is short of the concept" : "the model sticks out further"}). What part of the concept is there, and does the model have it?`);
+	} else console.log("The outlines reach about as far on both sides at every height.");
 	return 0;
+}
+// Per tenth of the height: how far each silhouette reaches left and right of its centre line, at the same height; the bands where they differ by more than 6 % of the height, largest first
+function reach(A, B, H) {
+	const ext = (c) => {
+		// the centre line: the mean column of the figure's pixels (a staff or a wing off to one side does not move it much)
+		let sx = 0, n = 0;
+		for (let i = 0; i < c.w * c.h; i++) if (c.d[i * 4 + 3] >= 128) (sx += i % c.w), n++;
+		const cx = n ? sx / n + 0.5 : c.w / 2, out = [];
+		for (let k = 0; k < 10; k++) {
+			let l = 0, r = 0;
+			for (let y = Math.floor((k * H) / 10); y < Math.floor(((k + 1) * H) / 10); y++)
+				for (let x = 0; x < c.w; x++)
+					if (c.d[(y * c.w + x) * 4 + 3] >= 128) (l = Math.max(l, cx - x)), (r = Math.max(r, x + 1 - cx));
+			out.push([l / H, r / H]);
+		}
+		return out;
+	};
+	const a = ext(A), b = ext(B), out = [];
+	for (let k = 0; k < 10; k++)
+		for (const [i, side] of [[0, "left"], [1, "right"]]) {
+			const d = a[k][i] - b[k][i];
+			if (Math.abs(d) > 0.06) out.push({ band: `${k * 10}-${k * 10 + 10}%`, side, c: a[k][i], m: b[k][i], d: Math.abs(d) });
+		}
+	return out.sort((x, y) => y.d - x.d).slice(0, 6);
 }
 // The figure on its background: the background is what connects to the border in the border's colour
 function cutout(p) {
