@@ -110,6 +110,10 @@ function playback(sel) {
 	});
 	return { directions, animations };
 }
+// Where the model's origin (the point between the feet) lies in every frame, in pixels from the frame's top-left, and the
+// model units one frame side spans. Sheets the engine drew carry both; the engine may move the origin from the asset's
+// view.pivot so that the figure stays inside the frame at the sheet's view angle (engine framing.rs).
+const origin = (sheet) => (sheet.engine?.pivot ? { pivot: sheet.engine.pivot, ...(sheet.engine.span ? { span: sheet.engine.span } : {}) } : {});
 export function sheetJson(sheet, sel, image, maps = {}) {
 	return `${JSON.stringify(
 		{
@@ -118,6 +122,7 @@ export function sheetJson(sheet, sel, image, maps = {}) {
 			...(maps.normal ? { normal: maps.normal, normalSpace: "x right · y up · z out of screen (OpenGL · Godot convention)" } : {}),
 			frameWidth: sheet.w,
 			frameHeight: sheet.h,
+			...origin(sheet),
 			frames: sel.frames.map((f, i) => ({ ...framePos(exportLayout(sheet, sel.frames.length, 1), i), ms: f.ms })),
 			tags: sel.tags.map((t) => ({ name: t.name, from: t.from, to: t.to })),
 			...playback(sel),
@@ -170,5 +175,8 @@ export function toSpriteFrames(sheet, sel, { image, normal = null }) {
 		for (let i = t.from; i <= t.to; i++) frames.push(`{\n"duration": ${+(sel.frames[i].ms / base).toFixed(4)},\n"texture": SubResource("f${i}")\n}`);
 		return `{\n"frames": [${frames.join(", ")}],\n"loop": ${t.loop === false ? "false" : "true"},\n"name": &"${t.name}",\n"speed": ${+(1000 / base).toFixed(4)}\n}`;
 	});
-	return `[gd_resource type="SpriteFrames" load_steps=${ext.length + subs.length + 1} format=3]\n\n${ext.join("\n")}\n\n${subs.join("\n\n")}\n\n[resource]\nanimations = [${anims.join(", ")}]\n`;
+	// the origin as resource metadata: with AnimatedSprite2D.centered, offset = frame size / 2 - pivot puts it on the node
+	const o = origin(sheet).pivot;
+	const meta = o ? `\nmetadata/pivot = Vector2(${o[0]}, ${o[1]})` : "";
+	return `[gd_resource type="SpriteFrames" load_steps=${ext.length + subs.length + 1} format=3]\n\n${ext.join("\n")}\n\n${subs.join("\n\n")}\n\n[resource]\nanimations = [${anims.join(", ")}]${meta}\n`;
 }

@@ -19,8 +19,15 @@ screen left; `elev`; `light`; `outline` outer|inner|none; `inner_lines` auto|on|
 Rest model space: y up, ground at y = 0, z+ is the front of the character, x+ is screen right seen from the front.
 `createKit(name, { size, pivot, style })`: `size` is the world width and height of the square sprite frame, `pivot`
 is where the ground point (0, 0, 0) sits in the frame as fractions ([0.5, 0.86] = centered, 14 % above the bottom).
-Everything a clip does must stay inside the frame; anything outside is cut off. Keep the frame as tight as the
+Set `size` and `pivot` so that everything a clip does stays inside the frame. Keep the frame as tight as the
 widest clip allows, because a small figure in a big frame wastes pixels.
+
+The camera turns about the vertical axis through the origin. Build the body around x = 0, z = 0 and keep `pivot` x
+at 0.5, so the figure stays in the middle of the frame in every direction (`validate` reports `model.axis`
+otherwise). `pivot` is where the origin lies seen from the side (view angle 0). At a higher view angle the camera
+tilts about the point of the axis that is at the middle of the frame seen from the side, so that point stays in the
+middle: seen from straight above the origin is at the middle of the frame. The sheet's metadata (`engine.pivot`,
+pixels from a frame's top-left) and the game exports give the origin's place at the sheet's view angle.
 
 ## Skeleton
 

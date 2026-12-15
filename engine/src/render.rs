@@ -183,7 +183,7 @@ impl Ctx {
                 return Err(format!("shape {}: bone {} does not exist", s.name, s.bone));
             }
         }
-        Ok(Ctx { style: style.clone(), mats, mat_idx, group_idx, part_idx, bone_idx, kinds, size: asset.view.size.max(1e-3), pivot: asset.view.pivot })
+        Ok(Ctx { style: style.clone(), mats, mat_idx, group_idx, part_idx, bone_idx, kinds, size: asset.view.size.max(1e-3), pivot: if style.pivot_fixed { asset.view.pivot } else { asset.view.at(style.elev, style.projection == "oblique") } })
     }
 
     pub fn px(&self) -> f32 {

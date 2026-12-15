@@ -88,6 +88,7 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
     if tallest * 100 < res * 45 {
         out.push(Diag::warning("model.small", "model", format!("the figure is at most {tallest} px tall in the {res} px frame. Make view.size smaller so it fills more of the frame (the clips still need room).")));
     }
+    axis(asset, res, out);
     // the ground point: seen from the side, the lowest pixel of the rest pose sits on the pivot row
     let side = Style::layered(asset, &s.side_style());
     if let Ok(l) = crate::render_still(asset, &side) {
@@ -101,6 +102,15 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
                 out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose reaches {} px below the ground line (y = 0).", -gap)));
             }
         }
+    }
+}
+
+/// The turning axis: the camera turns about the vertical axis through the origin, which every view draws at
+/// view.pivot x. Away from the frame's middle by more than a pixel, the figure sits to one side in every direction.
+fn axis(asset: &Asset, res: usize, out: &mut Vec<Diag>) {
+    let dx = (asset.view.pivot[0] - 0.5) * res as f32;
+    if dx.abs() > 1.0 {
+        out.push(Diag::warning("model.axis", "model", format!("view.pivot x is {:.2}: the camera turns about the vertical axis through the origin, and that axis is {:.0} px {} of the frame's middle, so the figure sits to one side in every direction. Set view.pivot x to 0.5 and build the body around x = 0, z = 0.", asset.view.pivot[0], dx.abs(), if dx < 0.0 { "left" } else { "right" })));
     }
 }
 

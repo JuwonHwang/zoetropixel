@@ -508,7 +508,7 @@ function drawAxes(p) {
 		g.font = bold;
 		g.fillText(`${name} ${fmt(len)}`, e[0] + (sx / sl) * 6 - 4, e[1] + (sy / sl) * 6 + 4);
 	}
-	// the point the camera circles: the middle of the figure
+	// the point the camera tilts about: on the vertical axis through the origin, at the middle of the frame
 	const c = toScreen(cam.center);
 	g.globalAlpha = 0.9;
 	g.strokeStyle = "#ffffff";
