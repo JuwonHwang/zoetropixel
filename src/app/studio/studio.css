@@ -16,12 +16,14 @@
 
 /* ---- Title bar: mode, asset, workspaces, undo / save, panel toggles ---- */
 .title-fill { display: flex; align-self: stretch; min-width: 0; }
-.zs-head { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; padding-right: 8px; }
-.zs-ws { display: flex; align-self: stretch; margin-left: 10px; gap: 2px; }
-.zs-head .zs-ws button { height: 100%; border: 0; border-radius: 0; background: transparent; color: var(--text-3); padding: 0 12px; font-size: 12.5px; position: relative; }
-.zs-head .zs-ws button:hover { color: var(--text); background: rgb(255 255 255 / 0.04); }
-.zs-head .zs-ws button.on { color: var(--text); }
-.zs-head .zs-ws button.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--accent); }
+/* the studio's buttons at the end of the stage bar */
+.zs-head { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; }
+/* workspace tabs in the list head: text tabs, the current one underlined */
+.zs-ws { display: flex; align-self: stretch; gap: 2px; margin-left: -4px; }
+.zs .zs-ws button { height: 100%; border: 0; border-radius: 0; background: transparent; color: var(--text-3); padding: 0 6px; font-size: 12px; font-weight: 500; position: relative; }
+.zs .zs-ws button:hover { color: var(--text); background: transparent; }
+.zs .zs-ws button.on { color: var(--text); font-weight: 600; }
+.zs .zs-ws button.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; background: var(--accent); }
 
 /* ---- Icon buttons ---- */
 .zs-ib { width: var(--zs-h); padding: 0 !important; border-color: transparent !important; background: transparent !important; color: var(--text-2); flex: none; }
@@ -64,7 +66,7 @@
 .zs-li.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .zs-li.off .nm { color: var(--text-3); }
 .zs-li .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.zs-li em { color: var(--text-3); font-size: 11px; flex: none; }
+.zs-li em { color: var(--text-3); font-size: 11px; flex: none; font-variant-numeric: tabular-nums; }
 .zs-li em.glow { color: var(--zs-key); }
 .zs-li.bone { color: var(--text); }
 .zs-li.shape > svg { color: var(--text-3); }
@@ -242,6 +244,8 @@
 .zs-btns { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 3px; }
 .zs-note { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--agent-soft); border-bottom: 1px solid var(--agent-line); color: var(--agent-text); }
 .zs-note span { flex: 1; }
+/* the loop mark has its place on every clip row, so the lengths line up */
+.zs-li em.loop { width: 12px; text-align: center; }
 .zs-finding { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere; }
 .zs-finding > svg { flex: none; margin-top: 2px; color: var(--text-3); }
 .zs-finding.error, .zs-finding.error > svg { color: var(--danger-text); }

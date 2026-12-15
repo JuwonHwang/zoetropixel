@@ -191,10 +191,7 @@ async function renderProject(a) {
 function paintHeader() {
 	if (!headEl) return;
 	const a = cur();
-	const ws = shownWorkspaces();
 	put(headEl,
-		ws.length > 1 ? h("nav", { className: "zs-ws", role: "tablist", "aria-label": t("Workspace") }, ws.map(([k, name], i) => h("button", { type: "button", role: "tab", "aria-selected": String(ST.ws === k), className: ST.ws === k ? "on" : "", title: `${t(name)} (⇧${i + 1})`, onclick: () => setWorkspace(k) }, t(name)))) : null,
-		h("span", { className: "grow", "data-tauri-drag-region": "" }),
 		ibtn("undo", `${t("Undo")} (${MOD}Z)`, undo, { disabled: !canUndo() }),
 		ibtn("redo", `${t("Redo")} (⇧${MOD}Z)`, redo, { disabled: !canRedo() }),
 		a?.project ? h("button", { type: "button", disabled: !!a.rendering || !renderable, onclick: () => renderProject(a) }, icon("sheet", 14), h("span", {}, t("Render sheet"))) : null,
@@ -235,9 +232,10 @@ export function setStageWorkspaces(list) {
 	if (!motion && (!was || was.includes("anim")) && ST.clip != null) (animClip = ST.clip), pickClip(null);
 	else if (motion && was && !was.includes("anim") && animClip != null && animClip !== ST.clip && cur()?.doc.clips?.[animClip]) pickClip(animClip);
 	if (!list.includes(ST.ws)) setWorkspace(list[0]);
-	else bus.paint("header");
+	// the list head carries the workspace tabs: painted again only when the stage's workspaces change
+	else bus.paint("header", ...(String(was) === String(list) ? [] : ["left"]));
 }
-// What the title bar shows while the studio is on: its header
+// The studio's buttons (undo, redo, render, panels), shown at the end of the stage bar while the studio is on
 export function titleContent() {
 	if (!S.studio) {
 		headEl = null;
@@ -412,7 +410,7 @@ export function studioScreen() {
 	// the panels paint as they are built, so their actions are set first
 	setViewActions({ pickShape, pickMaterial: selectMaterial, selectLight, toggleFocus });
 	setTimelineActions({ pickClip, toggleBottom: () => togglePanel("bottom"), openEffect: (kind, i = 0) => ((ST.sel.fx = { kind, i }), (ST.sections[`anim.fx.${kind}`] = false), ST.ws !== "anim" ? setWorkspace("anim") : bus.paint("inspector"), requestAnimationFrame(() => root.querySelector(`[data-fx="${kind}.${i}"]`)?.scrollIntoView({ block: "nearest" }))) });
-	setLeftActions({ pickClip, select, selectMaterial, gotoMaterial, selectLight, lightsChanged, renameClip: renameClipPrompt, deleteClip: deleteClipAsk });
+	setLeftActions({ workspaces: shownWorkspaces, setWorkspace, pickClip, select, selectMaterial, gotoMaterial, selectLight, lightsChanged, renameClip: renameClipPrompt, deleteClip: deleteClipAsk });
 	setInspectorActions({ select, gotoMaterial, gotoShape, pickClip, deleteClip: deleteClipAsk, lightsChanged, prompt });
 	const center = h("div", { className: "zs-center" }, viewport(), splitter("y", (dy) => bottomOpen() && ((ST.panel.bottom = Math.max(96, Math.min(520, ST.panel.bottom - dy))), applyLayout()), () => (savePrefs(), paintTimeline())), timeline());
 	root = h("div", { className: "zs" },

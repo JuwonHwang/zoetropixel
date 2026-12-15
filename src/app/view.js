@@ -92,10 +92,9 @@ export function renderTitle() {
 		document.title = APP_NAME;
 		return;
 	}
-	// The title bar carries the mode switch (board / studio) and, in the studio, its workspaces and file state
+	// The title bar keeps only the window's own controls; the studio's buttons are in the stage bar
 	const fill = $(".title-fill");
-	const head = titleContent();
-	if (fill.firstChild !== head) put(fill, head);
+	if (fill.firstChild) put(fill);
 	document.body.classList.toggle("studio-on", !!S.studio);
 	if (IS_MAC) syncNativeMenu(MENUS, quit, menuBlocked);
 	else put($("#menus"), ...MENUS().map((m) => h("button", { type: "button", className: "menu-btn", "aria-haspopup": "menu", "aria-expanded": String(S.menu === m.name), onclick: (e) => openMenu(m, e.currentTarget), onmouseenter: (e) => S.menu && S.menu !== m.name && openMenu(m, e.currentTarget) }, t(m.name))));
@@ -294,6 +293,7 @@ export function stageBar(d) {
 		),
 		h("span", { className: "ct-info" }, info),
 		h("span", { className: "grow" }),
+		S.studio && studioOn(d) ? [titleContent(), h("span", { className: "stage-sep", "aria-hidden": "true" })] : null,
 		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
 		h("span", { className: "muted small save-state", title: d.path ?? "" }, d._saving || d.dirty ? t("Saving…") : d.path ? t("Saved") : t("Not saved yet")),
 	);
