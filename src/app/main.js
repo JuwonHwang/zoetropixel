@@ -9,9 +9,8 @@ if (IS_MAC) document.documentElement.classList.add("mac");
 import { checkInstalled } from "./agent.js";
 import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
-import { fromGrid, sheetSize } from "./sheet.js";
-import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ALT, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
+import { invoke } from "@tauri-apps/api/core";
+import { $, ALT, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, kbd, put, sheetOf, tagFor } from "./state.js";
 import { LAST_PROJECT_KEY, curVer, dropProject, pristine, fileName, openProjectFolder, showOverview, pickProjectFolder, recentProjects, refreshAssets, saveAll, saveDoc, touch } from "./files.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } from "./flow.js";
 import { gameLight } from "./render-panel.js";
@@ -121,21 +120,29 @@ export function closeExport(d) {
 	d.ex = null;
 	renderAll();
 }
-// Read a version sheet as a pixel array
-export function sheetPixels(src) {
-	const m = sheetOf(src);
-	const im = img(src);
-	const cv = Object.assign(document.createElement("canvas"), sheetSize(m));
-	const ctx = cv.getContext("2d", { willReadFrequently: true });
-	ctx.drawImage(im, 0, 0);
-	// Exporters read frames side by side in one row (plain memory, so no size limit)
-	return { ...m, rgba: fromGrid(ctx.getImageData(0, 0, cv.width, cv.height).data, m) };
+// The engine writes the game files (engine/src/game_export.rs). It gets the version's sheet images as they are stored,
+// in one blob: u32 little-endian JSON length, the JSON (the request and where each image is), then the PNG files
+async function exportBlob(head, urls) {
+	const pngs = await Promise.all(Object.values(urls).map(async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer())));
+	const images = {};
+	let off = 0;
+	Object.keys(urls).forEach((k, i) => ((images[k] = [off, pngs[i].length]), (off += pngs[i].length)));
+	const json = new TextEncoder().encode(JSON.stringify({ ...head, images }));
+	const out = new Uint8Array(4 + json.length + off);
+	new DataView(out.buffer).setUint32(0, json.length, true);
+	out.set(json, 4);
+	let at = 4 + json.length;
+	for (const p of pngs) out.set(p, at), (at += p.length);
+	return out;
 }
-export async function pngBytes({ w, h: hh, rgba }) {
-	const cv = Object.assign(document.createElement("canvas"), { width: w, height: hh });
-	cv.getContext("2d").putImageData(new ImageData(rgba, w, hh), 0, 0);
-	const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
-	return new Uint8Array(await blob.arrayBuffer());
+// The engine's export errors in the UI language
+function exportError(err) {
+	const m = String(err?.message ?? err);
+	const c = /^export\.colors (\d+) (pix|gif)$/.exec(m);
+	if (c) return c[2] === "gif" ? t("There are more than 255 colors, so the file cannot be written as GIF.") : t("There are more than {n} colors, so the file cannot be written as .pix.", { n: c[1] });
+	if (m === "export.no_frames") return t("No frames match the selected animations and directions.");
+	if (m === "export.no_maps") return t("This version has no unshaded color sheet or normal map. A new version renders both.");
+	return m;
 }
 export async function runExport(d) {
 	const e = d.ex;
@@ -145,35 +152,24 @@ export async function runExport(d) {
 	e.busy = true;
 	renderAll();
 	try {
-		const sheet = sheetPixels(v.src);
-		const sel = pickFrames(sheet, d.anims.length ? e.anims : [], exportDirs(d));
-		if (!sel.frames.length) throw new Error(t("No frames match the selected animations and directions."));
 		const files = exportFiles(e);
-		const main = files[0], base = main.replace(/\.[^./]+$/, "");
+		const main = files[0];
 		const fname = (p) => p.split("/").pop();
-		// Unshaded color · normal map: cut the sheets drawn alongside the version with the same frames
-		const albFile = files.find((f) => f.endsWith("_albedo.png")), nmFile = files.find((f) => f.endsWith("_n.png"));
-		if ((albFile || nmFile) && !v.maps) throw new Error(t("This version has no unshaded color sheet or normal map. A new version renders both."));
-		if (albFile) await io.writeBytes(albFile, await pngBytes(stripRGBA(sheetPixels(`${v.src}:alb`), sel, 1)));
-		if (nmFile) await io.writeBytes(nmFile, await pngBytes(stripRGBA(sheetPixels(`${v.src}:nm`), sel, 1)));
-		if (e.engine === "godot") {
-			await io.writeBytes(main, await pngBytes(stripRGBA(sheet, sel, 1)));
-			// When lighting with a normal map, use unshaded color instead of baked shading as the base (if enabled)
-			await io.writeText(`${base}.tres`, toSpriteFrames(sheet, sel, { image: fname(nmFile && albFile ? albFile : main), normal: nmFile ? fname(nmFile) : null }));
-		} else {
-			if (e.fmt === "pix") await io.writeText(main, toPix(sheet, sel));
-			if (e.fmt === "png") {
-				await io.writeBytes(main, await pngBytes(stripRGBA(sheet, sel, 1)));
-				await io.writeText(`${base}.json`, sheetJson(sheet, sel, fname(main), { albedo: albFile && fname(albFile), normal: nmFile && fname(nmFile) }));
-			}
-			// GIF is for viewing, so scale it 4x
-			if (e.fmt === "gif") await io.writeBytes(main, toGif(sheet, sel, 4));
-		}
+		// Unshaded color · normal map: cut from the sheets drawn alongside the version, with the same frames
+		const albedo = files.find((f) => f.endsWith("_albedo.png")) ?? null, normal = files.find((f) => f.endsWith("_n.png")) ?? null;
+		const data = files.find((f) => f !== main && /\.(json|tres)$/.test(f)) ?? null;
+		const urls = { baked: ASSETS.get(v.src).url };
+		if (v.maps && albedo) urls.albedo = ASSETS.get(`${v.src}:alb`)?.url;
+		if (v.maps && normal) urls.normal = ASSETS.get(`${v.src}:nm`)?.url;
+		for (const k of Object.keys(urls)) if (!urls[k]) delete urls[k];
+		const kind = e.engine === "godot" ? "godot" : e.fmt;
+		const body = await exportBlob({ meta: sheetOf(v.src), anims: d.anims.length ? e.anims : [], dirs: exportDirs(d).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal }, urls);
+		await invoke("export_game", body);
 		e.done = main;
 		say(d, { who: "system", text: t("Exported: {files} (v{ver})", { files: `${main}${files.length > 1 ? ` · ${files.slice(1).map(fname).join(" · ")}` : ""}`, ver: e.ver }) });
 		touch(d);
 	} catch (err) {
-		say(d, { who: "system", text: t("Could not export: {err}", { err: err.message ?? err }), error: true });
+		say(d, { who: "system", text: t("Could not export: {err}", { err: exportError(err) }), error: true });
 	} finally {
 		e.busy = false;
 		renderAll();

@@ -1,7 +1,10 @@
 // Field tables of the asset document (engine/src/spec.rs) and the form built from them.
-// Each entry names one document field, the control that edits it, its unit, range and default.
+// Each entry names one document field, the control that edits it, its unit and range. A field the engine fills in
+// when it is left out shows the engine's value (engine-fields.json, generated from spec.rs studio_fields); `def` in
+// a table is only the value a required or automatic field starts from.
 // The tables only describe the existing schema: no field is added to or removed from the document.
 import { h } from "../state.js";
+import ENGINE from "./engine-fields.json";
 import { t } from "../../i18n/i18n.js";
 import { cur, edit, KINDS } from "./core.js";
 import { num, slider, vec, seg, select, check, text, color, row, ibtn, pointsEditor } from "./widgets.js";
@@ -24,39 +27,39 @@ const P3 = (k, label, o = {}) => ({ k, label, type: "vec", step: 0.01, unit: U, 
 export const PRIM_FIELDS = {
 	sphere: [R("r", "Radius", { req: true })],
 	ellipsoid: [P3("r", "Radii", { req: true, def: [0.3, 0.3, 0.3], min: 0 })],
-	box: [P3("size", "Size", { req: true, def: [0.5, 0.5, 0.5], min: 0 }), R("round", "Corner radius", { def: 0 })],
+	box: [P3("size", "Size", { req: true, def: [0.5, 0.5, 0.5], min: 0 }), R("round", "Corner radius")],
 	capsule: [P3("a", "Start", { req: true }), P3("b", "End", { req: true }), R("ra", "Start radius", { req: true }), R("rb", "End radius", { opt: true, def: 0.1, auto: "Same as start" })],
-	cone: [R("h", "Height", { req: true }), R("r1", "Bottom radius", { req: true }), R("r2", "Top radius", { req: true }), R("round", "Corner radius", { def: 0 })],
+	cone: [R("h", "Height", { req: true }), R("r1", "Bottom radius", { req: true }), R("r2", "Top radius", { req: true }), R("round", "Corner radius")],
 	torus: [R("r", "Ring radius", { req: true }), R("tube", "Tube radius", { req: true })],
 	bezier: [P3("a", "Start", { req: true }), P3("b", "Control point", { req: true }), P3("c", "End", { req: true }), R("ra", "Start radius", { req: true }), R("rb", "End radius", { opt: true, def: 0.1, auto: "Same as start" })],
-	lathe: [{ k: "profile", label: "Profile", type: "points", mirror: true, labels: ["R", "Y"], min: 2, req: true }, R("round", "Corner radius", { def: 0 }), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]], def: 0, hint: "Subdivides the profile as a spline" }],
-	extrude: [{ k: "points", label: "Outline", type: "points", closed: true, labels: ["X", "Y"], min: 3, req: true }, R("depth", "Half depth", { req: true }), R("round", "Corner radius", { def: 0 }), R("bevel", "Bevel", { def: 0, hint: "Thins the shape toward its outline (blades)" }), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]], def: 0 }],
+	lathe: [{ k: "profile", label: "Profile", type: "points", mirror: true, labels: ["R", "Y"], min: 2, req: true }, R("round", "Corner radius"), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]], hint: "Subdivides the profile as a spline" }],
+	extrude: [{ k: "points", label: "Outline", type: "points", closed: true, labels: ["X", "Y"], min: 3, req: true }, R("depth", "Half depth", { req: true }), R("round", "Corner radius"), R("bevel", "Bevel", { hint: "Thins the shape toward its outline (blades)" }), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]] }],
 };
 export const SHAPE_PLACE = [
 	{ k: "bone", label: "Bone", type: "bone", req: true, structural: true },
 	P3("pos", "Position"),
-	{ k: "rot", label: "Rotation", type: "vec", step: 1, unit: "°", def: [0, 0, 0] },
-	{ k: "scale", label: "Scale", type: "num", step: 0.01, min: 0.01, def: 1, unit: "×" },
+	{ k: "rot", label: "Rotation", type: "vec", step: 1, unit: "°" },
+	{ k: "scale", label: "Scale", type: "num", step: 0.01, min: 0.01, unit: "×" },
 ];
 export const SHAPE_COMBINE = [
-	{ k: "op", label: "Operation", type: "seg", options: [["add", "Add"], ["sub", "Subtract"], ["int", "Intersect"]], def: "add" },
-	{ k: "group", label: "Group", type: "group", def: "body", hint: "Shapes of one group merge smoothly; groups meet with a hard edge" },
+	{ k: "op", label: "Operation", type: "seg", options: [["add", "Add"], ["sub", "Subtract"], ["int", "Intersect"]] },
+	{ k: "group", label: "Group", type: "group", hint: "Shapes of one group merge smoothly; groups meet with a hard edge" },
 	{ k: "blend", label: "Blend radius", type: "num", step: 0.005, min: 0, unit: U, opt: true, def: 0.05, auto: "From group" },
 	{ k: "part", label: "Outline part", type: "text", opt: true, def: "", auto: "Same as group", hint: "Inner lines are drawn between different parts" },
 ];
 export const SHAPE_DEFORM = [
-	{ k: "bend", label: "Bend", type: "num", step: 1, unit: "°/u", def: 0 },
-	{ k: "twist", label: "Twist", type: "num", step: 1, unit: "°/u", def: 0 },
-	{ k: "inflate", label: "Inflate", type: "num", step: 0.005, unit: U, def: 0 },
-	{ k: "mirror", label: "Mirror", type: "bool", def: false, hint: "Also placed reflected across X = 0, on the bone with the opposite L / R suffix" },
+	{ k: "bend", label: "Bend", type: "num", step: 1, unit: "°/u" },
+	{ k: "twist", label: "Twist", type: "num", step: 1, unit: "°/u" },
+	{ k: "inflate", label: "Inflate", type: "num", step: 0.005, unit: U },
+	{ k: "mirror", label: "Mirror", type: "bool", hint: "Also placed reflected across X = 0, on the bone with the opposite L / R suffix" },
 ];
 export const SHAPE_PIXEL = [
-	{ k: "min_px", label: "Minimum thickness", type: "num", step: 0.1, min: 0, unit: "px", def: 0, hint: "The shape stays at least this thick at small sizes" },
-	{ k: "lod", label: "Visible at sizes", type: "vec", labels: ["≥", "≤"], step: 1, min: 0, unit: "px", def: [0, 1e9], big: true },
+	{ k: "min_px", label: "Minimum thickness", type: "num", step: 0.1, min: 0, unit: "px", hint: "The shape stays at least this thick at small sizes" },
+	{ k: "lod", label: "Visible at sizes", type: "vec", labels: ["≥", "≤"], step: 1, min: 0, unit: "px", big: true },
 	{ k: "landmark", label: "Landmark block", type: "vec", labels: ["W", "H"], step: 1, int: true, min: 1, unit: "px", opt: true, def: [1, 1], auto: "Off", hint: "The shape takes exactly this block of pixels (eyes, small marks)" },
 	{ k: "landmark_max", label: "Landmark up to", type: "num", step: 1, int: true, min: 0, unit: "px", opt: true, def: 48, auto: "Up to 48 px", when: (s) => !!s.landmark },
-	{ k: "priority", label: "Priority", type: "num", step: 1, int: true, def: 0, hint: "A higher value wins a pixel with fewer samples" },
-	{ k: "shadow", label: "Shadows", type: "bool", def: true, hint: "Casts and receives shadows" },
+	{ k: "priority", label: "Priority", type: "num", step: 1, int: true, hint: "A higher value wins a pixel with fewer samples" },
+	{ k: "shadow", label: "Shadows", type: "bool", hint: "Casts and receives shadows" },
 ];
 export const PATTERN_FIELDS = [
 	{ k: "size", label: "Size", type: "num", step: 0.01, min: 0.001, unit: U, req: true, def: 0.1 },
@@ -65,19 +68,19 @@ export const PATTERN_FIELDS = [
 ];
 export const REGION_FIELDS = [
 	{ k: "material", label: "Material", type: "mat", req: true },
-	{ k: "size", label: "Size", type: "num", step: 0.01, min: 0.001, unit: U, def: 1 },
-	{ k: "offset", label: "Offset", type: "num", step: 0.01, unit: U, def: 0 },
+	{ k: "size", label: "Size", type: "num", step: 0.01, min: 0.001, unit: U },
+	{ k: "offset", label: "Offset", type: "num", step: 0.01, unit: U },
 	{ k: "axis", label: "Direction", type: "vec", step: 0.05, opt: true, def: [0, 1, 0], auto: "Automatic" },
 	{ k: "threshold", label: "Coverage", type: "num", step: 0.01, opt: true, def: 0.5, auto: "Automatic" },
 ];
 export const REPEAT_FIELDS = {
-	radial: [{ k: "n", label: "Copies", type: "num", step: 1, int: true, min: 1, max: 64, req: true, def: 4 }, { k: "axis", label: "Axis", type: "seg", options: [["x", "X"], ["y", "Y"], ["z", "Z"]], def: "y" }, P3("center", "Center"), { k: "angle", label: "Total angle", type: "num", step: 1, unit: "°", opt: true, def: 360, auto: "Full turn" }],
-	linear: [{ k: "n", label: "Copies", type: "num", step: 1, int: true, min: 1, max: 64, req: true, def: 3 }, P3("step", "Step", { req: true, def: [0, 0.2, 0] }), { k: "scale", label: "Scale per copy", type: "num", step: 0.01, min: 0.01, unit: "×", def: 1 }],
+	radial: [{ k: "n", label: "Copies", type: "num", step: 1, int: true, min: 1, max: 64, req: true, def: 4 }, { k: "axis", label: "Axis", type: "seg", options: [["x", "X"], ["y", "Y"], ["z", "Z"]] }, P3("center", "Center"), { k: "angle", label: "Total angle", type: "num", step: 1, unit: "°", opt: true, def: 360, auto: "Full turn" }],
+	linear: [{ k: "n", label: "Copies", type: "num", step: 1, int: true, min: 1, max: 64, req: true, def: 3 }, P3("step", "Step", { req: true, def: [0, 0.2, 0] }), { k: "scale", label: "Scale per copy", type: "num", step: 0.01, min: 0.01, unit: "×" }],
 };
 export const MATERIAL_BASIC = [
 	{ k: "color", label: "Color", type: "color", req: true },
-	{ k: "kind", label: "Surface", type: "select", options: KINDS.map((k) => [k, k]), def: "matte", req: true, hint: "Sets the thresholds and rules of the tone ramp" },
-	{ k: "emission", label: "Emission", type: "slider", min: 0, max: 1, step: 0.05, def: 0 },
+	{ k: "kind", label: "Surface", type: "select", options: KINDS.map((k) => [k, k]), hint: "Sets the thresholds and rules of the tone ramp" },
+	{ k: "emission", label: "Emission", type: "slider", min: 0, max: 1, step: 0.05 },
 	{ k: "gloss", label: "Gloss", type: "slider", min: 0, max: 1, step: 0.05, opt: true, def: 1, auto: "Full (1)" },
 	{ k: "contrast", label: "Tone contrast", type: "slider", min: 0.4, max: 1.8, step: 0.05, opt: true, def: 1, auto: "From style" },
 	{ k: "round", label: "Roundness", type: "slider", min: 0, max: 0.7, step: 0.05, opt: true, def: 0.3, auto: "Off", hint: "Shades the shape as if it were rounder" },
@@ -86,7 +89,7 @@ export const MATERIAL_ADV = [
 	{ k: "shadow_hue", label: "Shadow hue", type: "slider", min: 0, max: 359, step: 1, unit: "°", opt: true, def: 265, auto: "From style" },
 	{ k: "light_hue", label: "Light hue", type: "slider", min: 0, max: 359, step: 1, unit: "°", opt: true, def: 75, auto: "From style" },
 	{ k: "outline", label: "Outline color", type: "color", opt: true, def: "#1a1423", auto: "From ramp" },
-	{ k: "dither", label: "Dither", type: "bool", def: false },
+	{ k: "dither", label: "Dither", type: "bool" },
 ];
 export const BONE_FIELDS = [
 	P3("pos", "Joint", { req: true }),
@@ -94,10 +97,10 @@ export const BONE_FIELDS = [
 ];
 export const SPRING_FIELDS = [
 	{ k: "bone", label: "Bone", type: "bone", req: true },
-	{ k: "stiffness", label: "Stiffness", type: "num", step: 5, min: 0, def: 120 },
-	{ k: "damping", label: "Damping", type: "num", step: 0.5, min: 0, def: 10 },
-	{ k: "gravity", label: "Gravity", type: "num", step: 0.1, def: 0 },
-	{ k: "limit", label: "Limit", type: "num", step: 1, min: 0, max: 180, unit: "°", def: 60, hint: "Largest deviation from the animated direction" },
+	{ k: "stiffness", label: "Stiffness", type: "num", step: 5, min: 0 },
+	{ k: "damping", label: "Damping", type: "num", step: 0.5, min: 0 },
+	{ k: "gravity", label: "Gravity", type: "num", step: 0.1 },
+	{ k: "limit", label: "Limit", type: "num", step: 1, min: 0, max: 180, unit: "°", hint: "Largest deviation from the animated direction" },
 ];
 export const IK_FIELDS = [
 	{ k: "upper", label: "Upper bone", type: "bone", req: true },
@@ -106,19 +109,19 @@ export const IK_FIELDS = [
 	{ k: "end", label: "End bone", type: "bone", opt: true, auto: "None", hint: "Keeps the orientation its keys give it (foot, hand)" },
 ];
 export const CLIP_FIELDS = [
-	{ k: "desc", label: "Description", type: "text", def: "" },
+	{ k: "desc", label: "Description", type: "text" },
 	{ k: "duration", label: "Length", type: "num", step: 0.05, min: 0.05, unit: "s", req: true, hint: "Pose time; hit stops add output frames on top" },
-	{ k: "loop", label: "Loop", type: "bool", def: true },
-	{ k: "on", label: "Pose every", type: "seg", options: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], def: 1, zero: 1, hint: "Output frames per pose (2 = on twos). Springs, trails and particles still run every frame" },
+	{ k: "loop", label: "Loop", type: "bool" },
+	{ k: "on", label: "Pose every", type: "seg", options: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], zero: 1, hint: "Output frames per pose (2 = on twos). Springs, trails and particles still run every frame" },
 ];
 const CH = ["rot.x", "rot.y", "rot.z", "pos.x", "pos.y", "pos.z", "stretch"];
 const T = (k, label, o = {}) => ({ k, label, type: "num", step: 0.01, min: 0, unit: "s", ...o });
 export const EFFECTS = {
-	osc: { name: "Oscillations", one: "Oscillation", title: (x) => `${x.bone} · ${x.ch}`, make: (d) => ({ bone: d.bones[0].name, ch: "rot.z", amp: 5, freq: 1, phase: 0 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, { k: "ch", label: "Channel", type: "select", options: CH.map((c) => [c, c]), req: true }, { k: "amp", label: "Amplitude", type: "num", step: 0.1, req: true }, { k: "freq", label: "Cycles per clip", type: "num", step: 0.5, def: 1, hint: "Whole numbers keep a loop closed" }, { k: "phase", label: "Phase", type: "num", step: 0.05, def: 0 }] },
-	hitstops: { name: "Hit stops", one: "Hit stop", title: (x) => `${x.t}s · ${x.dur}s`, span: (x) => [x.t, x.t, x.dur], make: (d, tp) => ({ t: tp, dur: 0.08, shake: 1, flash: 1 }), fields: [T("t", "Time", { req: true }), T("dur", "Hold", { req: true }), { k: "shake", label: "Shake", type: "num", step: 0.5, min: 0, unit: "px", def: 0 }, { k: "flash", label: "Flash", type: "num", step: 1, int: true, min: 0, max: 4, def: 0, hint: "Raises every tone by this many steps on the first frames" }] },
-	smears: { name: "Smears", one: "Smear", title: (x) => x.bone, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, from: tp, to: tp + 0.1, span: 0.04, samples: 4 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, T("from", "From", { req: true }), T("to", "To", { req: true }), T("span", "Reach", { def: 0.04, step: 0.005, hint: "How far back in pose time the swept shape reaches" }), { k: "samples", label: "Samples", type: "num", step: 1, int: true, min: 1, max: 16, def: 4 }] },
-	trails: { name: "Trails", one: "Trail", title: (x) => `${x.bone} · ${x.material}`, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, a: [0, 0, 0], b: [0, 0.5, 0], from: tp, to: tp + 0.15, life: 0.1, material: Object.keys(d.materials)[0], width: 0.06 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, P3("a", "Edge start", { req: true }), P3("b", "Edge end", { req: true }), T("from", "From", { req: true }), T("to", "To", { req: true }), T("life", "Life", { def: 0.1 }), { k: "material", label: "Material", type: "mat", req: true }, { k: "width", label: "Width", type: "num", step: 0.01, min: 0, unit: U, def: 0.06 }] },
-	bursts: { name: "Particles", one: "Particle burst", title: (x) => `${x.t}s · ${x.n} · ${x.material}`, span: (x) => [x.t, x.t + (x.span ?? 0)], make: (d, tp) => ({ t: tp, pos: [0, 0.5, 0], n: 8, dir: [0, 1, 0], speed: 1, spread: 1, gravity: 0, life: 0.4, size: 0.08, material: Object.keys(d.materials)[0], seed: 1 }), fields: [T("t", "Time", { req: true }), T("span", "Emit for", { def: 0, hint: "0 = one burst" }), { k: "bone", label: "Bone", type: "bone", opt: true, auto: "None" }, P3("pos", "Position"), { k: "n", label: "Count", type: "num", step: 1, int: true, min: 1, max: 256, req: true }, { k: "dir", label: "Direction", type: "vec", step: 0.1, def: [0, 0, 0] }, { k: "speed", label: "Speed", type: "num", step: 0.1, def: 1, unit: "u/s" }, { k: "spread", label: "Spread", type: "slider", min: 0, max: 1, step: 0.05, def: 1 }, { k: "gravity", label: "Gravity", type: "num", step: 0.1, def: 0 }, { k: "drag", label: "Drag", type: "num", step: 0.1, min: 0, def: 0 }, T("life", "Life", { def: 0.4 }), { k: "size", label: "Size", type: "num", step: 0.01, min: 0, unit: U, def: 0.08 }, { k: "material", label: "Material", type: "mat", req: true }, { k: "floor", label: "Floor height", type: "num", step: 0.05, unit: U, opt: true, def: 0, auto: "None" }, { k: "seed", label: "Seed", type: "num", step: 1, int: true, min: 0, def: 0 }] },
+	osc: { name: "Oscillations", one: "Oscillation", title: (x) => `${x.bone} · ${x.ch}`, make: (d) => ({ bone: d.bones[0].name, ch: "rot.z", amp: 5, freq: 1, phase: 0 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, { k: "ch", label: "Channel", type: "select", options: CH.map((c) => [c, c]), req: true }, { k: "amp", label: "Amplitude", type: "num", step: 0.1, req: true }, { k: "freq", label: "Cycles per clip", type: "num", step: 0.5, hint: "Whole numbers keep a loop closed" }, { k: "phase", label: "Phase", type: "num", step: 0.05 }] },
+	hitstops: { name: "Hit stops", one: "Hit stop", title: (x) => `${x.t}s · ${x.dur}s`, span: (x) => [x.t, x.t, x.dur], make: (d, tp) => ({ t: tp, dur: 0.08, shake: 1, flash: 1 }), fields: [T("t", "Time", { req: true }), T("dur", "Hold", { req: true }), { k: "shake", label: "Shake", type: "num", step: 0.5, min: 0, unit: "px" }, { k: "flash", label: "Flash", type: "num", step: 1, int: true, min: 0, max: 4, hint: "Raises every tone by this many steps on the first frames" }] },
+	smears: { name: "Smears", one: "Smear", title: (x) => x.bone, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, from: tp, to: tp + 0.1, span: 0.04, samples: 4 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, T("from", "From", { req: true }), T("to", "To", { req: true }), T("span", "Reach", { step: 0.005, hint: "How far back in pose time the swept shape reaches" }), { k: "samples", label: "Samples", type: "num", step: 1, int: true, min: 1, max: 16 }] },
+	trails: { name: "Trails", one: "Trail", title: (x) => `${x.bone} · ${x.material}`, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, a: [0, 0, 0], b: [0, 0.5, 0], from: tp, to: tp + 0.15, life: 0.1, material: Object.keys(d.materials)[0], width: 0.06 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, P3("a", "Edge start", { req: true }), P3("b", "Edge end", { req: true }), T("from", "From", { req: true }), T("to", "To", { req: true }), T("life", "Life"), { k: "material", label: "Material", type: "mat", req: true }, { k: "width", label: "Width", type: "num", step: 0.01, min: 0, unit: U }] },
+	bursts: { name: "Particles", one: "Particle burst", title: (x) => `${x.t}s · ${x.n} · ${x.material}`, span: (x) => [x.t, x.t + (x.span ?? 0)], make: (d, tp) => ({ t: tp, pos: [0, 0.5, 0], n: 8, dir: [0, 1, 0], speed: 1, spread: 1, gravity: 0, life: 0.4, size: 0.08, material: Object.keys(d.materials)[0], seed: 1 }), fields: [T("t", "Time", { req: true }), T("span", "Emit for", { hint: "0 = one burst" }), { k: "bone", label: "Bone", type: "bone", opt: true, auto: "None" }, P3("pos", "Position"), { k: "n", label: "Count", type: "num", step: 1, int: true, min: 1, max: 256, req: true }, { k: "dir", label: "Direction", type: "vec", step: 0.1 }, { k: "speed", label: "Speed", type: "num", step: 0.1, unit: "u/s" }, { k: "spread", label: "Spread", type: "slider", min: 0, max: 1, step: 0.05 }, { k: "gravity", label: "Gravity", type: "num", step: 0.1 }, { k: "drag", label: "Drag", type: "num", step: 0.1, min: 0 }, T("life", "Life"), { k: "size", label: "Size", type: "num", step: 0.01, min: 0, unit: U }, { k: "material", label: "Material", type: "mat", req: true }, { k: "floor", label: "Floor height", type: "num", step: 0.05, unit: U, opt: true, def: 0, auto: "None" }, { k: "seed", label: "Seed", type: "num", step: 1, int: true, min: 0 }] },
 };
 export const POSE_FIELDS = [
 	{ k: "rot", label: "Rotation", type: "vec", step: 1, unit: "°", opt: true, def: [0, 0, 0], auto: "—" },
@@ -126,7 +129,21 @@ export const POSE_FIELDS = [
 	{ k: "scale", label: "Scale", type: "vec", step: 0.01, unit: "×", opt: true, def: [1, 1, 1], auto: "—" },
 	{ k: "stretch", label: "Stretch", type: "num", step: 0.01, min: 0.05, unit: "×", opt: true, def: 1, auto: "—", hint: "Lengthens the bone and thins it to keep the volume" },
 ];
-export const IKKEY_FIELDS = [P3("pos", "Target", { req: true }), { k: "w", label: "Weight", type: "slider", min: 0, max: 1, step: 0.05, def: 1 }];
+export const IKKEY_FIELDS = [P3("pos", "Target", { req: true }), { k: "w", label: "Weight", type: "slider", min: 0, max: 1, step: 0.05 }];
+
+// The engine's values for fields left out (engine-fields.json): put in as `def` of the fields that are not automatic
+const D = ENGINE.defaults;
+const withEngine = (defs, section) => defs.forEach((d) => !d.opt && section && d.k in section && (d.def = section[d.k]));
+for (const [k, defs] of Object.entries(PRIM_FIELDS)) withEngine(defs, D.prim[k]);
+for (const defs of [SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL]) withEngine(defs, D.shape);
+withEngine(REGION_FIELDS, D.region);
+for (const [k, defs] of Object.entries(REPEAT_FIELDS)) withEngine(defs, D.repeat[k]);
+withEngine(MATERIAL_BASIC, D.material);
+withEngine(MATERIAL_ADV, D.material);
+withEngine(SPRING_FIELDS, D.spring);
+withEngine(CLIP_FIELDS, D.clip);
+for (const [k, e] of Object.entries(EFFECTS)) withEngine(e.fields, D[k]);
+withEngine(IKKEY_FIELDS, D.ikkey);
 
 const clone = (v) => (v && typeof v === "object" ? structuredClone(v) : v);
 // Rows for the fields of one object in the document. get(doc) returns that object (looked up again inside each undo step).

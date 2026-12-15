@@ -121,3 +121,45 @@ pub fn export_all(asset: &Asset, st: &Style, dir: &Path, base: &str, only: Optio
     std::fs::write(dir.join("relight.glsl"), crate::relight::GLSL).map_err(|e| e.to_string())?;
     Ok(meta)
 }
+
+/// The figure of the palette preview: an asset's rest pose from a quarter view, drawn with a palette (empty = its
+/// own colors) and cropped to its drawn pixels, as a PNG. With `seed`, every material's hue is first turned by an
+/// amount drawn from the seed (the preview for "the agent decides": any colors may come).
+pub fn palette_sample(asset_json: &str, palette: &[String], seed: Option<u64>) -> Result<Vec<u8>, String> {
+    use crate::color::{from_oklch, parse_hex, to_oklch};
+    let mut asset = crate::load_asset(asset_json)?;
+    if let Some(mut s) = seed {
+        let turn = |hex: &str, deg: f32| {
+            let [l, c, h] = to_oklch(parse_hex(hex));
+            to_hex(from_oklch(l, c, (h + deg) % 360.0))
+        };
+        for m in asset.materials.values_mut() {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let deg = (s >> 40) as f32 / (1u64 << 24) as f32 * 360.0;
+            m.color = turn(&m.color, deg);
+            if let Some(r) = m.ramp.as_mut() {
+                r.iter_mut().for_each(|c| *c = turn(c, deg));
+            }
+        }
+    }
+    let s = crate::project::RenderSettings { height: 32, elev: 30.0, palette: palette.to_vec(), ..Default::default() };
+    let l = render_still(&asset, &Style::layered(&asset, &s.style_for(25.0)))?;
+    let solid = |x: usize, y: usize| l.baked[(y * l.w + x) * 4 + 3] > 0;
+    let (mut x0, mut y0, mut x1, mut y1) = (l.w, l.h, 0, 0);
+    for y in 0..l.h {
+        for x in 0..l.w {
+            if solid(x, y) {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+        }
+    }
+    if x0 > x1 {
+        return Ok(png_bytes(1, 1, &[0; 4]));
+    }
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in y0..=y1 {
+        out.extend_from_slice(&l.baked[(y * l.w + x0) * 4..(y * l.w + x1 + 1) * 4]);
+    }
+    Ok(png_bytes(w, h, &out))
+}
