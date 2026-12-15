@@ -32,7 +32,7 @@ const NumBox: FC<{ value: number; min: number; max: number; unit?: string; disab
 	};
 	const step = (k: number) => onChange(Math.min(max, Math.max(min, value + k)));
 	return (
-		<div className={cn("border-input bg-well focus-within:border-primary/70 flex h-8 w-fit items-center overflow-hidden rounded-md border", disabled && "opacity-50")}>
+		<div className={cn("border-input bg-well focus-within:border-primary/70 flex h-6 w-fit items-center overflow-hidden rounded-md border", disabled && "opacity-50")}>
 			{stepper ? (
 				<button type="button" aria-label={t("{label}: decrease", { label })} disabled={disabled || value <= min} onClick={() => step(-1)} className="text-muted-foreground enabled:hover:text-foreground grid h-full w-7 place-items-center enabled:hover:bg-white/5 disabled:opacity-40">
 					<MinusIcon className="size-3.5" />
@@ -51,7 +51,7 @@ const NumBox: FC<{ value: number; min: number; max: number; unit?: string; disab
 					if (e.key === "ArrowUp") (e.preventDefault(), step(e.shiftKey ? 8 : 1));
 					if (e.key === "ArrowDown") (e.preventDefault(), step(e.shiftKey ? -8 : -1));
 				}}
-				className="h-full w-11 bg-transparent text-center font-mono text-[13px] tabular-nums outline-none"
+				className="h-full w-11 bg-transparent text-center font-mono text-[12.5px] tabular-nums outline-none"
 			/>
 			{unit ? <span className="text-muted-foreground pe-2 font-mono text-[12px]">{unit}</span> : null}
 			{stepper ? (

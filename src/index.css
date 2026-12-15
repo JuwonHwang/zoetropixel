@@ -87,4 +87,7 @@
 	.chat-root textarea { resize: none; outline: none; }
 	.chat-root :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 	.chat-root textarea:focus-visible { outline: none; }
+	/* number fields are typed into (and stepped with the arrow keys): the WebKit arrows would take the room of the digits */
+	.chat-root input[type="number"] { -webkit-appearance: textfield; appearance: textfield; }
+	.chat-root input[type="number"]::-webkit-inner-spin-button, .chat-root input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 }

@@ -75,7 +75,7 @@ function animList() {
 	const clips = Object.entries(a.doc.clips ?? {});
 	return [
 		listRow({ on: ST.clip === null, onclick: () => A.pickClip(null) }, icon("box", 12), h("span", { className: "nm" }, t("Base pose"))),
-		...clips.map(([n, c]) => listRow({ on: ST.clip === n, title: c.desc || n, onclick: () => A.pickClip(n), menu: () => [[t("Duplicate"), () => A.pickClip(ops.duplicateClip(n))], [t("Rename"), () => A.renameClip(n)], "-", [t("Delete"), () => A.deleteClip(n), { danger: true }]] }, icon("clip", 12), h("span", { className: "nm" }, n), h("em", {}, `${(+c.duration).toFixed(2)}s`), c.loop === false ? null : h("em", { title: t("Loops") }, "↻"))),
+		...clips.map(([n, c]) => listRow({ on: ST.clip === n, title: c.desc || n, onclick: () => A.pickClip(n), menu: () => [[t("Duplicate"), () => A.pickClip(ops.duplicateClip(n))], [t("Rename"), () => A.renameClip(n)], "-", [t("Delete"), () => A.deleteClip(n), { danger: true }]] }, icon("clip", 12), h("span", { className: "nm" }, n), h("em", {}, `${(+c.duration).toFixed(2)}s`), h("em", { className: "loop", title: c.loop === false ? null : t("Loops") }, c.loop === false ? "" : "↻"))),
 		clips.length ? null : h("div", { className: "zs-empty" }, h("span", {}, t("No animations")), h("button", { type: "button", className: "small", onclick: () => A.pickClip(ops.duplicateClip(null)) }, t("New animation"))),
 	];
 }
@@ -100,7 +100,12 @@ function paintList() {
 	if (!root) return;
 	const def = LISTS[ST.ws];
 	const head = root.querySelector(".zs-list-head"), body = root.querySelector(".zs-list");
-	put(head, h("b", {}, t(def.title)), h("span", { className: "grow" }), def.actions?.());
+	// a stage with several workspaces switches them here, above the list each one shows
+	const ws = A.workspaces?.() ?? [];
+	const title = ws.length > 1
+		? h("nav", { className: "zs-ws", role: "tablist", "aria-label": t("Workspace") }, ws.map(([k, name], i) => h("button", { type: "button", role: "tab", "aria-selected": String(ST.ws === k), className: ST.ws === k ? "on" : "", title: `${t(name)} (⇧${i + 1})`, onclick: () => A.setWorkspace(k) }, t(name))))
+		: h("b", {}, t(def.title));
+	put(head, title, h("span", { className: "grow" }), def.actions?.());
 	const search = root.querySelector(".zs-list-search");
 	search.hidden = !def.search;
 	const top = body.scrollTop;

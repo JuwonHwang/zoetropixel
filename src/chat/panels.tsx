@@ -29,12 +29,17 @@ const PANEL: Record<PanelKind, { name: string; icon: LucideIcon }> = {
 const Dense = createContext(false);
 const Field: FC<{ label: string; children: ReactNode; className?: string; extra?: ReactNode }> = ({ label, children, className, extra }) =>
 	useContext(Dense) ? (
-		<div className={cn("grid min-w-0 grid-cols-[76px_minmax(0,1fr)] items-start gap-x-2", className)}>
-			<span className="text-muted-foreground flex min-h-6 items-center text-[12px]">
-				{label}
-				{extra}
-			</span>
-			<div className="min-w-0">{children}</div>
+		// the label sits on the baseline of the control's first line, whatever the control's height
+		<div className={cn("grid min-w-0 grid-cols-[76px_minmax(0,1fr)] items-baseline gap-x-2", className)}>
+			<span className="text-muted-foreground text-[12px]">{label}</span>
+			{extra ? (
+				<div className="flex min-w-0 items-baseline gap-2">
+					<div className="min-w-0 flex-1">{children}</div>
+					{extra}
+				</div>
+			) : (
+				<div className="min-w-0">{children}</div>
+			)}
 		</div>
 	) : (
 		<div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
@@ -115,7 +120,7 @@ const CellField: FC = () => {
 	const { snap } = useHost();
 	const d = snap.doc;
 	return (
-		<span className="flex min-h-6 items-center font-mono text-[12.5px] tabular-nums">
+		<span className="flex min-h-6 items-center text-[12.5px] tabular-nums">
 			{d.height}×{d.height} px
 		</span>
 	);
@@ -247,12 +252,15 @@ const AnimPicker: FC<{ disabled: boolean }> = ({ disabled }) => {
 // ---------- Sprite settings ----------
 // Frame count: a global value plus per-animation overrides. Empty falls back to the global value (or the model's value)
 const NumBox: FC<{ value: number | null; placeholder: string; label: string; disabled: boolean; step?: number; onSet: (n: number | null) => void }> = ({ value, placeholder, label, disabled, step = 1, onSet }) => {
-	const [text, setText] = useState(value == null ? "" : String(value));
-	useEffect(() => setText(value == null ? "" : String(value)), [value]);
+	// shown to the step's precision (a length kept as 2.5699999 reads 2.57)
+	const show = (v: number | null) => (v == null ? "" : String(step < 1 ? Math.round(v * 100) / 100 : v));
+	const [text, setText] = useState(show(value));
+	useEffect(() => setText(show(value)), [value]);
 	const commit = () => {
+		if (text === show(value)) return; // unchanged: the rounded text must not replace the kept value
 		const n = text.trim() === "" ? null : Number(text);
 		if (n == null || Number.isFinite(n)) onSet(n);
-		else setText(value == null ? "" : String(value));
+		else setText(show(value));
 	};
 	return <input type="number" min={step} step={step} value={text} placeholder={placeholder} aria-label={label} disabled={disabled} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} className="border-input bg-well h-6 w-14 shrink-0 rounded-md border px-1.5 text-right font-mono text-[12.5px] tabular-nums disabled:opacity-50" />;
 };
@@ -273,9 +281,9 @@ const FramesField: FC = () => {
 		<div className="flex flex-col gap-1 text-[12.5px]">
 			<div className="text-muted-foreground flex items-center gap-1.5 text-[11.5px]">
 				<span className="min-w-0 flex-1" />
-				<span className="w-14 text-right">{t("Time (s)")}</span>
-				<span className="w-14 text-right">FPS</span>
-				<span className="w-14 text-right">{t("Frames")}</span>
+				<span className="w-14 px-1.5 text-right">{t("Time (s)")}</span>
+				<span className="w-14 px-1.5 text-right">FPS</span>
+				<span className="w-14 px-1.5 text-right">{t("Frames")}</span>
 			</div>
 			<div className="flex items-center gap-1.5">
 				<span className="text-muted-foreground min-w-0 flex-1 truncate">{t("All motions")}</span>

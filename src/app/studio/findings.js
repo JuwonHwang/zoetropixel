@@ -21,4 +21,6 @@ const TEXT = {
 	"clip.reach": (a) => t("The IK target of {chain} at {t} s is {d} units from the joint, but the chain is {reach} long.", a),
 };
 
-export const findingText = (f) => (f.args && TEXT[f.code] ? TEXT[f.code](f.args) : f.message);
+// a number and its unit stay on one line
+const keepUnits = (s) => s.replace(/(\d) (?=(px|s|units)\b)/g, "$1\u00a0");
+export const findingText = (f) => keepUnits(f.args && TEXT[f.code] ? TEXT[f.code](f.args) : f.message);
