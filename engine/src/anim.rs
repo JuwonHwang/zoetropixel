@@ -1,5 +1,5 @@
-// Animation: sparse keyframes with easing, frame holds, two-bone IK, spring bones,
-// squash and stretch, smear ghosts, weapon trails and deterministic particles. Output is one Frame per 1/60 s.
+// Animation: sparse keyframes with easing, frame holds, two-bone IK, spring bones, squash and stretch and smear
+// ghosts. Output is one Frame per 1/60 s.
 use crate::math::*;
 use crate::spec::*;
 use std::collections::HashMap;
@@ -225,30 +225,6 @@ impl Default for Local {
     }
 }
 
-/// A capsule (or, with `c`, a thick triangle) in world space made by an effect (trail, particle).
-#[derive(Clone, Debug)]
-pub struct Extra {
-    pub a: V3,
-    pub b: V3,
-    pub c: Option<V3>,
-    pub ra: f32,
-    pub rb: f32,
-    pub material: String,
-    pub blend: f32,
-    pub group: u32,
-    /// Ramp level relative to the base, fixed by the effect's age.
-    pub level: i8,
-}
-/// Where an FX asset's clip is placed in a model clip (spec::FxUse), for Player::effects.
-pub struct Place<'p> {
-    /// Model-space transform of the placement at a time of the FX clip (seconds since it started).
-    pub at: Box<dyn Fn(f32) -> Aff + 'p>,
-    /// Prefix of the FX asset's materials in the drawn asset ("fx0/").
-    pub prefix: String,
-    /// Added to the effects' group numbers, so placements do not blend into each other.
-    pub groups: u32,
-    pub seed: u32,
-}
 /// Earlier pose of a bone subtree, drawn together with the current one (smear).
 #[derive(Clone)]
 pub struct Ghost {
@@ -262,14 +238,9 @@ pub struct Frame {
     /// Rest space → posed model space, per bone.
     pub mats: Vec<Aff>,
     pub ghosts: Vec<Ghost>,
-    pub extras: Vec<Extra>,
     pub pose_t: f32,
     /// True when the pose is the same as in the previous frame (a hold).
     pub held: bool,
-    /// Bones whose shapes are not drawn in this frame (placed FX that do not play); empty = none.
-    pub off: Vec<bool>,
-    /// A placed FX asset's shapes are drawn in this frame (render::Pass::Fx).
-    pub fx: bool,
 }
 
 pub struct Player<'a> {
@@ -395,85 +366,6 @@ impl<'a> Player<'a> {
         mats
     }
 
-    /// Trails and particles of the clip at real time `real` (pose time `tp`), in model space, added to `out`.
-    /// `place`: the clip is an FX asset's, placed in a model clip; it gives the material prefix, group numbers,
-    /// seed and the placement's transform at a time of this clip (the FX then plays once).
-    pub fn effects(&self, real: f32, tp: f32, place: Option<&Place>, out: &mut Vec<Extra>) {
-        let c = self.clip;
-        let host = |t: f32| place.map(|p| (p.at)(t)).unwrap_or(Aff::ID);
-        let (prefix, gbase, seed0) = place.map(|p| (p.prefix.as_str(), p.groups, p.seed)).unwrap_or(("", 0, 0));
-        let looped = c.looped && place.is_none();
-        for (ti, tr) in c.trails.iter().enumerate() {
-            if tp < tr.from || tp > tr.to + tr.life {
-                continue;
-            }
-            let Some(&b) = self.rig.index.get(&tr.bone) else { continue };
-            let (t1, t0) = (tp.min(tr.to), (tp - tr.life).max(tr.from));
-            if t1 - t0 < 1e-4 {
-                continue;
-            }
-            // crescent ribbon: the surface swept by the outer part of the segment, as thick triangles;
-            // the newest edge reaches furthest down the blade, the oldest end tapers to the tip
-            let k = 12;
-            let (pa, pb) = (V3::from(tr.a), V3::from(tr.b));
-            let at = |i: usize| {
-                let u = i as f32 / k as f32;
-                let t = mix(t0, t1, u);
-                let (m, h) = (self.pose(t), host(t));
-                (h.apply(m[b].apply(pa.lerp(pb, 1.0 - 0.5 * u * u))), h.apply(m[b].apply(pb)))
-            };
-            let ws = host(tp).r.apply(v3(1.0, 0.0, 0.0)).len();
-            let mut prev = at(0);
-            for i in 0..k {
-                let cur = at(i + 1);
-                let u = (i as f32 + 0.5) / k as f32;
-                let level = if u > 0.78 { 2 } else if u > 0.5 { 1 } else if u > 0.25 { 0 } else { -1 };
-                let w = tr.width * ws * (0.1 + 0.9 * u);
-                for (a, bb, cc) in [(prev.0, prev.1, cur.1), (prev.0, cur.1, cur.0)] {
-                    out.push(Extra { a, b: bb, c: Some(cc), ra: w, rb: w, material: format!("{prefix}{}", tr.material), blend: 0.0, group: gbase + 1000 + ti as u32, level });
-                }
-                prev = cur;
-            }
-        }
-        let total = self.frame_count() as f32 / FPS;
-        for (bi, bu) in c.bursts.iter().enumerate() {
-            let bone = bu.bone.as_ref().and_then(|b| self.rig.index.get(b)).copied();
-            for i in 0..bu.n {
-                let seed = bu.seed.wrapping_add(seed0).wrapping_mul(7919).wrapping_add(bi as u32 * 131 + i * 17);
-                let te = bu.t + bu.span * hash1(seed);
-                let mut age = real - te;
-                if looped {
-                    age = age.rem_euclid(total);
-                }
-                if age < 0.0 || age >= bu.life {
-                    continue;
-                }
-                // a placed FX's particles leave from where its placement is at their emission time
-                let h = host(te);
-                let local = match bone {
-                    Some(b) => self.pose(te)[b].apply(V3::from(bu.pos)),
-                    None => V3::from(bu.pos),
-                };
-                let origin = h.apply(local);
-                let rnd = v3(hash1(seed + 1) * 2.0 - 1.0, hash1(seed + 2) * 2.0 - 1.0, hash1(seed + 3) * 2.0 - 1.0).norm();
-                let d = V3::from(bu.dir);
-                let dir = if d.len() < 1e-5 { rnd } else { (d.norm() * (1.0 - bu.spread) + rnd * bu.spread).norm() };
-                let vel = h.r.apply(dir * (bu.speed * (0.55 + 0.9 * hash1(seed + 4))));
-                let ta = if bu.drag > 0.0 { (1.0 - (-bu.drag * age).exp()) / bu.drag } else { age };
-                let mut p = origin + vel * ta + v3(0.0, -0.5 * bu.gravity * age * age, 0.0);
-                let r = bu.size * h.r.apply(v3(1.0, 0.0, 0.0)).len() * 0.5 * (1.0 - age / bu.life).powf(0.6) * (0.7 + 0.6 * hash1(seed + 5));
-                let mut tail = 0.012;
-                if let Some(fl) = bu.floor {
-                    if p.y < fl + r {
-                        p.y = fl + r;
-                        tail = 0.0;
-                    }
-                }
-                out.push(Extra { c: None, a: p, b: p - vel * (tail * (1.0 - age / bu.life)), ra: r, rb: r * 0.7, material: format!("{prefix}{}", bu.material), blend: 0.0, group: gbase + 2000 + bi as u32, level: if age < bu.life * 0.35 { 2 } else if age < bu.life * 0.7 { 1 } else { 0 } });
-            }
-        }
-    }
-
     /// Real-time length in output frames.
     pub fn frame_count(&self) -> usize {
         ((self.clip.duration * FPS).round() as usize).max(1)
@@ -491,8 +383,7 @@ impl<'a> Player<'a> {
         for pass in 0..passes {
             let mut last_tq = f32::NAN;
             for f in 0..n {
-                let real = f as f32 * dt;
-                let tp = real;
+                let tp = f as f32 * dt;
                 let on = c.on.max(1) as f32;
                 let tq = if c.on > 1 { (tp * FPS / on + 1e-3).floor() * on / FPS } else { tp };
                 let mut mats = self.pose(tq);
@@ -533,7 +424,7 @@ impl<'a> Player<'a> {
                 if pass + 1 < passes {
                     continue;
                 }
-                let mut fr = Frame { mats, ghosts: vec![], extras: vec![], pose_t: tq, held: (tq - last_tq).abs() < 1e-6, off: vec![], fx: false };
+                let mut fr = Frame { mats, ghosts: vec![], pose_t: tq, held: (tq - last_tq).abs() < 1e-6 };
                 last_tq = tq;
                 for sm in &c.smears {
                     if tp < sm.from || tp > sm.to {
@@ -546,7 +437,6 @@ impl<'a> Player<'a> {
                         fr.ghosts.push(Ghost { bones: self.rig.subtree[b].clone(), mats: self.pose((tp - back).max(sm.from - sm.span)), age: j as f32 / nsm as f32 });
                     }
                 }
-                self.effects(real, tp, None, &mut fr.extras);
                 out.push(fr);
             }
         }
@@ -557,5 +447,5 @@ impl<'a> Player<'a> {
 /// Frame of the rest pose.
 pub fn rest_frame(asset: &Asset, res: f32) -> Result<Frame, String> {
     let rig = Rig::new(asset, res)?;
-    Ok(Frame { mats: rig.rest(), ghosts: vec![], extras: vec![], pose_t: 0.0, held: false, off: vec![], fx: false })
+    Ok(Frame { mats: rig.rest(), ghosts: vec![], pose_t: 0.0, held: false })
 }

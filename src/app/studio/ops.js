@@ -51,7 +51,7 @@ export function boneRefs(d, name) {
 	if (d.bones.some((b) => b.parent === name)) refs.push("child bones");
 	if ((d.springs ?? []).some((s) => s.bone === name)) refs.push("springs");
 	if ((d.ik ?? []).some((k) => [k.upper, k.lower, k.end].includes(name))) refs.push("IK");
-	if (Object.values(d.clips ?? {}).some((c) => c.keys.some((k) => k.pose?.[name]) || ["osc", "smears", "trails", "bursts"].some((e) => (c[e] ?? []).some((x) => x.bone === name)))) refs.push("animations");
+	if (Object.values(d.clips ?? {}).some((c) => c.keys.some((k) => k.pose?.[name]) || ["osc", "smears"].some((e) => (c[e] ?? []).some((x) => x.bone === name)))) refs.push("animations");
 	return refs;
 }
 export function addBone() {
@@ -83,7 +83,7 @@ export function renameBone(old, name) {
 		for (const k of dd.ik ?? []) for (const f of ["upper", "lower", "end"]) if (k[f] === old) k[f] = name;
 		for (const c of Object.values(dd.clips ?? {})) {
 			for (const k of c.keys) swapKey(k.pose);
-			for (const e of ["osc", "smears", "trails", "bursts"]) for (const x of c[e] ?? []) if (x.bone === old) x.bone = name;
+			for (const e of ["osc", "smears"]) for (const x of c[e] ?? []) if (x.bone === old) x.bone = name;
 		}
 	}, { structural: true });
 	if (ST.sel.poseBone === old) ST.sel.poseBone = name;
@@ -102,7 +102,7 @@ export function descendants(d, name) {
 // ---------- Materials ----------
 export const materialUsers = (d, name) => d.shapes.map((s, i) => [s, i]).filter(([s]) => s.material === name || s.region?.material === name);
 export function materialRefs(d, name) {
-	return materialUsers(d, name).length + Object.values(d.clips ?? {}).reduce((n, c) => n + ["trails", "bursts"].reduce((m, e) => m + (c[e] ?? []).filter((x) => x.material === name).length, 0), 0);
+	return materialUsers(d, name).length;
 }
 // A copy of shape i's material for that shape alone (the others keep the shared one)
 export function splitMaterial(i) {
@@ -138,7 +138,6 @@ export function renameMaterial(old, name) {
 		dd.materials[name] = dd.materials[old];
 		delete dd.materials[old];
 		for (const s of dd.shapes) { if (s.material === old) s.material = name; if (s.region?.material === old) s.region.material = name; }
-		for (const c of Object.values(dd.clips ?? {})) for (const e of ["trails", "bursts"]) for (const x of c[e] ?? []) if (x.material === old) x.material = name;
 	}, { structural: true });
 	ST.sel.mat = name;
 	return true;

@@ -71,14 +71,10 @@ pub fn clip_frames(asset: &Asset, clip: &str, style: &Style, fps: u32) -> Result
 }
 /// The same, with the clip's length in engine frames.
 pub fn clip_render(asset: &Asset, clip: &str, style: &Style, fps: u32) -> Result<(Vec<Layers>, usize), String> {
-    clip_render_fx(asset, clip, style, fps, &crate::fx::Lib::new())
-}
-/// The same, with the FX assets the clip places.
-pub fn clip_render_fx(model: &Asset, clip: &str, style: &Style, fps: u32, lib: &crate::fx::Lib) -> Result<(Vec<Layers>, usize), String> {
-    let c = model.clips.get(clip).ok_or(format!("clip {clip} does not exist"))?;
-    let (asset, baked) = crate::fx::prepare(model, c, style.res as f32, lib)?;
-    let asset = asset.as_ref();
+    let c = asset.clips.get(clip).ok_or(format!("clip {clip} does not exist"))?;
     let ctx = Ctx::new(asset, style)?;
+    let player = anim::Player::new(asset, c, style.res as f32)?;
+    let baked = player.bake();
     let picks = sample(baked.len(), fps, c.looped);
     if !style.stable {
         return Ok((picks.par_iter().map(|&i| render::render(&ctx, asset, &baked[i], None)).collect(), baked.len()));
@@ -92,23 +88,15 @@ pub fn clip_render_fx(model: &Asset, clip: &str, style: &Style, fps: u32, lib: &
     Ok((picks.iter().map(|&i| render::render(&ctx, asset, &baked[i], Some(&mut st))).collect(), baked.len()))
 }
 
-pub struct FxLayers {
-    pub fx: Vec<u8>,
-    pub fx_back: Vec<u8>,
-}
-
 pub struct Sheet {
     pub w: usize,
     pub h: usize,
     pub frames: usize,
     pub cols: usize,
-    /// PNG files of the three channels, same layout. `baked` holds body and FX together.
+    /// PNG files of the three channels, same layout.
     pub baked: Vec<u8>,
     pub albedo: Vec<u8>,
     pub normal: Vec<u8>,
-    /// When some frame has FX (trails, particles, placed FX assets): the FX in front of and behind the body, same
-    /// layout (render::Layers); `albedo` and `normal` are the body's. None when no frame has FX.
-    pub layers: Option<FxLayers>,
     /// Sheet description in the board's format (w, h, frames, cols, tags, ms) with direction and timing per tag.
     pub meta: Value,
     pub clips: Vec<ClipOut>,
@@ -136,10 +124,6 @@ fn pack(frames: &[&[u8]], w: usize, h: usize, cols: usize) -> Vec<u8> {
 /// Clips are laid out in the order of the settings, directions in the order of `angles`; no clips = one still
 /// frame per direction, tagged idle_<direction> like the board's stills.
 pub fn render(asset: &Asset, s: &RenderSettings, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Sheet, String> {
-    render_fx(asset, &crate::fx::Lib::new(), s, cancelled)
-}
-/// The same, with the FX assets the clips place.
-pub fn render_fx(asset: &Asset, lib: &crate::fx::Lib, s: &RenderSettings, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Sheet, String> {
     s.validate()?;
     let res = s.height as usize;
     struct Unit {
@@ -165,7 +149,7 @@ pub fn render_fx(asset: &Asset, lib: &crate::fx::Lib, s: &RenderSettings, cancel
             }
             let st = Style::layered(asset, &s.style_for(u.angle));
             match u.clip {
-                Some(ci) => clip_render_fx(asset, &s.clips[ci].id, &st, s.clips[ci].out_fps(), lib),
+                Some(ci) => clip_render(asset, &s.clips[ci].id, &st, s.clips[ci].out_fps()),
                 None => Ok((vec![crate::render_still(asset, &st)?], 1)),
             }
         })
@@ -203,11 +187,7 @@ pub fn render_fx(asset: &Asset, lib: &crate::fx::Lib, s: &RenderSettings, cancel
     }
     let cols = pack_cols(res, all.len());
     let (sw, sh) = (cols * res, all.len().div_ceil(cols) * res);
-    let png = |f: fn(&Layers) -> &[u8]| crate::export::png_bytes(sw, sh, &pack(&all.iter().map(f).collect::<Vec<_>>(), res, res, cols));
-    // a frame without FX has no FX layers: it adds empty cells to them
-    let blank = vec![0u8; res * res * 4];
-    let fx_png = |f: fn(&Layers) -> &[u8]| crate::export::png_bytes(sw, sh, &pack(&all.iter().map(|l| if l.has_fx() { f(l) } else { blank.as_slice() }).collect::<Vec<_>>(), res, res, cols));
-    let layers = all.iter().any(Layers::has_fx).then(|| FxLayers { fx: fx_png(|l| &l.fx_front), fx_back: fx_png(|l| &l.fx_back) });
+    let png = |f: fn(&Layers) -> &Vec<u8>| crate::export::png_bytes(sw, sh, &pack(&all.iter().map(|l| f(l).as_slice()).collect::<Vec<_>>(), res, res, cols));
     // where the origin lies in every frame at the sheet's view angle (pixels from the top-left), and the model
     // units one frame side spans
     let st = Style::layered(asset, &s.style_for(0.0));
@@ -215,8 +195,8 @@ pub fn render_fx(asset: &Asset, lib: &crate::fx::Lib, s: &RenderSettings, cancel
     // rounded as f64, so the JSON says 27.09 and not the f32 value 27.0900001
     let pivot = [((at[0] * res as f32) as f64 * 100.0).round() / 100.0, ((at[1] * res as f32) as f64 * 100.0).round() / 100.0];
     let meta = json!({
-        "w": res, "h": res, "frames": all.len(), "cols": cols, "tags": tags, "ms": ms, "fx": layers.is_some(),
+        "w": res, "h": res, "frames": all.len(), "cols": cols, "tags": tags, "ms": ms,
         "engine": { "fps": anim::FPS, "elev": s.elev, "pivot": pivot, "span": asset.view.size, "clips": clips, "angles": s.angles },
     });
-    Ok(Sheet { w: res, h: res, frames: all.len(), cols, baked: png(|l| &l.baked), albedo: png(|l| &l.albedo), normal: png(|l| &l.normal), layers, meta, clips })
+    Ok(Sheet { w: res, h: res, frames: all.len(), cols, baked: png(|l| &l.baked), albedo: png(|l| &l.albedo), normal: png(|l| &l.normal), meta, clips })
 }

@@ -416,13 +416,9 @@ pub async fn project_still(projects: State<'_, Projects>, id: String, angle: f32
 }
 
 /// Blob layout (as engine_render): u32 little-endian length of the JSON, the JSON, then the PNG files.
-/// The blob of a rendered sheet: baked, albedo and normal, and the FX layers when some frame has FX.
+/// The blob of a rendered sheet: baked, albedo and normal.
 fn sheet_blob(v: impl Serialize, sh: &sheet::Sheet) -> Vec<u8> {
-    let mut pngs: Vec<(&str, &[u8])> = vec![("baked", &sh.baked), ("albedo", &sh.albedo), ("normal", &sh.normal)];
-    if let Some(l) = &sh.layers {
-        pngs.extend([("fx", l.fx.as_slice()), ("fx_back", l.fx_back.as_slice())]);
-    }
-    blob(json!({ "version": v, "meta": sh.meta }), &pngs)
+    blob(json!({ "version": v, "meta": sh.meta }), &[("baked", &sh.baked), ("albedo", &sh.albedo), ("normal", &sh.normal)])
 }
 fn blob(info: Value, pngs: &[(&str, &[u8])]) -> Vec<u8> {
     let mut info = info;
@@ -443,13 +439,6 @@ fn blob(info: Value, pngs: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// The FX assets an asset's clips place, read from the project the asset folder is in (none for an asset that is
-/// not saved in a project).
-fn fx_lib(asset_dir: Option<&str>, asset: &zpx_engine::spec::Asset) -> zpx_engine::fx::Lib {
-    let root = asset_dir.and_then(|d| folder::project_root(Path::new(d)));
-    folder::fx_lib(root.as_deref(), asset).0
-}
-
 /// Renders the sheet of the current asset with the current settings and records it as a new version.
 /// Returns { version, meta } and the baked, albedo and normal sheets. A render whose asset or settings changed
 /// meanwhile, or that was cancelled, makes no version.
@@ -458,14 +447,14 @@ pub async fn project_render(app: AppHandle, projects: State<'_, Projects>, id: S
     let p = projects.inner().clone();
     let id2 = id.clone();
     let (out, rev) = blocking(move || {
-        let (asset, doc, settings, rev, cancel, dir) = p.with(&id2, |e| {
+        let (asset, doc, settings, rev, cancel) = p.with(&id2, |e| {
             // lengths and loop settings changed in the settings are applied to the clips first
             e.engine.apply_timing()?;
             let (a, d, s, r) = e.engine.render_input()?;
-            Ok((a, d, s, r, e.cancel.clone(), e.dir.clone()))
+            Ok((a, d, s, r, e.cancel.clone()))
         })?;
         let job_cancelled = || cancel.load(Ordering::Relaxed);
-        let sh = sheet::render_fx(&asset, &fx_lib(dir.as_deref(), &asset), &settings, &job_cancelled)?;
+        let sh = sheet::render(&asset, &settings, &job_cancelled)?;
         p.with(&id2, |e| {
             if cancel.load(Ordering::Relaxed) && e.engine.job.as_ref().map(|j| j.cancelled).unwrap_or(false) {
                 return Err("cancelled".into());
@@ -485,8 +474,8 @@ pub async fn project_render(app: AppHandle, projects: State<'_, Projects>, id: S
 pub async fn project_sheet(projects: State<'_, Projects>, id: String, n: u32) -> Result<tauri::ipc::Response, String> {
     let p = projects.inner().clone();
     blocking(move || {
-        let (asset, settings, v, dir) = p.with(&id, |e| e.engine.version_input(n).map(|(a, s, v)| (a, s, v, e.dir.clone())))?;
-        let sh = sheet::render_fx(&asset, &fx_lib(dir.as_deref(), &asset), &settings, &|| false)?;
+        let (asset, settings, v) = p.with(&id, |e| e.engine.version_input(n))?;
+        let sh = sheet::render(&asset, &settings, &|| false)?;
         Ok(tauri::ipc::Response::new(sheet_blob(v, &sh)))
     })
     .await

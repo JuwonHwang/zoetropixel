@@ -174,7 +174,6 @@ export default {
 	"Start from": "시작",
 	"A request to the agent": "에이전트에게 요청",
 	"A blank model (by hand)": "빈 모델 (직접 만들기)",
-	"A blank FX (by hand)": "빈 FX (직접 만들기)",
 	"Example: {name}": "예제: {name}",
 	"The asset is a folder in the project. Everything made for it is written there.": "에셋은 프로젝트 안의 폴더다. 에셋을 위해 만든 것은 모두 그 폴더에 저장된다.",
 	"Lists": "목록",

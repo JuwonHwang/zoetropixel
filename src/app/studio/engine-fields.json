@@ -1,47 +1,11 @@
 {
   "defaults": {
-    "bursts": {
-      "dir": [
-        0,
-        0,
-        0
-      ],
-      "drag": 0,
-      "gravity": 0,
-      "life": 0.4,
-      "pos": [
-        0,
-        0,
-        0
-      ],
-      "seed": 0,
-      "size": 0.08,
-      "span": 0,
-      "speed": 1,
-      "spread": 1
-    },
     "clip": {
-      "bursts": [],
       "desc": "",
       "loop": true,
       "on": 1,
       "osc": [],
-      "smears": [],
-      "trails": []
-    },
-    "fx": {
-      "pos": [
-        0,
-        0,
-        0
-      ],
-      "rot": [
-        0,
-        0,
-        0
-      ],
-      "scale": 1,
-      "seed": 0
+      "smears": []
     },
     "group": {
       "blend": 0
@@ -127,10 +91,6 @@
       "gravity": 0,
       "limit": 60,
       "stiffness": 120
-    },
-    "trails": {
-      "life": 0.1,
-      "width": 0.06
     }
   },
   "kinds": [

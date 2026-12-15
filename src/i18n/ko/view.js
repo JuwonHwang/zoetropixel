@@ -3,7 +3,6 @@ export default {
 	"Style": "스타일",
 	"Sprite sheet": "스프라이트 시트",
 	"Agent picks": "에이전트가 정함",
-	"Count": "장 수",
 	"Image engine": "그림 엔진",
 	"Chosen": "고른 후보",
 	"{n}s": "{n}초",

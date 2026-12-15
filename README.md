@@ -174,7 +174,6 @@ Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `d
     <asset>.zpa.json         the engine asset (absent before the model stage)
     refs/                    reference images, candidates, your own images
     versions/v<n>/           asset.zpa.json the version was rendered from, sheet.png, sheet.albedo.png, sheet.normal.png
-                             (and sheet.fx.png, sheet.fx-back.png when it has trails, particles or placed FX)
 ```
 
 - `doc`: the request, settings, plan, chat and version list of the asset.

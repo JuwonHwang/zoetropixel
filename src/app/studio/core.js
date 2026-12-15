@@ -63,7 +63,6 @@ export const ST = {
 	findings: null, // the engine check of the project asset shown: { model: { state, report }, clips: { id: { state, report } } }
 	timing: null, // the sheet's frame settings from the board: { all, busy, rows: [{ id, own, fps, sec, n }] } (setSheetTiming)
 	timingSet: null, // (anim, key, value) changes them as the sheet stage does
-	project: null, // { dir, fx: [{ rel, name, clips: { name: seconds }, modified }] }: the project folder and its FX assets (setSheetInfo)
 	goStage: null, // (stage) shows a stage of the board: "image" (request) or "sheet"
 	sheet: null, // the board's sheet settings for a project asset: { height, elev, view, palette, paletteName } (setSheetTiming)
 	error: "",

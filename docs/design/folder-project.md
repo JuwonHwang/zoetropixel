@@ -19,11 +19,8 @@ There is no import of `.zpx` files and no migration of older formats: the app wa
       versions/v<n>/
         asset.zpa.json       the asset the version was rendered from
         sheet.png  sheet.albedo.png  sheet.normal.png
-        sheet.fx.png  sheet.fx-back.png   when the sheet has trails, particles or placed FX
 ```
 
-An asset whose engine asset has `kind: "fx"` is an FX asset: model clips place it by its folder's path from the
-project folder (`clips.<name>.fx[].use`). Renders read the FX assets from their folders as saved.
 
 - `doc`: the board's per-asset state (request, settings, plan, thread, versions …), what `.zpx` held as `doc`.
 - `images`: image key → `{ file, meta }`. The keys stay what the app uses in memory; the files are plain PNGs.

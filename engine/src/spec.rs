@@ -26,12 +26,6 @@ fn o3() -> [f32; 3] {
 pub struct Asset {
     #[serde(default)]
     pub name: String,
-    /// "fx": an effect (muzzle flash, dust, slash) that model clips place on their bones (Clip::fx); empty: a model.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub kind: String,
-    /// Set by fx::assemble: shapes from this index on belong to placed FX assets. Not part of the document.
-    #[serde(skip)]
-    pub fx_from: Option<usize>,
     #[serde(default)]
     pub desc: String,
     /// Frame: world units spanned by the square sprite frame, and the model-space point at the pivot.
@@ -360,68 +354,6 @@ fn smear_n() -> u32 {
     4
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Trail {
-    pub bone: String,
-    /// Segment that sweeps the ribbon (rest space), e.g. blade base and tip.
-    pub a: [f32; 3],
-    pub b: [f32; 3],
-    pub from: f32,
-    pub to: f32,
-    #[serde(default = "trail_life")]
-    pub life: f32,
-    pub material: String,
-    #[serde(default = "trail_w")]
-    pub width: f32,
-}
-fn trail_life() -> f32 {
-    0.10
-}
-fn trail_w() -> f32 {
-    0.06
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Burst {
-    pub t: f32,
-    #[serde(default)]
-    pub bone: Option<String>,
-    #[serde(default = "z3")]
-    pub pos: [f32; 3],
-    pub n: u32,
-    #[serde(default = "z3")]
-    pub dir: [f32; 3],
-    #[serde(default = "one")]
-    pub speed: f32,
-    /// 0 = all along dir, 1 = any direction.
-    #[serde(default = "one")]
-    pub spread: f32,
-    #[serde(default)]
-    pub gravity: f32,
-    #[serde(default = "burst_life")]
-    pub life: f32,
-    /// Particle size in units at birth.
-    #[serde(default = "burst_size")]
-    pub size: f32,
-    pub material: String,
-    #[serde(default)]
-    pub seed: u32,
-    /// Particles keep being emitted for this long after t (0 = one burst).
-    #[serde(default)]
-    pub span: f32,
-    #[serde(default)]
-    pub drag: f32,
-    /// Height (model y) at which particles land and stay until their life ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub floor: Option<f32>,
-}
-fn burst_life() -> f32 {
-    0.4
-}
-fn burst_size() -> f32 {
-    0.08
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Clip {
     #[serde(default)]
@@ -433,44 +365,11 @@ pub struct Clip {
     pub keys: Vec<Key>,
     #[serde(default)]
     pub osc: Vec<Osc>,
-    /// Pose is sampled every `on` output frames (2 = on twos); springs, trails and particles still run every frame.
+    /// Pose is sampled every `on` output frames (2 = on twos); springs still run every frame.
     #[serde(default)]
     pub on: u32,
     #[serde(default)]
     pub smears: Vec<Smear>,
-    #[serde(default)]
-    pub trails: Vec<Trail>,
-    #[serde(default)]
-    pub bursts: Vec<Burst>,
-    /// FX assets placed on the model during the clip (drawn into the FX layers, see render::Pass).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fx: Vec<FxUse>,
-}
-
-/// An FX asset placed in a clip: from time `t` (seconds of the clip, like Burst::t) the FX asset's clip plays once,
-/// at `pos` / `rot` / `scale` in the space of `bone` (none: model space). Its shapes follow the bone; its particles
-/// leave from where the bone is when they are emitted and then move on their own.
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct FxUse {
-    /// The FX asset: its path in the project (the engine is given the FX documents by that name).
-    #[serde(rename = "use")]
-    pub asset: String,
-    /// Clip of the FX asset; none = its first clip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bone: Option<String>,
-    #[serde(default = "z3")]
-    pub pos: [f32; 3],
-    /// Degrees about x, y, z (the same order as Shape::rot).
-    #[serde(default = "z3")]
-    pub rot: [f32; 3],
-    #[serde(default = "one")]
-    pub scale: f32,
-    pub t: f32,
-    /// Added to the seeds of the FX asset's particles, so two uses of one FX differ.
-    #[serde(default)]
-    pub seed: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -620,9 +519,6 @@ pub fn studio_fields() -> serde_json::Value {
         "clip": clip,
         "osc": of::<Osc>(json!({ "bone": "b", "ch": "c", "amp": 1 })),
         "smears": of::<Smear>(json!({ "bone": "b", "from": 0, "to": 0 })),
-        "trails": of::<Trail>(json!({ "bone": "b", "a": v3, "b": v3, "from": 0, "to": 0, "material": "m" })),
-        "bursts": of::<Burst>(json!({ "t": 0, "n": 1, "material": "m" })),
-        "fx": of::<FxUse>(json!({ "use": "u", "t": 0 })),
         "ikkey": of::<IkKey>(json!({ "pos": v3 })),
     }));
     json!({ "kinds": crate::render::KINDS, "defaults": defaults })

@@ -120,12 +120,10 @@ async function decode(buf) {
 }
 function keep(key, x) {
 	// A sheet drawn earlier under this key (a version that was discarded without saving) is replaced
-	for (const k of [key, `${key}:alb`, `${key}:nm`, `${key}:fx`, `${key}:fxb`]) ASSETS.delete(k), IMG.delete(k);
+	for (const k of [key, `${key}:alb`, `${key}:nm`]) ASSETS.delete(k), IMG.delete(k);
 	addAsset(key, x.urls.baked, x.info.meta);
 	addAsset(`${key}:alb`, x.urls.albedo, x.info.meta);
 	addAsset(`${key}:nm`, x.urls.normal, x.info.meta);
-	// trails and particles in front of and behind the body, when the sheet has them
-	if (x.urls.fx) addAsset(`${key}:fx`, x.urls.fx, x.info.meta), addAsset(`${key}:fxb`, x.urls.fx_back, x.info.meta);
 }
 // Renders the sheet of the current asset with the settings last handed over and records it as a version in Rust.
 // The images are stored under the version's sheet key. Returns Rust's version record

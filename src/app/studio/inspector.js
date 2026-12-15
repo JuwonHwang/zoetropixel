@@ -4,7 +4,7 @@ import { t } from "../../i18n/i18n.js";
 import { ST, bus, cur, curClip, edit, savePrefs, lightMode, toggleGameLights, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, EASES, CAMERA_KEYS, fmt, isDirty } from "./core.js";
 import { invalidate, seek } from "./engine.js";
 import { num, slider, vec, seg, select, check, text, color, row, section, ibtn, icon, popup, empty, easeCurve, pointsEditor, contextMenu } from "./widgets.js";
-import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, effectsFor, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
+import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
 import * as ops from "./ops.js";
 import { findingText } from "./findings.js";
 import { selectKey, duplicateKey, canDuplicateKey, deleteKey, addKeyAtPlayhead } from "./timeline.js";
@@ -324,13 +324,11 @@ function effectSection(d, c, ek) {
 	return section(`anim.fx.${ek}`, t(def.name), [
 		list.map((x, i) => {
 			const open = ST.sel.fx?.kind === ek && ST.sel.fx.i === i;
-			const problem = def.problem?.(x, d);
-			return h("div", { className: `zs-card${open ? " on" : ""}${problem ? " bad" : ""}`, "data-fx": `${ek}.${i}` },
+			return h("div", { className: `zs-card${open ? " on" : ""}`, "data-fx": `${ek}.${i}` },
 				h("div", { className: "zs-card-head", onclick: () => ((ST.sel.fx = open ? null : { kind: ek, i }), bus.paint("inspector")) }, icon(open ? "chevDown" : "chev", 11), h("b", {}, def.title(x)), h("span", { className: "grow" }), ibtn("trash", t("Remove"), (e) => (e.stopPropagation(), edit((dd) => dd.clips[ST.clip][ek].splice(i, 1), { structural: true })))),
-				problem ? h("p", { className: "zs-card-problem" }, t(problem, { name: x.use, clip: x.clip, bone: x.bone })) : null,
 				open ? form((dd) => dd.clips[ST.clip]?.[ek]?.[i], def.fields, `fx.${ek}.${i}`) : null);
 		}),
-		def.can && !def.can() ? null : h("div", { className: "zs-btns" }, btn(t("Add: {what}", { what: t(def.one) }), () => (edit((dd) => (dd.clips[ST.clip][ek] ??= []).push(def.make(dd, tpNow())), { structural: true }), (ST.sel.fx = { kind: ek, i: list.length })), { icon: "plus" })),
+		h("div", { className: "zs-btns" }, btn(t("Add: {what}", { what: t(def.one) }), () => (edit((dd) => (dd.clips[ST.clip][ek] ??= []).push(def.make(dd, tpNow())), { structural: true }), (ST.sel.fx = { kind: ek, i: list.length })), { icon: "plus" })),
 	], { closed: !list.length && !(ST.sel.fx?.kind === ek), count: list.length, keepEmpty: true });
 }
 function animInspector(a) {
@@ -343,7 +341,7 @@ function animInspector(a) {
 		section("anim.clip", t("Clip"), [row(t("Name"), nameField(ST.clip, (v) => ops.renameClip(ST.clip, v))), form(get, CLIP_FIELDS, `clip.${ST.clip}`)]),
 		sheetFramesSection("anim.sheetframes", ST.clip),
 		keySection(d, c),
-		effectsFor(d).filter((ek) => !(EFFECTS[ek].can && !EFFECTS[ek].can() && !c[ek]?.length)).map((ek) => effectSection(d, c, ek)),
+		Object.keys(EFFECTS).map((ek) => effectSection(d, c, ek)),
 	];
 }
 

@@ -4,9 +4,8 @@ use serde_json::Value;
 /// Renders a clip (or the rest pose when `clip` is None) and returns every channel as PNG sheets in one blob
 /// (layout in zpx_engine::preview).
 #[tauri::command]
-/// `project`: the project folder, where the FX assets the clip places are read from.
-pub async fn engine_render(asset: String, style: Value, clip: Option<String>, project: Option<String>) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || zpx_engine::preview::blob_fx(&asset, &style, clip.as_deref(), |a| zpx_engine::folder::fx_lib(project.as_deref().map(std::path::Path::new), a)))
+pub async fn engine_render(asset: String, style: Value, clip: Option<String>) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || zpx_engine::preview::blob(&asset, &style, clip.as_deref()))
         .await
         .map_err(|e| e.to_string())?
         .map(tauri::ipc::Response::new)
@@ -42,7 +41,7 @@ pub async fn export_game(request: tauri::ipc::Request<'_>) -> Result<Vec<String>
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else { return Err("export_game takes the sheet as raw bytes".into()) };
     let body = body.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        use zpx_engine::game_export::{decode_png, export_fx, Request};
+        use zpx_engine::game_export::{decode_png, export, Request};
         let n = u32::from_le_bytes(body.get(..4).ok_or("empty request")?.try_into().unwrap()) as usize;
         let head: Value = serde_json::from_slice(body.get(4..4 + n).ok_or("request cut short")?).map_err(|e| e.to_string())?;
         let rest = &body[4 + n..];
@@ -54,8 +53,7 @@ pub async fn export_game(request: tauri::ipc::Request<'_>) -> Result<Vec<String>
         };
         let req: Request = serde_json::from_value(head.clone()).map_err(|e| e.to_string())?;
         let baked = image("baked")?.ok_or("no sheet image")?;
-        let fx = image("fx")?.zip(image("fx_back")?);
-        let files = export_fx(&req, baked, image("albedo")?, image("normal")?, fx)?;
+        let files = export(&req, baked, image("albedo")?, image("normal")?)?;
         for (path, bytes) in &files {
             crate::write_atomic(path, bytes)?;
         }

@@ -91,14 +91,10 @@ export async function pickGameDir(d) {
 }
 // Export files: generic (pix · png + json · gif) or Godot 4 (png + SpriteFrames .tres). Unshaded color and normal maps only for png-based formats
 const mapsOn = (e) => e.engine === "godot" || e.fmt === "png";
-// v: the version exported. A lit export (unshaded color or normal map, which are the body's) of a version with trails
-// or particles also gets their layers in front of and behind the body; Godot a SpriteFrames for each
-export function exportFiles(e, v = null) {
+export function exportFiles(e) {
 	const b = `${e.dir}/${e.name.trim()}`;
-	const lit = mapsOn(e) && (e.albedo || e.normal);
-	const fx = lit && v?.fx ? [`${b}_fx.png`, `${b}_fx-back.png`] : [];
-	const extra = mapsOn(e) ? [...(e.albedo ? [`${b}_albedo.png`] : []), ...(e.normal ? [`${b}_n.png`] : []), ...fx] : [];
-	if (e.engine === "godot") return [`${b}.png`, ...extra, `${b}.tres`, ...fx.map((f) => f.replace(/\.png$/, ".tres"))];
+	const extra = mapsOn(e) ? [...(e.albedo ? [`${b}_albedo.png`] : []), ...(e.normal ? [`${b}_n.png`] : [])] : [];
+	if (e.engine === "godot") return [`${b}.png`, ...extra, `${b}.tres`];
 	return [`${b}${EXT[e.fmt]}`, ...(e.fmt === "png" ? [`${b}.json`] : []), ...extra];
 }
 export async function checkExport(d) {
@@ -106,9 +102,9 @@ export async function checkExport(d) {
 	if (!e || e.done) return;
 	if (!e.dir || !e.name.trim()) return void (e.exists = false);
 	const v = d.versions.find((x) => x.n === e.ver);
-	const key = exportFiles(e, v).join("|");
-	const found = (await Promise.all(exportFiles(e, v).map((p) => io.exists(p)))).some(Boolean);
-	if (d.ex === e && exportFiles(e, v).join("|") === key && e.exists !== found) (e.exists = found), renderAll();
+	const key = exportFiles(e).join("|");
+	const found = (await Promise.all(exportFiles(e).map((p) => io.exists(p)))).some(Boolean);
+	if (d.ex === e && exportFiles(e).join("|") === key && e.exists !== found) (e.exists = found), renderAll();
 }
 export function openExport(d) {
 	closeMenu();
@@ -147,7 +143,6 @@ function exportError(err) {
 	const c = /^export\.colors (\d+) (pix|gif)$/.exec(m);
 	if (c) return c[2] === "gif" ? t("There are more than 255 colors, so the file cannot be written as GIF.") : t("There are more than {n} colors, so the file cannot be written as .pix.", { n: c[1] });
 	if (m === "export.no_frames") return t("No frames match the selected animations and directions.");
-	if (m === "export.no_fx") return t("This version has no layers of its trails and particles. A new version renders them.");
 	if (m === "export.no_maps") return t("This version has no unshaded color sheet or normal map. A new version renders both.");
 	return m;
 }
@@ -159,20 +154,18 @@ export async function runExport(d) {
 	e.busy = true;
 	renderAll();
 	try {
-		const files = exportFiles(e, v);
+		const files = exportFiles(e);
 		const main = files[0];
 		const fname = (p) => p.split("/").pop();
 		// Unshaded color · normal map: cut from the sheets drawn alongside the version, with the same frames
 		const albedo = files.find((f) => f.endsWith("_albedo.png")) ?? null, normal = files.find((f) => f.endsWith("_n.png")) ?? null;
-		const fx = files.find((f) => f.endsWith("_fx.png")) ?? null, fxBack = files.find((f) => f.endsWith("_fx-back.png")) ?? null;
-		const data = files.find((f) => f !== main && /\.(json|tres)$/.test(f) && !/_fx(-back)?\.tres$/.test(f)) ?? null;
+		const data = files.find((f) => f !== main && /\.(json|tres)$/.test(f)) ?? null;
 		const urls = { baked: ASSETS.get(v.src).url };
 		if (v.maps && albedo) urls.albedo = ASSETS.get(`${v.src}:alb`)?.url;
 		if (v.maps && normal) urls.normal = ASSETS.get(`${v.src}:nm`)?.url;
-		if (v.fx && fx) (urls.fx = ASSETS.get(`${v.src}:fx`)?.url), (urls.fx_back = ASSETS.get(`${v.src}:fxb`)?.url);
 		for (const k of Object.keys(urls)) if (!urls[k]) delete urls[k];
 		const kind = e.engine === "godot" ? "godot" : e.fmt;
-		const body = await exportBlob({ meta: sheetOf(v.src), anims: d.anims.length ? e.anims : [], dirs: exportDirs(d).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal, fx, fx_back: fxBack }, urls);
+		const body = await exportBlob({ meta: sheetOf(v.src), anims: d.anims.length ? e.anims : [], dirs: exportDirs(d).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal }, urls);
 		await invoke("export_game", body);
 		e.done = main;
 		say(d, { who: "system", text: t("Exported: {files} (v{ver})", { files: `${main}${files.length > 1 ? ` · ${files.slice(1).map(fname).join(" · ")}` : ""}`, ver: e.ver }) });
