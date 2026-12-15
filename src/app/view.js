@@ -3,7 +3,7 @@
 // the right panel (settings · history) beside it. The model and animation stages are the engine studio's workspaces
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { COMPASS, $, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, ALT, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
 import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset } from "./files.js";
@@ -15,7 +15,7 @@ import { IS_MAC, syncNativeMenu } from "./native-menu.js";
 import { STAGE_IDS, STAGE_LABEL, jobPart, promptCard, setStage, stageState } from "./nodes.js";
 import { dropVersion } from "./project.js";
 import { t } from "../i18n/i18n.js";
-import { BUILTIN, flushProjectEdits, projectAssetState, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
+import { BUILTIN, flushProjectEdits, projectAssetState, setFindings, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
 export function renderAll() {
@@ -243,7 +243,7 @@ export const studioOn = (d) => !!d && S.active === d.id && isStudioStage(d) && !
 export function syncStudio() {
 	const d = doc();
 	const on = studioOn(d);
-	if (on) setStageWorkspaces(STUDIO_WS[d.stage]);
+	if (on) setStageWorkspaces(STUDIO_WS[d.stage]), setFindings(d.eng?.has_asset ? { model: d.eng.model, clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { state: c.state, report: c.report ?? [] }])) } : null);
 	if (S.studio && !on) flushProjectEdits().catch(() => {});
 	S.studio = on;
 }
@@ -287,7 +287,7 @@ export function stageBar(d) {
 				const st = stageState(d, s);
 				return h(
 					"button",
-					{ type: "button", role: "tab", className: `stage-tab${d.stage === s ? " on" : ""}`, "aria-selected": String(d.stage === s), disabled: !reach[s], title: `${t(STAGE_LABEL[s])} · ${t(STATE[st])}${S.studio ? "" : ` (${i + 1})`}`, onclick: () => setStage(d, s) },
+					{ type: "button", role: "tab", className: `stage-tab${d.stage === s ? " on" : ""}`, "aria-selected": String(d.stage === s), disabled: !reach[s], title: `${t(STAGE_LABEL[s])} · ${t(STATE[st])} (${ALT}${i + 1})`, onclick: () => setStage(d, s) },
 					h("i", { className: `st-dot ${st}`, "aria-hidden": "true" }),
 					t(STAGE_LABEL[s]),
 				);
@@ -656,6 +656,7 @@ function animBar(d, v) {
 const NATURAL = new Map();
 export function imageStage(d, box, r) {
 	if (!d.cands.length) {
+		if (d.voxel) return put(box, placeholder(t("Model made by hand"), false));
 		const n = d.job?.stage === "image" ? 4 : 0;
 		if (!n) return put(box, d.created ? placeholder(t("No image candidates yet."), false) : null);
 		return put(box, h("div", { className: "cand-skeletons" }, ...Array.from({ length: 4 }, (_, i) => h("div", { className: "skeleton" }, h("span", {}, t("Candidate {n}", { n: i + 1 }))))));

@@ -11,7 +11,7 @@ import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { fromGrid, sheetSize } from "./sheet.js";
 import { pickFrames, toPix, toSpriteFrames, stripRGBA, sheetJson, toGif } from "./exporters.js";
-import { $, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
+import { $, ALT, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, img, kbd, put, sheetOf, tagFor } from "./state.js";
 import { LAST_PROJECT_KEY, curVer, dropProject, pristine, fileName, openProjectFolder, showOverview, pickProjectFolder, recentProjects, refreshAssets, saveAll, saveDoc, touch } from "./files.js";
 import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } from "./flow.js";
 import { gameLight } from "./render-panel.js";
@@ -199,6 +199,8 @@ export async function closeDoc(d) {
 	dropProject(d);
 	if (S.active === d.id) S.active = (S.docs[i] ?? S.docs[i - 1])?.id ?? null;
 	renderAll();
+	// The overview and the tree drew the open asset from memory; once closed, its card is read from its folder
+	if (!S.closingAll) refreshAssets();
 }
 export async function quit() {
 	closeMenu();
@@ -228,7 +230,7 @@ export function MENUS() {
 	return S.studio ? studioMenus(boardMenus(), stageItems(doc())) : boardMenus();
 }
 // View → the open asset's stages (keys 1–4 outside the studio)
-const stageItems = (d) => [[t("Overview"), "", showOverview, S.active == null], ...STAGE_IDS.map((s, i) => [t(STAGE_LABEL[s]), S.studio ? "" : String(i + 1), () => setStage(d, s), !d])];
+const stageItems = (d) => [[t("Overview"), "", showOverview, S.active == null], ...STAGE_IDS.map((s, i) => [t(STAGE_LABEL[s]), `${ALT}${i + 1}`, () => setStage(d, s), !d])];
 function boardMenus() {
 	const d = doc();
 	return [
@@ -260,7 +262,7 @@ export function closeMenu(redraw = true) {
 	if (redraw) for (const b of document.querySelectorAll(".menu-btn")) b.setAttribute("aria-expanded", "false");
 }
 export function showKeys() {
-	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("Asset tree")], ["1 · 2 · 3 · 4", t("Request · Model · Animation · Sheet")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
+	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("Asset tree")], [`${ALT}1 – ${ALT}4`, t("Request · Model · Animation · Sheet")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
 	dialog({ title: t("Keyboard shortcuts"), body: [h("table", { className: "keys" }, ...rows.map(([k, what]) => h("tr", {}, h("td", {}, kbd(k)), h("td", {}, what))))], buttons: [{ label: t("Close"), value: null, primary: true }] });
 }
 
@@ -301,8 +303,9 @@ addEventListener("keydown", (e) => {
 	if (mod && k === "0" && d) return e.preventDefault(), fitView(d);
 	if (mod && (k === "=" || k === "+") && d) return e.preventDefault(), zoomBy(d, 1);
 	if (mod && k === "-" && d) return e.preventDefault(), zoomBy(d, -1);
+	// Option + 1–4: stages, also in the studio (its own number keys pick channels and workspaces)
+	if (e.altKey && !mod && !e.shiftKey && d && /^Digit[1-4]$/.test(e.code) && !e.target.closest("input, textarea, select, [contenteditable=true], .chat-root")) return e.preventDefault(), setStage(d, STAGE_IDS[+e.code.slice(5) - 1]);
 	if (mod || e.altKey || !d || S.studio || e.target.closest("input, textarea, select, .chat-root")) return;
-	if (k >= "1" && k <= "4" && k.length === 1) return setStage(d, STAGE_IDS[+k - 1]);
 	// Space: hold and drag to pan; release without dragging to play/pause
 	if (k === " ") return e.preventDefault(), !e.repeat && ((S.space = true), (S.spaceUsed = false), $(".canvas-area")?.classList.add("space"));
 	if (k === "arrowleft") return step(d, -1);

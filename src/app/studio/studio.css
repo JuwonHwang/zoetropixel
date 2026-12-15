@@ -242,6 +242,10 @@
 .zs-btns { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 3px; }
 .zs-note { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--agent-soft); border-bottom: 1px solid var(--agent-line); color: var(--agent-text); }
 .zs-note span { flex: 1; }
+.zs-finding { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere; }
+.zs-finding > svg { flex: none; margin-top: 2px; color: var(--text-3); }
+.zs-finding.error, .zs-finding.error > svg { color: var(--danger-text); }
+.zs-finding.stale { opacity: 0.55; }
 .zs-stats { display: flex; gap: 12px; padding-top: 4px; color: var(--text-3); }
 .zs-stats b { color: var(--text); font: 600 12px var(--mono); margin-right: 4px; }
 .zs .zs-link-row { justify-content: flex-start; width: 100%; border-color: transparent; background: transparent; color: var(--text-2); padding: 0 4px; font-weight: 400; }
@@ -277,23 +281,6 @@
 .zs-pad { position: relative; width: 112px; height: 112px; margin: 2px auto 6px; border: 1px solid var(--line-strong); border-radius: 50%; background: radial-gradient(circle at 50% 50%, var(--surface-3), var(--well)); cursor: crosshair; touch-action: none; flex: none; }
 .zs-pad .ax { position: absolute; inset: 0; background: linear-gradient(var(--line-strong), var(--line-strong)) 50% 0 / 1px 100% no-repeat, linear-gradient(var(--line-strong), var(--line-strong)) 0 50% / 100% 1px no-repeat; border-radius: 50%; opacity: 0.6; pointer-events: none; }
 .zs-pad i { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ffe9a8; box-shadow: 0 0 0 1px #000, 0 0 8px rgb(255 233 168 / 0.6); pointer-events: none; }
-.zs-val { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.zs-path { display: flex; gap: 3px; flex: 1; min-width: 0; }
-.zs-plan { display: flex; flex-direction: column; gap: 2px; }
-.zs-plan > div { display: flex; justify-content: space-between; gap: 8px; }
-.zs-plan b { font: 500 11.5px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; }
-.zs-plan span { color: var(--text-3); white-space: nowrap; }
-.zs-plan .warn { color: var(--warn); }
-.zs-chips { display: flex; flex-wrap: wrap; gap: 3px; padding-top: 4px; }
-.zs-chips span { padding: 1px 5px; border-radius: 3px; background: var(--surface-2); color: var(--text-3); font: 10.5px var(--mono); }
-.zs-export-go { padding: 10px; border-bottom: 1px solid var(--line); }
-.zs .zs-export-go button { width: 100%; height: 28px; font-size: 13px; font-weight: 600; }
-.zs-done { display: flex; align-items: center; gap: 6px; min-height: 22px; color: var(--ok); }
-.zs-done span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font: 11px var(--mono); direction: rtl; text-align: left; }
-.zs-done em { color: var(--text-3); font-size: 11px; white-space: nowrap; }
-.zs-done.err { color: var(--danger-text); }
-.zs-done.err span { color: var(--danger-text); direction: ltr; white-space: normal; }
-
 /* ---- Popups ---- */
 /* below the app's modal layer (50): a dialog always covers an open popup */
 .zs-pop-layer { position: fixed; inset: 0; z-index: 45; }

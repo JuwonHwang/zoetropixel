@@ -958,7 +958,15 @@ const PromptFooter: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	const busy = !!snap.job;
-	if (d.voxel) return null;
+	// A model made without an image (in the studio) can still get its original drawing
+	if (d.voxel)
+		return d.concept === null ? (
+			<div className="sticky bottom-0 mt-auto flex gap-2 border-t border-[#2a2c33] bg-[#23252b] p-3">
+				<Secondary onClick={() => host.addOwnImage()} disabled={busy} className="flex-1">
+					{t("My image")}
+				</Secondary>
+			</div>
+		) : null;
 	return (
 		<div className="sticky bottom-0 mt-auto flex gap-2 border-t border-[#2a2c33] bg-[#23252b] p-3">
 			{d.plan ? (

@@ -1,12 +1,10 @@
 // Engine studio: the model and animation stages of the open asset. Header (workspaces, undo, panels), the three
 // panels around the viewport, the timeline, status line and keyboard shortcuts. The asset is the project's, held by
 // Rust (project.js); the app writes it to the asset folder.
-import { invoke } from "@tauri-apps/api/core";
-import { $, S, h, put } from "../state.js";
-import * as io from "../io.js";
+import { $, ALT, S, h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
 import "./studio.css";
-import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, overrides, edit, styleNow, perf, perfReset, expClips } from "./core.js";
+import { ST, BUILTIN, WORKSPACES, LEGACY_TAB, CHANNELS, CHANNEL_NAME, bus, cur, undo, redo, canUndo, canRedo, savePrefs, clampSel, bottomOpen, layoutNow, overrides, edit, styleNow, perf, perfReset } from "./core.js";
 import { schedule, rerender, seek, setPlaying, resetClock, startLoop, invalidate, unwant, auxBusy, onRendered } from "./engine.js";
 import { ibtn, icon, closePopup, splitter } from "./widgets.js";
 import { viewport, rebuildViewport, setActions as setViewActions, setZoom, zoomBy, setMouse, toggleGrid, setLayout, cycleChannel, setSpace, paintBar } from "./viewport.js";
@@ -22,7 +20,6 @@ const MOD = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const IS_MAC = /Mac/.test(navigator.platform);
 let root = null, headEl = null, statusEl = null;
 const main = () => import("../main.js");
-const note = (text, action) => main().then((m) => m.toast(text, action));
 function fail(e, what) {
 	ST.error = "";
 	main().then((m) => m.dialog({ title: what, sub: String(e), buttons: [{ label: t("Close"), value: null, primary: true }] }));
@@ -40,7 +37,6 @@ export function pick(id) {
 	const clips = Object.keys(a.doc.clips ?? {});
 	ST.clip = clips.includes("idle") ? "idle" : (clips[0] ?? null);
 	ST.sel = { ...ST.sel, kind: null, shape: 0, bone: 0, key: 0, mat: null, poseBone: null, fx: null };
-	ST.note = "";
 	resetClock();
 	ST.playing = true;
 	ST.style = { res: ST.style.res }; // the camera goes back to the asset's own
@@ -80,45 +76,6 @@ async function prompt(title, initial, done, { label = t("Name") } = {}) {
 	const input = h("input", { type: "text", value: initial, autofocus: true, spellcheck: "false", "aria-label": label });
 	const ok = await m.dialog({ title, body: [input], buttons: [{ label: t("Cancel"), value: false }, { label: t("OK"), value: true, primary: true, disabled: () => !input.value.trim() }] });
 	if (ok && input.value.trim()) return done(input.value.trim());
-}
-
-// ---------- Export ----------
-export async function runExport() {
-	const a = cur(), e = ST.exp;
-	if (!a || ST.exporting || !e.sizes.length) return;
-	// the lock is taken before the first wait; every size is rendered from one snapshot of the asset and options
-	ST.exporting = { i: 0, n: e.sizes.length };
-	const done = [];
-	try {
-		if (!e.dir) e.dir = `${await io.homeDir()}/export`;
-		const asset = JSON.stringify(a.doc), name = a.doc.name, style = { ...ST.style }, base = e.dir, sizes = [...e.sizes], frames = e.frames, gifScale = e.gif;
-		const names = Object.keys(a.doc.clips ?? {});
-		const picked = expClips();
-		const clips = picked === null ? null : picked.filter((c) => names.includes(c));
-		ST.exported = [];
-		for (const [i, res] of sizes.entries()) {
-			ST.exporting = { i: i + 1, n: sizes.length };
-			bus.paint("inspector", "status");
-			const dir = `${base}/${name}_${res}`;
-			const t0 = performance.now();
-			try {
-				const meta = await invoke("engine_export", { asset, style: { ...style, res }, dir, name, clips, frames, gifScale });
-				ST.exported.push({ res, dir, ms: performance.now() - t0, frames: meta?.frames?.length ?? 0 });
-				done.push(dir);
-			} catch (err) {
-				ST.exported.push({ res, dir, error: String(err) });
-			}
-		}
-		const bad = ST.exported.filter((x) => x.error);
-		ST.error = bad.length ? bad[0].error : "";
-		ST.note = bad.length ? "" : t("Exported to {dir}", { dir: base });
-		if (!bad.length) note(t("Exported {n} sprite sets", { n: done.length }), { label: t("Copy path"), run: () => navigator.clipboard?.writeText(base) });
-	} finally {
-		ST.exporting = null;
-		savePrefs();
-		bus.paint("inspector", "status");
-	}
-	return done;
 }
 
 // ---------- Selection ----------
@@ -253,6 +210,15 @@ function paintHeader() {
 // The workspaces of the stage the studio shows (model: model, style, light; animation: animate)
 let stageWs = null;
 const shownWorkspaces = () => WORKSPACES.filter(([k]) => !stageWs || stageWs.includes(k));
+// The board hands over what the engine's check found in the asset it shows
+let findingsKey = "";
+export function setFindings(f) {
+	const key = JSON.stringify(f);
+	if (key === findingsKey) return;
+	findingsKey = key;
+	ST.findings = f;
+	bus.paint("inspector");
+}
 export function setStageWorkspaces(list) {
 	stageWs = list;
 	if (!list.includes(ST.ws)) setWorkspace(list[0]);
@@ -273,15 +239,13 @@ export function titleContent() {
 function paintStatus() {
 	if (!statusEl) return;
 	const m = ST.out?.meta, a = cur();
-	const exporting = ST.exporting;
 	put(statusEl,
 		ST.error ? h("span", { className: "err", role: "alert", title: ST.error }, icon("warn", 12), ST.error) : null,
 		m ? h("span", { title: t("Size of one frame · frames in this animation") }, `${m.frame}×${m.frame} · ${m.frames} ${t("frames")}`) : null,
 		m ? h("span", { title: t("Engine render time of the whole animation, and per frame") }, `${m.render_ms.toFixed(0)} ms · ${(m.render_ms / m.frames).toFixed(2)} ms/${t("frame")}`) : null,
 		h("span", {}, `${t(CHANNEL_NAME[ST.view])}`),
-		exporting ? h("span", { className: "busy" }, h("i", { className: "spin" }), t("Exporting {i} / {n}", exporting)) : ST.busy || auxBusy() ? h("span", { className: "busy" }, h("i", { className: "spin" }), t("Rendering")) : null,
+		ST.busy || auxBusy() ? h("span", { className: "busy" }, h("i", { className: "spin" }), t("Rendering")) : null,
 		h("span", { className: "zs-hover" }),
-		!ST.error && ST.note ? h("span", { className: "note selectable" }, ST.note) : null,
 		a?.dirty ? h("span", { className: "warn" }, t("Unsaved changes")) : null,
 	);
 	paintHover();
@@ -300,6 +264,7 @@ export function statusContent() {
 
 // ---------- Keyboard ----------
 const KEYS = () => [
+	...(cur()?.project ? [[`${ALT}1 – ${ALT}4`, t("Request · Model · Animation · Sheet")]] : []),
 	[`⇧1 – ⇧3`, t("Workspaces: Model, Style, Light setup")],
 	["1 – 0", t("Channel: Baked, Live light, Albedo, Normal, …")],
 	["Space", t("Play · Pause")],
@@ -432,10 +397,10 @@ export function studioMenus(base, stages) {
 export function studioScreen() {
 	if (root) return root;
 	// the panels paint as they are built, so their actions are set first
-	setViewActions({ pickShape, pickMaterial: (n) => (ST.ws === "export" ? null : selectMaterial(n)), selectLight, toggleFocus });
+	setViewActions({ pickShape, pickMaterial: selectMaterial, selectLight, toggleFocus });
 	setTimelineActions({ pickClip, toggleBottom: () => togglePanel("bottom"), openEffect: (kind, i = 0) => ((ST.sel.fx = { kind, i }), (ST.sections[`anim.fx.${kind}`] = false), ST.ws !== "anim" ? setWorkspace("anim") : bus.paint("inspector"), requestAnimationFrame(() => root.querySelector(`[data-fx="${kind}.${i}"]`)?.scrollIntoView({ block: "nearest" }))) });
 	setLeftActions({ pickClip, select, selectMaterial, gotoMaterial, selectLight, lightsChanged, renameClip: renameClipPrompt, deleteClip: deleteClipAsk });
-	setInspectorActions({ select, gotoMaterial, gotoShape, pickClip, deleteClip: deleteClipAsk, lightsChanged, prompt, runExport, chooseExportDir: async () => { const p = await io.pickFolder(ST.exp.dir || (await io.homeDir()), t("Export folder")); if (p) (ST.exp.dir = p), savePrefs(), bus.paint("inspector"); }, defaultExportDir: () => `${t("Documents")}/${io.APP_NAME}/export`, reveal: (dir) => (navigator.clipboard?.writeText(dir), note(t("Path copied"))) });
+	setInspectorActions({ select, gotoMaterial, gotoShape, pickClip, deleteClip: deleteClipAsk, lightsChanged, prompt });
 	const center = h("div", { className: "zs-center" }, viewport(), splitter("y", (dy) => bottomOpen() && ((ST.panel.bottom = Math.max(96, Math.min(520, ST.panel.bottom - dy))), applyLayout()), () => (savePrefs(), paintTimeline())), timeline());
 	root = h("div", { className: "zs" },
 		leftPanel(),
@@ -480,7 +445,7 @@ export function closeProjectAsset(id) {
 	bus.paint("all");
 }
 // ---------- For the MCP engine tool and tests: state, and changes by the same paths the controls use ----------
-const legacyTab = () => ({ model: "model", style: ST.sel.mat ? "mats" : "render", anim: "anim", light: "light", export: "export" })[ST.ws];
+const legacyTab = () => ({ model: "model", style: ST.sel.mat ? "mats" : "render", anim: "anim", light: "light" })[ST.ws];
 export function projectAssetState() {
 	const a = cur();
 	return a?.project ? { open: !!S.studio, id: a.project, clip: ST.clip, uncommitted: !!a.dirty } : null;
