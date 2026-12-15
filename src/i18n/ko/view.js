@@ -31,6 +31,8 @@ export default {
 	"Agent: {name}": "에이전트 {name}",
 	"Default image engine (whole app)": "그림 엔진 기본값 (앱 전체)",
 	"Image: {name}": "그림 {name}",
+	"{label} · this asset": "{label} · 이 에셋",
+	"This asset uses {name} (its own setting). The app default is {def}: click to change the default.": "이 에셋은 {name}을 쓴다(에셋 설정). 앱 기본값은 {def}이고, 누르면 기본값을 바꾼다.",
 	"Not available yet": "준비 중",
 	"Could not start the MCP server. Ports 7319–7328 are all in use.": "MCP 서버를 열지 못했다 (포트 7319~7328 이 모두 쓰이는 중)",
 	"MCP off": "MCP 꺼짐",
