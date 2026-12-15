@@ -58,6 +58,13 @@ pub fn run(args: Vec<String>) {
         std::process::exit(1)
     });
     let out = PathBuf::from(arg(&args, "--out").unwrap_or("out".into()));
+    // FX assets the clips place: `use` is a path from --fx-dir (default: the asset file's folder), with or
+    // without the .zpa.json ending
+    let fx_dir = arg(&args, "--fx-dir").map(PathBuf::from).unwrap_or_else(|| Path::new(&args[1]).parent().map(Path::to_path_buf).unwrap_or_default());
+    let (lib, fx_errors) = crate::fx::load_lib(&asset, |u| ["", ".zpa.json", ".json"].iter().find_map(|e| std::fs::read_to_string(fx_dir.join(format!("{u}{e}"))).ok()));
+    for e in fx_errors.iter().chain(&crate::fx::check(&asset, &lib)) {
+        eprintln!("warning: {e}");
+    }
     let bg = color::parse_hex(&arg(&args, "--bg").unwrap_or("#3a3f4b".into()));
     let fail = |e: String| -> ! {
         eprintln!("{e}");
@@ -104,7 +111,7 @@ pub fn run(args: Vec<String>) {
             let st = style_of(&asset, &args);
             let name = &args[2];
             let t0 = std::time::Instant::now();
-            let c = render_clip(&asset, name, &st).unwrap_or_else(|e| fail(e));
+            let c = crate::render_clip_fx(&asset, name, &st, &lib).unwrap_or_else(|e| fail(e));
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             let res = st.res as usize;
             std::fs::create_dir_all(&out).ok();
@@ -132,7 +139,7 @@ pub fn run(args: Vec<String>) {
             let base = arg(&args, "--name").unwrap_or(asset.name.clone());
             let gif_scale: usize = arg(&args, "--gif").map(|s| s.parse().unwrap()).unwrap_or((192 / st.res as usize).max(1));
             let t0 = std::time::Instant::now();
-            let meta = preview::export_all(&asset, &st, &out, &base, None, args.iter().any(|a| a == "--frames"), gif_scale, Some(bg)).unwrap_or_else(|e| fail(e));
+            let meta = preview::export_all(&asset, &lib, &st, &out, &base, None, args.iter().any(|a| a == "--frames"), gif_scale, Some(bg)).unwrap_or_else(|e| fail(e));
             println!("{base}: {} clips, {} frames at {}px → {} in {:.0} ms", meta["clips"].as_array().unwrap().len(), meta["frames"].as_array().unwrap().len(), st.res, out.display(), t0.elapsed().as_secs_f64() * 1000.0);
         }
         "relight" => {
@@ -387,8 +394,14 @@ fn project_tool(args: &[String], out: &Path, bg: [u8; 3]) {
             need.push(c.to_string());
         }
         let mut found = project::check_file(&doc, &s, &need);
+        // in a task (a job with a task), what the task began with is --base (nothing for a new model)
+        let base_doc = arg(args, "--base").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        if job.get("task").is_some() {
+            let fx = project::new_fx(base_doc.as_ref(), &doc);
+            found.splice(0..0, fx);
+        }
         // --base: the asset as it was when the task began. What changed since must be inside the task's scope
-        if let Some(base) = arg(args, "--base").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        if let Some(base) = base_doc {
             let scope: Vec<String> = job["scope"]["may_change"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| vec!["*".into()]);
             let changed = project::changed_sections(Some(&base), Some(&doc));
             let outside: Vec<&str> = changed.iter().filter(|c| !project::in_scope(&scope, c)).map(|c| c.as_str()).collect();

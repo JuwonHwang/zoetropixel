@@ -107,6 +107,7 @@ Build tools: Node.js LTS and Rust (rustup). On Windows, also Visual Studio Build
 ```bash
 npm install
 npm run app      # dev window (Vite dev server + Tauri), runs as "ZoetroPixel Dev"
+npm run app:headless  # the dev app without a visible window, for an agent driving it over MCP (port 7339)
 npm run bundle   # installer for the current OS (see below)
 npm test         # exporter, palette, timing, and renderer tests
 ```
@@ -115,12 +116,20 @@ npm test         # exporter, palette, timing, and renderer tests
 
 The dev window and the installed app keep separate data (folders above, settings, recent files, palettes), so you can run both at once without one touching the other's files:
 
-| | Installed app | Dev window (`npm run app`) |
-|---|---|---|
-| App identifier | `io.github.juwonhwang.zoetropixel` | `io.github.juwonhwang.zoetropixel.dev` |
-| Studio asset library | `Documents/ZoetroPixel` | `Documents/ZoetroPixel Dev` |
+| | Installed app | Dev window (`npm run app`) | Headless (`npm run app:headless`) |
+|---|---|---|---|
+| App identifier | `io.github.juwonhwang.zoetropixel` | `io.github.juwonhwang.zoetropixel.dev` | `io.github.juwonhwang.zoetropixel.headless` |
+| Studio asset library | `Documents/ZoetroPixel` | `Documents/ZoetroPixel Dev` | `Documents/ZoetroPixel Headless` |
+| MCP | 7319 upward | 7319 upward | 7339 only |
 
-The dev identity comes from `src-tauri/tauri.dev.conf.json`, which `npm run app` passes to `tauri dev`. Both serve MCP from port 7319 upward, so whichever starts second takes the next free port; check the **MCP** button for the actual URL.
+The dev identity comes from `src-tauri/tauri.dev.conf.json`, which `npm run app` passes to `tauri dev`. The installed app and the dev window serve MCP from port 7319 upward, so whichever starts second takes the next free port; check the **MCP** button for the actual URL.
+
+The headless app (`scripts/app-headless.mjs`) is for an agent that checks the app over MCP while you keep working: it
+has its own data, Vite port (5193), MCP port (7339, or `ZPX_MCP_PORT`) and Rust build
+folder (`src-tauri/target-headless`, so the two builds do not replace each other's binary; the first build takes a few
+minutes). It has no Dock icon and never takes focus. On macOS its window is on screen but fully transparent, lets
+clicks through and floats above other windows on every Space, because the webview stops drawing in a hidden window
+and in one that other windows cover; MCP `window` still captures what it shows. Stop it before `npm run app`: Vite allows one dev server per project. On other systems the window is only hidden, so animation does not run there.
 
 Project and asset files carry a format version (`VERSION` in `engine/src/folder.rs`). The app has not been released, so a changed shape bumps the version and older files are refused, not converted.
 
@@ -165,6 +174,7 @@ Tools: `look`, `act`, `say`, `mark`, `see`, `wait`, `docs`, `stop`, `window`, `d
     <asset>.zpa.json         the engine asset (absent before the model stage)
     refs/                    reference images, candidates, your own images
     versions/v<n>/           asset.zpa.json the version was rendered from, sheet.png, sheet.albedo.png, sheet.normal.png
+                             (and sheet.fx.png, sheet.fx-back.png when it has trails, particles or placed FX)
 ```
 
 - `doc`: the request, settings, plan, chat and version list of the asset.

@@ -84,6 +84,23 @@ pub fn write_project(dir: &Path, project: &Value) -> Result<(), String> {
     v["version"] = json!(VERSION);
     write_json(&dir.join(PROJECT_FILE), &v)
 }
+/// The project folder an asset folder is in: the nearest folder above it with a project file.
+pub fn project_root(asset_dir: &Path) -> Option<PathBuf> {
+    asset_dir.ancestors().skip(1).find(|d| is_project(d)).map(Path::to_path_buf)
+}
+/// The FX assets a model places (fx::Lib), read from their asset folders in the project (`use` is the folder's path
+/// from the project folder), with the errors of the ones that cannot be read. None of them is read without a root.
+pub fn fx_lib(root: Option<&Path>, model: &crate::spec::Asset) -> (crate::fx::Lib, Vec<String>) {
+    let Some(root) = root else { return Default::default() };
+    crate::fx::load_lib(model, |u| {
+        // a use outside the project folder is not read
+        if u.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+            return None;
+        }
+        std::fs::read_to_string(asset_file(&root.join(u))).ok()
+    })
+}
+
 /// Opens a folder as a project, creating its project file when there is none.
 pub fn open_project(dir: &Path) -> Result<Value, String> {
     if !dir.is_dir() {
@@ -121,6 +138,12 @@ pub struct Card {
     pub dirs: Option<usize>,
     /// Picture for the card: a file of the asset folder and the part of it to show (x, y, w, h; none: the whole image).
     pub thumb: Option<Thumb>,
+    /// The engine asset's kind ("fx": an FX asset that model clips place; empty: a model).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// Of an FX asset: its clips and their lengths in seconds, for placing it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clips: Option<std::collections::BTreeMap<String, f32>>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Thumb {
@@ -147,7 +170,27 @@ fn card(dir: &Path) -> Card {
             let key = doc["candKeys"][i.to_string()].as_str()?;
             file_of(key).map(|file| Thumb { file, crop: None })
         });
+    // kind and clip lengths from the engine asset, read past everything else in it
+    #[derive(serde::Deserialize)]
+    struct Head {
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        clips: std::collections::BTreeMap<String, HeadClip>,
+    }
+    #[derive(serde::Deserialize)]
+    struct HeadClip {
+        duration: f32,
+    }
+    let head = std::fs::read_to_string(asset_file(dir)).ok().and_then(|t| serde_json::from_str::<Head>(&t).ok());
+    let (kind, clips) = match head {
+        Some(h) if h.kind == "fx" => (h.kind, Some(h.clips.into_iter().map(|(k, c)| (k, c.duration)).collect())),
+        Some(h) => (h.kind, None),
+        None => (String::new(), None),
+    };
     Card {
+        kind,
+        clips,
         brief: doc["brief"].as_str().unwrap_or("").chars().take(200).collect(),
         version,
         versions,

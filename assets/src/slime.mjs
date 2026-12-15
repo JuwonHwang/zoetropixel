@@ -13,7 +13,6 @@ k.mat("eye", "flat", "#14223a");
 k.mat("glint", "flat", "#ffffff");
 k.mat("gold", "metal", "#e8b33c", { shadow_hue: 15, light_hue: 95 });
 k.mat("gem", "energy", "#ff4a5e", { emission: 0.6 });
-k.mat("drop", "liquid", "#6fe3cf", { emission: 0.25 });
 
 k.group("jelly", 0.16);
 k.group("crown", 0.015);
@@ -69,16 +68,14 @@ k.shape("crown", "gold", k.cone(0.14, 0.055, 0.012, 0.01), { pos: [0.22, 1.13, 0
 k.shape("crown", "gem", k.sphere(0.05), { pos: [0.06, 1.06, 0.19], group: "gem", lod: [48, 1e9], priority: 2 });
 
 // ---------- animation ----------
-const drops = (t, pos, o = {}) => ({ t, pos, n: 8, dir: [0, 1, 0], speed: 1.9, spread: 0.75, gravity: 10, life: 0.34, size: 0.11, material: "drop", seed: 5, ...o });
 
 // idle: slow inhale, quicker sag, the top and the pseudopods wobble behind the base
-k.clip("idle", { duration: 1.8, desc: "Wobbling breath; the core pulses and a drop falls from a pseudopod",
+k.clip("idle", { duration: 1.8, desc: "Wobbling breath; the core pulses",
 	osc: [
 		{ bone: "top", ch: "stretch", amp: 0.05, freq: 2, phase: 0.3 }, { bone: "top", ch: "rot.z", amp: 4, freq: 1, phase: 0.15 },
 		{ bone: "mid", ch: "rot.z", amp: 2.5, freq: 1, phase: 0 }, { bone: "crown", ch: "rot.z", amp: 5, freq: 2, phase: 0.55 },
 		{ bone: "armL", ch: "rot.z", amp: 9, freq: 2, phase: 0.4 }, { bone: "armR", ch: "rot.z", amp: 9, freq: 2, phase: 0.6 },
-	],
-	bursts: [{ t: 1.3, bone: "armL", pos: [0.74, 0.3, 0.22], n: 1, dir: [0, -1, 0], speed: 0.2, spread: 0, gravity: 7, life: 0.26, size: 0.1, material: "drop", seed: 2 }] }, [
+	] }, [
 	k.key(0, { body: st(1.0), core: { scale: [1, 1, 1] } }),
 	k.key(0.85, { body: st(1.11), core: { scale: [1.18, 1.18, 1.18] } }, { ease: "inout" }),
 	k.key(1.3, { body: st(0.9), core: { scale: [0.95, 0.95, 0.95] } }, { ease: "in" }),
@@ -95,9 +92,7 @@ const arms = (a, y = 0) => ({ armL: r(0, y, a), armR: r(0, -y, -a) });
 
 // jump: deep squash, tall launch, rounded in the air, big landing squash, jiggle that dies out.
 // In place: the game raises the sprite; the clip holds the shapes of the jump
-k.clip("jump", { duration: 1.7, loop: false, desc: "In place: squash, leap, splat landing and a settling jiggle; the crown leaves the head at the apex",
-	hitstops: [{ t: 1.0, dur: 0.05, shake: 1, flash: 0 }],
-	bursts: [drops(0.42, [0, 0.05, 0], { n: 5, speed: 1.4, seed: 9 }), drops(1.0, [0.4, 0.05, 0.3], { n: 6, dir: [0.7, 1, 0.3], seed: 3 }), drops(1.0, [-0.4, 0.05, 0.3], { n: 6, dir: [-0.7, 1, 0.3], seed: 4 })] }, [
+k.clip("jump", { duration: 1.7, loop: false, desc: "In place: squash, leap, splat landing and a settling jiggle; the crown leaves the head at the apex" }, [
 	k.key(0, { root: m(0, 0, 0), ...P(1), ...arms(0) }),
 	k.key(0.1, P(1.08), { ease: "out" }),
 	k.key(0.32, { ...P(0.58, 0.88), ...arms(18) }, { ease: "out3" }),
@@ -121,10 +116,9 @@ const punch = (d, fs = [1, 1, 1]) => ({ p1: m(0, 0, d * 0.22), p2: m(0, 0, d * 0
 const squint = { scale: [1.1, 0.55, 1] };
 // the body leans into the punch by a third of the reach it once travelled: a clip stays in place
 const turn = (y, z) => ({ root: { rot: [0, y, 0], pos: [0, 0, z * 0.33] } });
-k.clip("attack", { duration: 1.3, loop: false, desc: "Wind back, pseudopod punch with a smear, fist splat with droplets, elastic recoil",
-	hitstops: [{ t: 0.47, dur: 0.1, shake: 2, flash: 1 }],
-	smears: [{ bone: "p1", from: 0.4, to: 0.47, span: 0.03, samples: 3 }],
-	bursts: [drops(0.47, [0, 0.36, 0.3], { bone: "fist", n: 12, dir: [0, 1, -0.1], speed: 2.0, spread: 0.8, size: 0.13, seed: 7 })] }, [
+k.clip("attack", { duration: 1.3, loop: false, desc: "Wind back, pseudopod punch with a smear, fist splat, elastic recoil",
+	smears: [{ bone: "p1", from: 0.4, to: 0.47, span: 0.03, samples: 3 }] }, [
+
 	k.key(0, { ...turn(0, 0), ...P(1, 1, { mid: { rot: [0, 0, 0] }, top: { rot: [0, 0, 0] } }), ...arms(0), ...punch(0) }),
 	k.key(0.28, { ...turn(22, -0.2), ...P(0.72, 0.92, { mid: { rot: [-22, 0, 0] }, top: { rot: [-16, 0, 0] }, face: squint }, 0.9), ...arms(12, -45), ...punch(-0.1) }, { ease: "out3" }),
 	k.key(0.4, { ...turn(28, -0.25), ...P(0.66, 0.92, { mid: { rot: [-27, 0, 0] }, top: { rot: [-18, 0, 0] }, face: squint }, 0.88), ...arms(14, -50), ...punch(-0.12) }, { ease: "inout" }),

@@ -10,7 +10,7 @@ export function save(asset) {
 }
 // key(t seconds, { bone: { rot, pos, scale, stretch } }, { ease, ik })
 export const key = (t, pose = {}, o = {}) => ({ t, pose, ...(o.ease ? { ease: o.ease } : {}), ...(o.ik ? { ik: o.ik } : {}) });
-// Replaces (or adds) one clip. options: { duration, loop, desc, on, osc, hitstops, smears, trails, bursts }
+// Replaces (or adds) one clip. options: { duration, loop, desc, on, osc, smears, trails, bursts }
 export function setClip(asset, name, options, keys) {
 	asset.clips ??= {};
 	asset.clips[name] = { loop: true, ...options, keys };

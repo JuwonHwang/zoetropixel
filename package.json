@@ -8,6 +8,7 @@
     "build": "vite build",
     "tauri": "tauri",
     "app": "tauri dev --config src-tauri/tauri.dev.conf.json",
+    "app:headless": "node scripts/app-headless.mjs",
     "bundle": "tauri build",
     "test": "node --test tests/"
   },

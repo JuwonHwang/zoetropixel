@@ -104,6 +104,15 @@ export const materialUsers = (d, name) => d.shapes.map((s, i) => [s, i]).filter(
 export function materialRefs(d, name) {
 	return materialUsers(d, name).length + Object.values(d.clips ?? {}).reduce((n, c) => n + ["trails", "bursts"].reduce((m, e) => m + (c[e] ?? []).filter((x) => x.material === name).length, 0), 0);
 }
+// A copy of shape i's material for that shape alone (the others keep the shared one)
+export function splitMaterial(i) {
+	const d = doc();
+	const s = d?.shapes[i];
+	if (!s || !d.materials[s.material] || Object.keys(d.materials).length >= 32) return;
+	const name = uniqueName(s.material, Object.keys(d.materials));
+	edit((dd) => ((dd.materials[name] = structuredClone(dd.materials[s.material])), (dd.shapes[i].material = name)), { structural: true });
+	bus.paint("left", "inspector");
+}
 export function addMaterial(from = null) {
 	const d = doc();
 	if (!d || Object.keys(d.materials).length >= 32) return;

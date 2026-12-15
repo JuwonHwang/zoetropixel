@@ -61,6 +61,11 @@ export const ST = {
 	out: null, // { meta, set, images } of the last main render
 	busy: false,
 	findings: null, // the engine check of the project asset shown: { model: { state, report }, clips: { id: { state, report } } }
+	timing: null, // the sheet's frame settings from the board: { all, busy, rows: [{ id, own, fps, sec, n }] } (setSheetTiming)
+	timingSet: null, // (anim, key, value) changes them as the sheet stage does
+	project: null, // { dir, fx: [{ rel, name, clips: { name: seconds }, modified }] }: the project folder and its FX assets (setSheetInfo)
+	goStage: null, // (stage) shows a stage of the board: "image" (request) or "sheet"
+	sheet: null, // the board's sheet settings for a project asset: { height, elev, view, palette, paletteName } (setSheetTiming)
 	error: "",
 	panel: { left: 252, right: 332, bottom: 256, leftOpen: true, rightOpen: true, bottomOpen: {}, assetsOpen: true, assetsH: 252, ...(P.panel ?? {}) },
 	sections: P.sections ?? {}, // collapsed inspector sections by id
@@ -78,6 +83,15 @@ export function setChan(i, v) {
 	ST.chan[ST.ws] = [chan(0), chan(1)];
 	ST.chan[ST.ws][i] = v;
 	savePrefs();
+	// the model workspace sets up the game lights while its pixel view shows the live light
+	if (ST.ws === "model" && i === 0) bus.paint("inspector", "vpbar");
+}
+// Live lights are placed in the views: in the lighting workspace, and in the model workspace while its pixel view
+// shows the live light (the game lights button)
+export const lightMode = () => ST.ws === "light" || (ST.ws === "model" && chan(0) === "lit");
+export function toggleGameLights() {
+	if (chan(0) === "lit") setChan(0, ST.chanBeforeLit && ST.chanBeforeLit !== "lit" ? ST.chanBeforeLit : "baked");
+	else (ST.chanBeforeLit = chan(0)), setChan(0, "lit");
 }
 Object.defineProperty(ST, "view", { get: () => chan(0), set: (v) => setChan(0, v), enumerable: false });
 Object.defineProperty(ST, "viewB", { get: () => chan(1), set: (v) => setChan(1, v), enumerable: false });
@@ -197,8 +211,13 @@ export function clampSel() {
 // ---------- Style values ----------
 export const STYLE_DEFAULT = { res: 64, angle: 0, elev: 15, projection: "ortho", light: [-0.55, 0.6, 0.58], shadow_hue: 265, light_hue: 75, hue_shift: 1, bands: 0, outline: "outer", outline_color: "selout", outline_dark: "#1a1423", inner_lines: "auto", palette: [], dither: 0, ss: 0, clean: true, stable: true, snap: true, ao: 1, shadows: true, rim: 1, normal_px: 0.9, saturation: 1, contrast: 1 };
 // Value in effect: preview override, then the asset's own style, then the engine default
-export const styleNow = (k) => ST.style[k] ?? cur()?.doc.style?.[k] ?? STYLE_DEFAULT[k];
-export const styleSource = (k) => (ST.style[k] !== undefined ? "preview" : cur()?.doc.style?.[k] !== undefined ? "asset" : "default");
+// A project asset's sheet is drawn with the board's view angle and palette (engine project.rs style_for): the
+// preview starts from them too, so what the model stage shows is what the next sheet holds
+export const sheetStyle = () => (cur()?.project && ST.sheet ? { elev: ST.sheet.elev, ...(ST.sheet.palette?.length ? { palette: ST.sheet.palette } : {}) } : {});
+// The style the views render with: the preview overrides over the sheet's values (the asset's own come from the engine)
+export const viewStyle = () => ({ ...sheetStyle(), ...ST.style });
+export const styleNow = (k) => ST.style[k] ?? sheetStyle()[k] ?? cur()?.doc.style?.[k] ?? STYLE_DEFAULT[k];
+export const styleSource = (k) => (ST.style[k] !== undefined ? "preview" : sheetStyle()[k] !== undefined ? "sheet" : cur()?.doc.style?.[k] !== undefined ? "asset" : "default");
 // Size and camera are view settings (not saved with the asset); every other style value is edited in the asset
 export function setStyle(k, v, { key = `style.${k}` } = {}) {
 	if (k === "res" || CAMERA_KEYS.includes(k)) {
@@ -231,24 +250,6 @@ export function dropOverrides() {
 	ST.style = { res: ST.style.res };
 	bus.render(30);
 	bus.paint("vpbar", "inspector", "status");
-}
-
-// ---------- Time ----------
-// Hit stops hold the pose for their length, so output frames run longer than pose time (engine: anim.rs remap)
-export function poseToFrame(clip, tp) {
-	let real = tp;
-	for (const h of [...(clip?.hitstops ?? [])].sort((a, b) => a.t - b.t)) if (tp > h.t) real += h.dur;
-	return real * 60;
-}
-export function frameToPose(clip, f) {
-	let tp = f / 60;
-	for (const h of [...(clip?.hitstops ?? [])].sort((a, b) => a.t - b.t)) {
-		if (tp > h.t) {
-			if (tp - h.t < h.dur) return h.t;
-			tp -= h.dur;
-		}
-	}
-	return tp;
 }
 
 export const uniqueName = (base, taken) => {

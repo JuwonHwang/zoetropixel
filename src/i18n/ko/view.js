@@ -122,7 +122,6 @@ export default {
 	"Deleted version v{n}.": "버전 v{n}을 지웠다.",
 	"Name options": "이름 후보",
 	"This step has no settings yet. They appear here as the work goes on.": "이 단계에는 아직 설정이 없다. 작업이 진행되면 여기에 나온다.",
-	"Remake": "다시 만들기",
 	"Shading": "명암 방식",
 	"Wheel": "휠",
 	"Zoom at cursor": "커서 기준 확대 · 축소",

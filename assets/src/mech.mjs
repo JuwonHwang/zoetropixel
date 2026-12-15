@@ -14,10 +14,6 @@ k.mat("black", "matte", "#23242e");
 k.mat("visor", "chitin", "#181b28");
 k.mat("eye", "energy", "#4fe6ff", { emission: 1 });
 k.mat("lamp", "energy", "#ff5a3c", { emission: 0.8 });
-k.mat("flash", "energy", "#ffcf5a", { emission: 1 });
-k.mat("dust", "flat", "#cdbfa6");
-k.mat("steam", "flat", "#e6ebf2");
-k.mat("brass", "metal", "#d9a441");
 
 // skeleton
 const HIP = [1.0, 0.02], KNEE = [0.66, -0.3], ANK = [0.2, 0.04]; // [y, z] of the leg joints at rest
@@ -34,9 +30,6 @@ k.ik("legL", "thighL", "shinL", [0, 0, -1]).ik("legR", "thighR", "shinR", [0, 0,
 k.bone("eye", [0.13, 1.66, 0.62], { parent: "hull", lod: [[16, 1.6], [32, 1.3], [64, 1.0]] });
 k.bone("cannon", [0.58, 1.72, 0], { parent: "hull" });
 k.bone("barrel", [0.74, 1.62, 0.45], { parent: "cannon" });
-// muzzle effects are modeled at 1/10 size inside the bore and scaled up by the clips
-k.bone("flash", [0.74, 1.62, 1.29], { parent: "barrel" });
-k.bone("charge", [0.74, 1.62, 1.29], { parent: "barrel" });
 k.bone("shield", [-0.58, 1.72, 0], { parent: "hull" });
 k.bone("antenna", [0.24, 2.04, -0.32], { parent: "hull", tip: [0.28, 2.74, -0.42] });
 k.spring("antenna", { stiffness: 55, damping: 3.5, limit: 38 });
@@ -92,9 +85,6 @@ k.shape("cannon", "frame", k.cone(0.3, 0.125, 0.125, 0.01), { pos: [0.74, 1.62, 
 k.shape("cannon", "frame", k.cone(0.2, 0.11, 0.11, 0.015), { pos: [0.74, 1.45, -0.06], rot: [0, 0, 90], group: "drum" });
 k.shape("barrel", "steel", k.lathe([[0, 0], [0.078, 0], [0.078, 0.56], [0.118, 0.58], [0.118, 0.67], [0.085, 0.69], [0.085, 0.73], [0.118, 0.75], [0.118, 0.86], [0, 0.86]]), { pos: [0.74, 1.62, 0.45], rot: [90, 0, 0], group: "barrel" });
 k.shape("barrel", "black", k.sphere(0.07), { pos: [0.74, 1.62, 1.3], group: "bore" });
-k.shape("flash", "flash", k.cone(0.05, 0.02, 0.0), { pos: [0.74, 1.62, 1.315], rot: [90, 0, 0], group: "flash" });
-k.shape("flash", "flash", k.cone(0.036, 0.0, 0.007), { pos: [0.74, 1.638, 1.293], group: "flash", repeat: { type: "radial", n: 4, axis: "z", center: [0.74, 1.62, 1.293] } });
-k.shape("charge", "eye", k.sphere(0.014), { pos: [0.74, 1.62, 1.295], group: "charge" });
 
 // ---- tower shield (right, the near side in the default view) ----
 k.shape("hull", "steel", k.sphere(0.13), { pos: [-0.54, 1.72, 0], group: "shoulderR" });
@@ -128,24 +118,21 @@ function shinTurn(hy, hz, ay, az) {
 	return t;
 }
 // One pose of the whole machine. o: hips offset [x, y, z], fl / fr: ankle [y, z] of the left / right foot,
-// tl / tr: extra toe pitch, hull / can / shd: rotations, bar: barrel slide, eye / chg / fla: scales
-const REST = { hips: [0, -0.07, 0], fl: [ANK[0], 0.1], fr: [ANK[0], -0.04], tl: 0, tr: 0, hull: [0, 0, 0], can: [4, 0, 0], shd: [0, 0, 0], bar: 0, eye: 1, chg: 0.01, fla: 0.01, ant: [0, 0, 0] };
+// tl / tr: extra toe pitch, hull / can / shd: rotations, bar: barrel slide, eye: eye scale
+const REST = { hips: [0, -0.07, 0], fl: [ANK[0], 0.1], fr: [ANK[0], -0.04], tl: 0, tr: 0, hull: [0, 0, 0], can: [4, 0, 0], shd: [0, 0, 0], bar: 0, eye: 1, ant: [0, 0, 0] };
 function pose(o = {}) {
 	const q = { ...REST, ...o };
 	const s3 = (v) => [v, v, v];
 	return {
 		pose: {
 			hips: m(...q.hips), hull: r(...q.hull), cannon: r(...q.can), shield: r(...q.shd), barrel: m(0, 0, q.bar), antenna: r(...q.ant),
-			eye: { scale: s3(q.eye) }, charge: { scale: s3(q.chg) }, flash: { scale: Array.isArray(q.fla) ? q.fla : s3(q.fla) },
+			eye: { scale: s3(q.eye) },
 			footL: r(-shinTurn(q.hips[1], q.hips[2], q.fl[0], q.fl[1]) + q.tl, 0, 0), footR: r(-shinTurn(q.hips[1], q.hips[2], q.fr[0], q.fr[1]) + q.tr, 0, 0),
 		},
 		ik: { legL: { pos: [LX, q.fl[0], q.fl[1]], w: 1 }, legR: { pos: [-LX, q.fr[0], q.fr[1]], w: 1 } },
 	};
 }
 const key = (t, o, ease) => { const p = pose(o); return k.key(t, p.pose, { ease, ik: p.ik }); };
-const dustAt = (t, x, z, o = {}) => ({ t, pos: [x, 0.04, z], n: 9, dir: [0, 0.5, 0], speed: 1.1, spread: 0.85, gravity: 1.0, drag: 4, life: 0.5, size: 0.26, material: "dust", seed: 3, ...o });
-const steamAt = (t, pos, o = {}) => ({ t, bone: "hull", pos, n: 8, dir: [0, 1, -0.2], speed: 1.1, spread: 0.35, gravity: -0.8, drag: 2.5, life: 0.5, size: 0.16, material: "steam", seed: 11, span: 0.3, ...o });
-const STACKS = [[0.2, 2.34, -0.48], [-0.2, 2.34, -0.48]];
 
 // ---- walk: slow stomp. Stance takes 62 % of a step cycle, the foot hangs in the air and slams down ----
 const WT = 1.7, STRIDE = 0.32, ST = 0.6, LIFT = 0.3;
@@ -172,28 +159,16 @@ for (let i = 0; i < WN; i++) {
 		bar: -0.03 * dip(q2 - 0.1),
 	}, "linear"));
 }
-k.clip("walk", { duration: WT, desc: "Slow heavy stomp: the hull drops on each footfall, pistons work, the antenna whips, dust at the feet",
-	hitstops: [{ t: 0.012, dur: 0.034, shake: 1, flash: 0 }, { t: WT / 2 + 0.012, dur: 0.034, shake: 1, flash: 0 }],
-	bursts: [dustAt(0, LX, 0.4), dustAt(WT / 2, -LX, 0.4, { seed: 8 })] }, walkKeys);
+k.clip("walk", { duration: WT, desc: "Slow heavy stomp: the hull drops on each footfall, pistons work, the antenna whips" }, walkKeys);
 
-// ---- fire: step back and brace, charge, shot with recoil, vent, recover ----
+// ---- fire: step back and brace, charge, shot with recoil, recover ----
 const BR = { hips: [0, -0.17, -0.02], fl: [ANK[0], 0.16], fr: [ANK[0], -0.34] };
 const chargeKeys = [];
 for (let i = 0; i <= 10; i++) {
 	const u = i / 10, t = 0.55 + 0.5 * u;
-	chargeKeys.push(key(t, { ...BR, hips: [0, -0.17 - 0.03 * u, -0.02 + 0.07 * u], hull: [5 + 5 * u, -4, 0], can: [-5 + (i % 2 ? 0.8 : -0.8) * u, 0, 0], shd: [-16, 0, -6], bar: 0.05 * u, eye: 1 + 0.5 * u, chg: (1 + 9 * u * u) * (i % 2 ? 1 : 0.78) }, "linear"));
+	chargeKeys.push(key(t, { ...BR, hips: [0, -0.17 - 0.03 * u, -0.02 + 0.07 * u], hull: [5 + 5 * u, -4, 0], can: [-5 + (i % 2 ? 0.8 : -0.8) * u, 0, 0], shd: [-16, 0, -6], bar: 0.05 * u, eye: 1 + 0.5 * u }, "linear"));
 }
-k.clip("fire", { duration: 2.5, loop: false, desc: "Steps back and braces, charges the cannon, fires with barrel recoil and the hull rocking back, vents steam, recovers",
-	hitstops: [{ t: 1.075, dur: 0.07, shake: 2, flash: 1 }],
-	bursts: [
-		dustAt(0.36, -LX, -0.3, { n: 6 }),
-		{ t: 1.06, bone: "barrel", pos: [0.74, 1.62, 1.4], n: 20, dir: [0, 0.03, 1], speed: 4.2, spread: 0.45, gravity: 0, drag: 9, life: 0.22, size: 0.15, material: "flash", seed: 21 },
-		{ t: 1.1, bone: "barrel", pos: [0.74, 1.62, 1.35], n: 9, dir: [0, 0.5, 0.6], speed: 1.2, spread: 0.6, gravity: -1.0, drag: 3, life: 0.55, size: 0.2, material: "steam", seed: 5, span: 0.25 },
-		{ t: 1.14, bone: "cannon", pos: [0.74, 1.8, -0.1], n: 1, dir: [0.3, 1, -0.6], speed: 2.6, spread: 0.05, gravity: 9, life: 0.55, size: 0.13, material: "brass", seed: 2 },
-		dustAt(1.08, LX, 0.1, { n: 5, dir: [0, 0.4, 0.6], seed: 14 }), dustAt(1.08, -LX, -0.4, { n: 6, dir: [0, 0.4, -0.7], seed: 15 }),
-		steamAt(1.45, STACKS[0]), steamAt(1.5, STACKS[1], { seed: 12 }),
-		dustAt(2.3, -LX, 0.1, { n: 4, seed: 9 }),
-	] }, [
+k.clip("fire", { duration: 2.5, loop: false, desc: "Steps back and braces, the cannon trembles while the eye brightens, fires with barrel recoil and the hull rocking back, recovers" }, [
 	key(0, {}),
 	// right foot lifts and stamps down behind
 	key(0.2, { hips: [0.04, -0.05, 0], fr: [ANK[0] + 0.16, -0.18], tr: 12, hull: [-2, -3, -2], can: [0, 0, 0], shd: [-6, 0, -3] }, "out"),
@@ -201,9 +176,9 @@ k.clip("fire", { duration: 2.5, loop: false, desc: "Steps back and braces, charg
 	key(0.5, { ...BR, hull: [4, -4, 0], can: [-5, 0, 0], shd: [-16, 0, -6] }, "out"),
 	...chargeKeys,
 	// shot: two frames of travel into the recoil extreme
-	key(1.075, { ...BR, hips: [0, -0.24, -0.2], tl: -14, hull: [-15, -2, 0], can: [-13, 0, 0], shd: [-28, 0, -12], bar: -0.34, eye: 1.7, chg: 0.01, fla: [11, 11, 17] }, "in3"),
-	key(1.12, { ...BR, hips: [0, -0.26, -0.24], tl: -16, hull: [-17, -2, 0], can: [-15, 0, 0], shd: [-30, 0, -13], bar: -0.36, eye: 1.4, fla: [6, 6, 8] }, "out"),
-	key(1.17, { ...BR, hips: [0, -0.25, -0.22], tl: -14, hull: [-15, -2, 0], can: [-13, 0, 0], shd: [-28, 0, -12], bar: -0.35, fla: 0.01 }, "linear"),
+	key(1.075, { ...BR, hips: [0, -0.24, -0.2], tl: -14, hull: [-15, -2, 0], can: [-13, 0, 0], shd: [-28, 0, -12], bar: -0.34, eye: 1.7 }, "in3"),
+	key(1.12, { ...BR, hips: [0, -0.26, -0.24], tl: -16, hull: [-17, -2, 0], can: [-15, 0, 0], shd: [-30, 0, -13], bar: -0.36, eye: 1.4 }, "out"),
+	key(1.17, { ...BR, hips: [0, -0.25, -0.22], tl: -14, hull: [-15, -2, 0], can: [-13, 0, 0], shd: [-28, 0, -12], bar: -0.35 }, "linear"),
 	// rocks forward past upright, then settles
 	key(1.45, { ...BR, hips: [0, -0.2, 0.04], tl: 0, hull: [6, -3, 0], can: [3, 0, 0], shd: [-10, 0, -4], bar: -0.24 }, "inout"),
 	key(1.7, { ...BR, hips: [0, -0.16, -0.04], hull: [-2.5, -2, 0], can: [-1, 0, 0], shd: [-15, 0, -6], bar: -0.1 }, "inout"),
@@ -217,9 +192,8 @@ k.clip("fire", { duration: 2.5, loop: false, desc: "Steps back and braces, charg
 // ---- powerup: slumped and dark, the eye flickers on, the legs ratchet up in two stages, weapons come up, stomp ----
 const OFF = { hips: [0, -0.34, 0.03], hull: [21, 0, -4], can: [42, 0, 0], shd: [16, 0, -12], eye: 0.02, ant: [35, 0, 12] };
 const eyeAt = (t, e, o = OFF) => key(t, { ...o, eye: e }, "hold");
-k.clip("powerup", { duration: 2.8, loop: false, desc: "Boots from a slump: eye flicker, a jolt, legs ratchet up in two stages, cannon and shield snap up, a stomp to lock",
-	hitstops: [{ t: 2.12, dur: 0.05, shake: 2, flash: 0 }],
-	bursts: [steamAt(0.66, STACKS[0], { n: 7, span: 0.15 }), steamAt(0.66, STACKS[1], { n: 7, span: 0.15, seed: 12 }), steamAt(1.42, STACKS[0], { n: 5, span: 0.2, seed: 13 }), steamAt(1.42, STACKS[1], { n: 5, span: 0.2, seed: 14 }), dustAt(2.12, -LX, 0.26, { n: 8 }), dustAt(0.95, LX, 0.3, { n: 3, seed: 4 }), dustAt(0.95, -LX, 0.2, { n: 3, seed: 6 })] }, [
+k.clip("powerup", { duration: 2.8, loop: false, desc: "Boots from a slump: eye flicker, a jolt, legs ratchet up in two stages, cannon and shield snap up, a stomp to lock" }, [
+
 	key(0, OFF),
 	eyeAt(0.25, 1.1), eyeAt(0.31, 0.02), eyeAt(0.43, 1.2), eyeAt(0.47, 0.3), eyeAt(0.53, 1.4),
 	key(0.6, { ...OFF, eye: 1 }, "hold"),

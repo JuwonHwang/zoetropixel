@@ -1,12 +1,11 @@
 // Bottom area: transport (always visible) and the clip's tracks (keys, bones, effects) when opened.
-// Key times are pose seconds; the ruler is output frames at 60 fps. Hit stops shift the two apart, so key
-// positions go through poseToFrame (the same mapping the engine uses).
+// Key times are seconds; the ruler is output frames at 60 fps.
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, curClip, edit, poseToFrame, frameToPose, bottomOpen, savePrefs, EASES, fmt } from "./core.js";
+import { ST, bus, cur, curClip, edit, bottomOpen, savePrefs, EASES, fmt } from "./core.js";
 import { seek, setPlaying, invalidate } from "./engine.js";
 import { ibtn, icon, seg, select, contextMenu, popup } from "./widgets.js";
-import { EFFECTS } from "./schema.js";
+import { EFFECTS, effectsFor } from "./schema.js";
 
 let root = null, actions = {};
 export const setTimelineActions = (a) => (actions = a); // { pickClip, toggleBottom }
@@ -17,8 +16,8 @@ const LABEL_W = 148;
 export function keyTimes() {
 	const c = curClip();
 	// a key at the very end of the clip is shown on the last frame, the frame the engine renders it on
-	const last = Math.max(0, Math.round(poseToFrame(c ?? { duration: 0 }, c?.duration ?? 0)) - 1);
-	return (c?.keys ?? []).map((k) => Math.min(last, Math.round(poseToFrame(c, k.t))));
+	const last = Math.max(0, Math.round((c?.duration ?? 0) * 60) - 1);
+	return (c?.keys ?? []).map((k) => Math.min(last, Math.round(k.t * 60)));
 }
 export function gotoKey(dir) {
 	const ks = [...new Set(keyTimes())].sort((a, b) => a - b);
@@ -36,7 +35,7 @@ export function selectKey(i, { bone = null, jump = true } = {}) {
 	if (!c?.keys[i]) return;
 	ST.sel.key = i;
 	if (bone !== null) ST.sel.poseBone = bone;
-	if (jump) seek(poseToFrame(c, c.keys[i].t));
+	if (jump) seek(c.keys[i].t * 60);
 	bus.paint("inspector", "timeline");
 }
 // A new key at the playhead. It holds no bone values yet: the engine keeps one track per bone channel and
@@ -44,7 +43,7 @@ export function selectKey(i, { bone = null, jump = true } = {}) {
 export function addKeyAtPlayhead(atFrame = ST.frame) {
 	const c = curClip();
 	if (!c) return;
-	const tp = +Math.min(c.duration, frameToPose(c, atFrame)).toFixed(4);
+	const tp = +Math.min(c.duration, atFrame / 60).toFixed(4);
 	const same = c.keys.findIndex((k) => Math.abs(k.t - tp) < 1 / 120);
 	if (same >= 0) return selectKey(same);
 	let idx = c.keys.findIndex((k) => k.t > tp);
@@ -144,7 +143,8 @@ function paintTimeline() {
 		for (const b of bones) rows.push({ id: `b:${b}`, bone: b, label: b, keys: c.keys.map((k, i) => (k.pose?.[b] ? { i, t: k.t } : null)).filter(Boolean) });
 		for (const k of iks) rows.push({ id: `ik:${k}`, ik: k, label: `IK · ${k}`, keys: c.keys.map((kk, i) => (kk.ik?.[k] ? { i, t: kk.t } : null)).filter(Boolean) });
 	}
-	for (const [ek, def] of Object.entries(EFFECTS)) {
+	for (const ek of effectsFor(a.doc)) {
+		const def = EFFECTS[ek];
 		if (!def.span || !c[ek]?.length) continue;
 		rows.push({ id: `fx:${ek}`, label: t(def.name), fx: ek, spans: c[ek].map((x, i) => ({ i, span: def.span(x), title: def.title(x) })) });
 	}
@@ -156,15 +156,13 @@ function paintTimeline() {
 	const ppf = ppfNow(lanes);
 	const W = n * ppf;
 	const held = (ST.out?.meta.held ?? []).map((hd, i) => (hd ? h("i", { className: "held", style: `left:${i * ppf}px;width:${ppf}px` }) : null));
-	const X = (tp) => Math.min(n - 1, poseToFrame(c, tp)) * ppf + ppf / 2;
+	const X = (tp) => Math.min(n - 1, tp * 60) * ppf + ppf / 2;
 	const inner = h("div", { className: "zs-lanes-in", style: `width:${W}px` },
 		h("div", { className: "zs-lane ruler" }, held, ruler(n, ppf)),
 		rows.map((r) => h("div", { className: `zs-lane${r.main ? " main" : ""}${r.bone && r.bone === ST.sel.poseBone ? " on" : ""}`, "data-row": r.id },
 			(r.keys ?? []).map((k) => keyEl(k, r, X, ppf, c)),
 			(r.spans ?? []).map((s) => {
-				// particle bursts are timed in output time (hit stops do not delay them); the other effects in pose time
-				const at = r.fx === "bursts" ? (tp) => tp * 60 : (tp) => poseToFrame(c, tp);
-				const x0 = at(s.span[0]) * ppf, x1 = (at(s.span[1]) + (s.span[2] ?? 0) * 60) * ppf;
+				const x0 = s.span[0] * 60 * ppf, x1 = s.span[1] * 60 * ppf;
 				return h("i", { className: `span fx-${r.fx}`, title: `${t(EFFECTS[r.fx].one)} · ${s.title}`, style: `left:${x0}px;width:${Math.max(3, x1 - x0)}px`, onpointerdown: (e) => (e.stopPropagation(), actions.openEffect?.(r.fx, s.i)) });
 			}),
 			r.whole ? h("i", { className: "span fx-osc", style: `left:0;width:${W}px`, title: `${r.whole}` }) : null,
@@ -223,8 +221,7 @@ function keyEl(k, r, X, ppf, c) {
 		el.setPointerCapture(e.pointerId);
 		selectKey(k.i, { bone: r.bone ?? null });
 		// dragging a key on the Keys track changes its time, between its neighbors, in whole frames.
-		// The pointer moves in output frames; the key time is pose time (hit stops lie between the two).
-		const x0 = e.clientX, f0 = poseToFrame(c, c.keys[k.i].t);
+		const x0 = e.clientX, f0 = c.keys[k.i].t * 60;
 		const lo = (c.keys[k.i - 1]?.t ?? -1 / 60) + 1 / 60, hi = (c.keys[k.i + 1]?.t ?? c.duration + 1 / 60) - 1 / 60;
 		let moved = false;
 		const move = (ev) => {
@@ -232,7 +229,7 @@ function keyEl(k, r, X, ppf, c) {
 			const dx = ev.clientX - x0;
 			if (!moved && Math.abs(dx) < 3) return;
 			moved = true;
-			const tp = frameToPose(curClip(), Math.round(f0 + dx / ppf));
+			const tp = Math.round(f0 + dx / ppf) / 60;
 			const nt = +Math.max(lo, Math.min(hi, Math.round(tp * 60) / 60)).toFixed(4);
 			if (lo > hi || nt === curClip().keys[k.i].t) return;
 			edit((d) => (d.clips[ST.clip].keys[k.i].t = nt), { key: `keydrag.${k.i}`, quiet: true });

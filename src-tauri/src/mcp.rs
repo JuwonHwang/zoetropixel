@@ -29,7 +29,12 @@ pub const PORT_FIRST: u16 = 7319;
 
 pub fn start(app: AppHandle, mcp: &Mcp) {
     let mut bound = None;
-    for port in PORT_FIRST..PORT_FIRST + 10 {
+    // ZPX_MCP_PORT: that port only (the headless dev app, so an agent knows where it is)
+    let ports = match std::env::var("ZPX_MCP_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        Some(p) => p..p + 1,
+        None => PORT_FIRST..PORT_FIRST + 10,
+    };
+    for port in ports {
         if let Ok(l) = TcpListener::bind(("127.0.0.1", port)) {
             bound = Some((l, port));
             break;

@@ -4,10 +4,10 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use zpx_engine::project::{self, Ask, Engine, RenderSettings, Request, Submit};
 use zpx_engine::{folder, sheet};
 
@@ -94,10 +94,13 @@ pub async fn project_folder_save(dir: String, project: Value) -> Result<(), Stri
 pub async fn asset_open(projects: State<'_, Projects>, dir: String) -> Result<Value, String> {
     let d2 = dir.clone();
     let loaded = blocking(move || folder::read_asset(Path::new(&d2))).await?;
+    Ok(register(&projects, loaded, Some(dir)))
+}
+fn register(projects: &Projects, loaded: folder::Loaded, dir: Option<String>) -> Value {
     let mut m = projects.lock();
     let named = loaded.doc.get("workId").and_then(|w| w.as_str()).filter(|w| !w.is_empty()).map(String::from);
     let mut id = named.unwrap_or_else(|| format!("asset-{}", now_ms()));
-    if m.get(&id).is_some_and(|e| e.dir.as_deref() != Some(dir.as_str())) {
+    if m.get(&id).is_some_and(|e| dir.is_none() || e.dir != dir) {
         let base = id.clone();
         let mut n = 2;
         while m.contains_key(&id) {
@@ -106,8 +109,146 @@ pub async fn asset_open(projects: State<'_, Projects>, dir: String) -> Result<Va
         }
     }
     let summary = loaded.engine.summary();
-    m.insert(id.clone(), Entry { engine: loaded.engine, dir: Some(dir), cancel: Default::default() });
-    Ok(json!({ "id": id, "doc": loaded.doc, "images": loaded.images, "summary": summary }))
+    m.insert(id.clone(), Entry { engine: loaded.engine, dir, cancel: Default::default() });
+    json!({ "id": id, "doc": loaded.doc, "images": loaded.images, "summary": summary })
+}
+
+// ---------- Backups of unsaved changes ----------
+// <app data>/backups/<bid>/current.json { gen, meta } names the last complete copy, g<gen>/, an asset folder.
+// The next copy is written in full to g<gen+1>/ and becomes the backup when current.json is replaced, so a crash
+// while writing leaves the previous copy. Images the previous copy holds are linked into the next one, not sent again.
+fn backup_dir(app: &AppHandle, bid: &str) -> Result<PathBuf, String> {
+    if bid.is_empty() || bid.len() > 64 || !bid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(format!("not a backup id: {bid}"));
+    }
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("backups").join(bid))
+}
+fn backup_current(dir: &Path) -> Option<(u64, Value)> {
+    let x: Value = serde_json::from_slice(&std::fs::read(dir.join("current.json")).ok()?).ok()?;
+    Some((x.get("gen")?.as_u64()?, x.get("meta").cloned().unwrap_or(Value::Null)))
+}
+/// A path inside a copy: relative, no "..", as the app's image list names files.
+fn inside(dir: &Path, rel: &str) -> Result<PathBuf, String> {
+    let p = Path::new(rel);
+    if rel.is_empty() || p.is_absolute() || p.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return Err(format!("not a file of the asset: {rel}"));
+    }
+    Ok(dir.join(p))
+}
+/// Starts the next copy: removes unfinished copies and returns the folder to write the new images to.
+#[tauri::command]
+pub async fn backup_begin(app: AppHandle, bid: String) -> Result<String, String> {
+    let dir = backup_dir(&app, &bid)?;
+    blocking(move || {
+        let gen = backup_current(&dir).map(|c| c.0).unwrap_or(0);
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for ent in rd.flatten() {
+                let n = ent.file_name().to_string_lossy().into_owned();
+                if n.starts_with('g') && n != format!("g{gen}") && ent.path().is_dir() {
+                    let _ = std::fs::remove_dir_all(ent.path());
+                }
+            }
+        }
+        let next = dir.join(format!("g{}", gen + 1));
+        std::fs::create_dir_all(&next).map_err(|e| format!("{}: {e}", next.display()))?;
+        Ok(next.to_string_lossy().into_owned())
+    })
+    .await
+}
+/// Finishes the copy begun with backup_begin: links `link` (files of the previous copy) into it, writes the asset
+/// folder (the board's doc and image list, the engine as it is now) and makes it the backup.
+#[tauri::command]
+pub async fn backup_commit(app: AppHandle, projects: State<'_, Projects>, id: String, bid: String, doc: Value, images: Value, link: Vec<String>, meta: Value) -> Result<(), String> {
+    let dir = backup_dir(&app, &bid)?;
+    let engine = projects.with(&id, |e| Ok(e.engine.clone()))?;
+    blocking(move || {
+        let gen = backup_current(&dir).map(|c| c.0).unwrap_or(0);
+        let (prev, next) = (dir.join(format!("g{gen}")), dir.join(format!("g{}", gen + 1)));
+        if !next.is_dir() {
+            return Err("the backup copy was not begun".into());
+        }
+        for f in &link {
+            let (from, to) = (inside(&prev, f)?, inside(&next, f)?);
+            if to.exists() {
+                continue;
+            }
+            if let Some(p) = to.parent() {
+                std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            }
+            if std::fs::hard_link(&from, &to).is_err() {
+                std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
+            }
+        }
+        folder::write_asset(&next, &doc, &images, &engine)?;
+        let cur = serde_json::to_vec_pretty(&json!({ "gen": gen + 1, "meta": meta })).map_err(|e| e.to_string())?;
+        folder::write_atomic(&dir.join("current.json"), &cur)?;
+        let _ = std::fs::remove_dir_all(&prev);
+        Ok(())
+    })
+    .await
+}
+/// Every backup: { bid, dir (its current copy), meta }.
+#[tauri::command]
+pub async fn backup_list(app: AppHandle) -> Result<Value, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("backups");
+    blocking(move || {
+        let mut out = vec![];
+        for ent in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            let dir = ent.path();
+            if let Some((gen, meta)) = backup_current(&dir) {
+                let copy = dir.join(format!("g{gen}"));
+                if copy.join(folder::ASSET_FILE).is_file() {
+                    out.push(json!({ "bid": ent.file_name().to_string_lossy(), "dir": copy.to_string_lossy(), "meta": meta }));
+                }
+            }
+        }
+        Ok(Value::Array(out))
+    })
+    .await
+}
+/// Changes the backup's meta (an asset moved while it had unsaved changes).
+#[tauri::command]
+pub async fn backup_meta(app: AppHandle, bid: String, meta: Value) -> Result<(), String> {
+    let dir = backup_dir(&app, &bid)?;
+    blocking(move || {
+        let Some((gen, _)) = backup_current(&dir) else { return Ok(()) };
+        let cur = serde_json::to_vec_pretty(&json!({ "gen": gen, "meta": meta })).map_err(|e| e.to_string())?;
+        folder::write_atomic(&dir.join("current.json"), &cur)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn backup_drop(app: AppHandle, bid: String) -> Result<(), String> {
+    let dir = backup_dir(&app, &bid)?;
+    blocking(move || match std::fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", dir.display())),
+        _ => Ok(()),
+    })
+    .await
+}
+/// Opens a backup copy as the asset at `dir` (None: an asset not saved yet). Returns what asset_open returns.
+#[tauri::command]
+pub async fn asset_restore(projects: State<'_, Projects>, from: String, dir: Option<String>) -> Result<Value, String> {
+    let loaded = blocking(move || folder::read_asset(Path::new(&from))).await?;
+    Ok(register(&projects, loaded, dir))
+}
+/// What the saved asset folder holds now (its pipeline and engine asset files), to tell whether it changed after a
+/// backup was made. Null when the folder has no asset.
+#[tauri::command]
+pub async fn asset_fingerprint(dir: String) -> Result<Value, String> {
+    blocking(move || {
+        let p = Path::new(&dir);
+        let Ok(a) = std::fs::read(p.join(folder::ASSET_FILE)) else { return Ok(Value::Null) };
+        let b = std::fs::read(folder::asset_file(p)).unwrap_or_default();
+        // FNV-1a over both files: the same bytes give the same text on every machine and app version
+        let mut h: u64 = 0xcbf29ce484222325;
+        for x in a.iter().chain(&[0u8]).chain(b.iter()) {
+            h ^= *x as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        Ok(json!(format!("{h:016x}")))
+    })
+    .await
 }
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -275,11 +416,19 @@ pub async fn project_still(projects: State<'_, Projects>, id: String, angle: f32
 }
 
 /// Blob layout (as engine_render): u32 little-endian length of the JSON, the JSON, then the PNG files.
-fn blob(info: Value, pngs: [(&str, &[u8]); 3]) -> Vec<u8> {
+/// The blob of a rendered sheet: baked, albedo and normal, and the FX layers when some frame has FX.
+fn sheet_blob(v: impl Serialize, sh: &sheet::Sheet) -> Vec<u8> {
+    let mut pngs: Vec<(&str, &[u8])> = vec![("baked", &sh.baked), ("albedo", &sh.albedo), ("normal", &sh.normal)];
+    if let Some(l) = &sh.layers {
+        pngs.extend([("fx", l.fx.as_slice()), ("fx_back", l.fx_back.as_slice())]);
+    }
+    blob(json!({ "version": v, "meta": sh.meta }), &pngs)
+}
+fn blob(info: Value, pngs: &[(&str, &[u8])]) -> Vec<u8> {
     let mut info = info;
     let mut off = 0;
     let mut images = serde_json::Map::new();
-    for (n, d) in &pngs {
+    for (n, d) in pngs {
         images.insert(n.to_string(), json!([off, d.len()]));
         off += d.len();
     }
@@ -294,6 +443,13 @@ fn blob(info: Value, pngs: [(&str, &[u8]); 3]) -> Vec<u8> {
     out
 }
 
+/// The FX assets an asset's clips place, read from the project the asset folder is in (none for an asset that is
+/// not saved in a project).
+fn fx_lib(asset_dir: Option<&str>, asset: &zpx_engine::spec::Asset) -> zpx_engine::fx::Lib {
+    let root = asset_dir.and_then(|d| folder::project_root(Path::new(d)));
+    folder::fx_lib(root.as_deref(), asset).0
+}
+
 /// Renders the sheet of the current asset with the current settings and records it as a new version.
 /// Returns { version, meta } and the baked, albedo and normal sheets. A render whose asset or settings changed
 /// meanwhile, or that was cancelled, makes no version.
@@ -302,20 +458,20 @@ pub async fn project_render(app: AppHandle, projects: State<'_, Projects>, id: S
     let p = projects.inner().clone();
     let id2 = id.clone();
     let (out, rev) = blocking(move || {
-        let (asset, doc, settings, rev, cancel) = p.with(&id2, |e| {
+        let (asset, doc, settings, rev, cancel, dir) = p.with(&id2, |e| {
             // lengths and loop settings changed in the settings are applied to the clips first
             e.engine.apply_timing()?;
             let (a, d, s, r) = e.engine.render_input()?;
-            Ok((a, d, s, r, e.cancel.clone()))
+            Ok((a, d, s, r, e.cancel.clone(), e.dir.clone()))
         })?;
         let job_cancelled = || cancel.load(Ordering::Relaxed);
-        let sh = sheet::render(&asset, &settings, &job_cancelled)?;
+        let sh = sheet::render_fx(&asset, &fx_lib(dir.as_deref(), &asset), &settings, &job_cancelled)?;
         p.with(&id2, |e| {
             if cancel.load(Ordering::Relaxed) && e.engine.job.as_ref().map(|j| j.cancelled).unwrap_or(false) {
                 return Err("cancelled".into());
             }
             let v = e.engine.add_version(rev, &doc, &settings, sh.clips.clone(), &note, at, &id2)?;
-            Ok((blob(json!({ "version": v, "meta": sh.meta }), [("baked", &sh.baked), ("albedo", &sh.albedo), ("normal", &sh.normal)]), e.engine.rev))
+            Ok((sheet_blob(v, &sh), e.engine.rev))
         })
     })
     .await?;
@@ -329,9 +485,9 @@ pub async fn project_render(app: AppHandle, projects: State<'_, Projects>, id: S
 pub async fn project_sheet(projects: State<'_, Projects>, id: String, n: u32) -> Result<tauri::ipc::Response, String> {
     let p = projects.inner().clone();
     blocking(move || {
-        let (asset, settings, v) = p.with(&id, |e| e.engine.version_input(n))?;
-        let sh = sheet::render(&asset, &settings, &|| false)?;
-        Ok(tauri::ipc::Response::new(blob(json!({ "version": v, "meta": sh.meta }), [("baked", &sh.baked), ("albedo", &sh.albedo), ("normal", &sh.normal)])))
+        let (asset, settings, v, dir) = p.with(&id, |e| e.engine.version_input(n).map(|(a, s, v)| (a, s, v, e.dir.clone())))?;
+        let sh = sheet::render_fx(&asset, &fx_lib(dir.as_deref(), &asset), &settings, &|| false)?;
+        Ok(tauri::ipc::Response::new(sheet_blob(v, &sh)))
     })
     .await
 }

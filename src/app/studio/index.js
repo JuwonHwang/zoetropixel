@@ -108,7 +108,13 @@ function selectMaterial(name) {
 	bus.paint("left", "inspector");
 	requestAnimationFrame(revealSelection);
 }
+// The model stage edits a material in its own panel (the style workspace is not one of its workspaces)
 function gotoMaterial(name) {
+	if (!shownWorkspaces().some(([k]) => k === "style")) {
+		if (ST.ws !== "model") setWorkspace("model");
+		ST.sel.kind = "mat";
+		return selectMaterial(name);
+	}
 	setWorkspace("style");
 	selectMaterial(name);
 }
@@ -223,6 +229,24 @@ export function setFindings(f) {
 	ST.findings = f;
 	if (!refreshFindings()) bus.paint("inspector");
 }
+// The board hands over the sheet's settings: its frame settings (fps for all motions, each motion's fps and frame
+// count) with the function that changes them, so the model and animation stages set them as the sheet stage does,
+// and its size, view angle and palette, which the views start from (core.js sheetStyle) and the model stage shows
+let sheetKey = "";
+export function setSheetInfo(x, set, go) {
+	ST.timingSet = set;
+	ST.goStage = go;
+	const key = JSON.stringify(x);
+	if (key === sheetKey) return;
+	sheetKey = key;
+	const was = JSON.stringify(ST.sheet), wasProject = JSON.stringify(ST.project);
+	ST.timing = x.timing;
+	ST.sheet = x.sheet;
+	ST.project = x.project;
+	bus.paint("inspector", "timeline");
+	if (JSON.stringify(ST.sheet) !== was) bus.paint("vpbar"), schedule();
+	else if (JSON.stringify(ST.project) !== wasProject) schedule();
+}
 // The model stage shows the rest pose in every view; the clip picked in the animation stage comes back there
 let animClip;
 export function setStageWorkspaces(list) {
@@ -313,12 +337,12 @@ function deleteSelection() {
 	if (ST.ws === "model" && ST.sel.kind === "shape") return ops.deleteShape();
 	if (ST.ws === "model" && ST.sel.kind === "bone") return ops.deleteBone();
 	if (ST.ws === "anim" && ST.clip) return deleteKey();
-	if (ST.ws === "style" && ST.sel.mat) return ops.deleteMaterial(ST.sel.mat);
+	if ((ST.ws === "style" || (ST.ws === "model" && ST.sel.kind === "mat")) && ST.sel.mat) return ops.deleteMaterial(ST.sel.mat);
 	if (ST.ws === "light" && ST.sel.lightKind === "live" && ST.lights[ST.sel.light]) return ST.lights.splice(ST.sel.light, 1), lightsChanged();
 }
 function duplicateSelection() {
 	if (ST.ws === "model" && ST.sel.kind === "shape") return ops.duplicateShape();
-	if (ST.ws === "style" && ST.sel.mat) return ops.addMaterial(ST.sel.mat);
+	if ((ST.ws === "style" || (ST.ws === "model" && ST.sel.kind === "mat")) && ST.sel.mat) return ops.addMaterial(ST.sel.mat);
 	if (ST.ws === "anim" && ST.clip) return import("./timeline.js").then((m) => m.duplicateKey());
 	if (ST.ws === "light" && ST.sel.lightKind === "live" && ST.lights[ST.sel.light] && ST.lights.length < 8) return ST.lights.splice(ST.sel.light + 1, 0, structuredClone(ST.lights[ST.sel.light])), lightsChanged();
 }
@@ -411,7 +435,7 @@ export function studioScreen() {
 	setViewActions({ pickShape, pickMaterial: selectMaterial, selectLight, toggleFocus });
 	setTimelineActions({ pickClip, toggleBottom: () => togglePanel("bottom"), openEffect: (kind, i = 0) => ((ST.sel.fx = { kind, i }), (ST.sections[`anim.fx.${kind}`] = false), ST.ws !== "anim" ? setWorkspace("anim") : bus.paint("inspector"), requestAnimationFrame(() => root.querySelector(`[data-fx="${kind}.${i}"]`)?.scrollIntoView({ block: "nearest" }))) });
 	setLeftActions({ workspaces: shownWorkspaces, setWorkspace, pickClip, select, selectMaterial, gotoMaterial, selectLight, lightsChanged, renameClip: renameClipPrompt, deleteClip: deleteClipAsk });
-	setInspectorActions({ select, gotoMaterial, gotoShape, pickClip, deleteClip: deleteClipAsk, lightsChanged, prompt });
+	setInspectorActions({ select, selectLight, gotoMaterial, gotoShape, pickClip, deleteClip: deleteClipAsk, lightsChanged, prompt });
 	const center = h("div", { className: "zs-center" }, viewport(), splitter("y", (dy) => bottomOpen() && ((ST.panel.bottom = Math.max(96, Math.min(520, ST.panel.bottom - dy))), applyLayout()), () => (savePrefs(), paintTimeline())), timeline());
 	root = h("div", { className: "zs" },
 		leftPanel(),

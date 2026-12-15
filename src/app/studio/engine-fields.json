@@ -23,19 +23,28 @@
     "clip": {
       "bursts": [],
       "desc": "",
-      "hitstops": [],
       "loop": true,
       "on": 1,
       "osc": [],
       "smears": [],
       "trails": []
     },
+    "fx": {
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "seed": 0
+    },
     "group": {
       "blend": 0
-    },
-    "hitstops": {
-      "flash": 0,
-      "shake": 0
     },
     "ikkey": {
       "w": 1

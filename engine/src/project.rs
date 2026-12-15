@@ -33,7 +33,7 @@ pub struct ClipSpec {
     pub name: String,
     #[serde(default)]
     pub desc: String,
-    /// Real-time length in seconds (pose time plus hit stops).
+    /// Length in seconds.
     #[serde(default)]
     pub sec: Option<f32>,
     /// Output frames per second. The engine renders at 60; the sheet keeps every (60 / fps)-th frame.
@@ -391,13 +391,31 @@ pub fn changed_sections(a: Option<&Value>, b: Option<&Value>) -> Vec<String> {
 pub fn in_scope(scope: &[String], s: &str) -> bool {
     scope.iter().any(|x| x == "*" || x == s)
 }
+/// Particles (`bursts`) and `trails` are not made by an agent task: effects are added to a sprite separately
+/// (docs/design/fx-parts.md). A task may keep or remove the ones the asset had when it began, not add or change any.
+pub fn new_fx(base: Option<&Value>, candidate: &Value) -> Vec<Diag> {
+    let mut out = Vec::new();
+    let Some(clips) = candidate.get("clips").and_then(Value::as_object) else { return out };
+    for (id, clip) in clips {
+        let was = base.and_then(|b| b.get("clips")).and_then(|m| m.get(id));
+        let added: Vec<&str> = ["bursts", "trails"]
+            .into_iter()
+            .filter(|k| {
+                let before = was.and_then(|c| c.get(*k)).and_then(Value::as_array);
+                clip.get(*k).and_then(Value::as_array).is_some_and(|now| now.iter().any(|x| !before.is_some_and(|b| b.contains(x))))
+            })
+            .collect();
+        if !added.is_empty() {
+            out.push(Diag::error("job.fx", &format!("clip:{id}"), format!("clip {id}: this task added or changed {}. Particles and trails are not made in a task; effects are added to the sprite separately. Take them out.", added.join(" and "))));
+        }
+    }
+    out
+}
 
 // ---------- Clip timing ----------
-/// Real-time length of a clip in seconds: pose time plus hit stops.
+/// Length of a clip in seconds.
 pub fn clip_seconds(clip: &Value) -> f32 {
-    let d = clip.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let stops: f64 = clip.get("hitstops").and_then(|h| h.as_array()).map(|a| a.iter().map(|h| h.get("dur").and_then(|x| x.as_f64()).unwrap_or(0.0)).sum()).unwrap_or(0.0);
-    (d + stops) as f32
+    clip.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32
 }
 pub fn clip_loops(clip: &Value) -> bool {
     clip.get("loop").and_then(|x| x.as_bool()).unwrap_or(true)
@@ -406,8 +424,7 @@ pub fn clip_loops(clip: &Value) -> bool {
 pub fn timing_matches(clip: &Value, spec: &ClipSpec) -> bool {
     spec.sec.map(|s| (clip_seconds(clip) - s).abs() <= 0.5 / 60.0 + 1e-4).unwrap_or(true) && spec.looped.map(|l| l == clip_loops(clip)).unwrap_or(true)
 }
-/// Stretches or shortens a clip to `sec` seconds of real time by scaling its pose times; hit stops keep their
-/// length. Sets the loop flag when given. Returns false when nothing changed.
+/// Stretches or shortens a clip to `sec` seconds by scaling its times. Sets the loop flag when given. Returns false when nothing changed.
 pub fn retime_clip(clip: &mut Value, sec: Option<f32>, looped: Option<bool>) -> Result<bool, String> {
     let mut changed = false;
     if let Some(l) = looped {
@@ -422,10 +439,9 @@ pub fn retime_clip(clip: &mut Value, sec: Option<f32>, looped: Option<bool>) -> 
         return Ok(changed);
     }
     let dur = clip.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let stops = now as f64 - dur;
-    let want = sec as f64 - stops;
+    let want = sec as f64;
     if dur <= 0.0 || want < 0.02 {
-        return Err(format!("the clip cannot be {sec} s long: its hit stops alone take {stops:.2} s"));
+        return Err(format!("the clip cannot be {sec} s long: a clip runs at least 0.02 s"));
     }
     let k = want / dur;
     let r = |x: f64| (x * k * 10000.0).round() / 10000.0;
@@ -437,7 +453,7 @@ pub fn retime_clip(clip: &mut Value, sec: Option<f32>, looped: Option<bool>) -> 
         }
     };
     scale(clip, &["duration"]);
-    for (list, keys) in [("keys", &["t"][..]), ("hitstops", &["t"][..]), ("smears", &["from", "to", "span"][..]), ("trails", &["from", "to"][..]), ("bursts", &["t", "span"][..])] {
+    for (list, keys) in [("keys", &["t"][..]), ("smears", &["from", "to", "span"][..]), ("trails", &["from", "to"][..]), ("bursts", &["t", "span"][..])] {
         if let Some(a) = clip.get_mut(list).and_then(|x| x.as_array_mut()) {
             for o in a {
                 scale(o, keys);
@@ -497,7 +513,7 @@ pub fn structure(asset: &Value) -> Result<Asset, Vec<Diag>> {
             out.push(Diag::error("clip.duration", &sec, format!("clip {name}: duration must be a positive number")));
         } else if asset.get("clips").and_then(|m| m.get(name)).map(clip_seconds).unwrap_or(0.0) > CLIP_SEC_MAX {
             // every frame of a clip is kept in memory while it is drawn
-            out.push(Diag::error("clip.length", &sec, format!("clip {name}: a clip runs at most {CLIP_SEC_MAX} s (duration plus hit stops)")));
+            out.push(Diag::error("clip.length", &sec, format!("clip {name}: a clip runs at most {CLIP_SEC_MAX} s")));
         }
         for k in &c.keys {
             if !k.t.is_finite() || k.t < -1e-4 || k.t > c.duration + 1e-3 {
@@ -555,7 +571,7 @@ pub fn against_request(asset: &Value, clips: &[ClipSpec], required: &[String]) -
         if let Some(s) = c.sec {
             let now = clip_seconds(clip);
             if (now - s).abs() > 0.5 / 60.0 + 1e-4 {
-                out.push(Diag::error("clip.length", &sec, format!("clip {}: it runs {now:.3} s (duration plus hit stops) but {s} s was asked for", c.id)));
+                out.push(Diag::error("clip.length", &sec, format!("clip {}: it runs {now:.3} s but {s} s was asked for", c.id)));
             }
         }
         if let Some(l) = c.looped {
@@ -788,6 +804,10 @@ impl Engine {
         let outside: Vec<&String> = changed.iter().filter(|s| !in_scope(&scope, s)).collect();
         if !outside.is_empty() {
             r.errors.push(Diag::error("job.scope", "", format!("this task may change only {}; it also changed {}. Put those parts back as they were.", scope.join(", "), outside.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))));
+            return r;
+        }
+        r.errors = new_fx(base.as_ref(), candidate);
+        if !r.errors.is_empty() {
             return r;
         }
         // what the stage is for

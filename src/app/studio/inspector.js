@@ -1,10 +1,10 @@
 // Right panel: properties of what is selected in the current workspace, grouped; advanced groups start closed.
 import { h, put, BUILTIN_PALETTES } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, curClip, edit, savePrefs, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, EASES, CAMERA_KEYS, fmt, poseToFrame, frameToPose, isDirty } from "./core.js";
+import { ST, bus, cur, curClip, edit, savePrefs, lightMode, toggleGameLights, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, EASES, CAMERA_KEYS, fmt, isDirty } from "./core.js";
 import { invalidate, seek } from "./engine.js";
 import { num, slider, vec, seg, select, check, text, color, row, section, ibtn, icon, popup, empty, easeCurve, pointsEditor, contextMenu } from "./widgets.js";
-import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
+import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, effectsFor, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
 import * as ops from "./ops.js";
 import { findingText } from "./findings.js";
 import { selectKey, duplicateKey, canDuplicateKey, deleteKey, addKeyAtPlayhead } from "./timeline.js";
@@ -14,6 +14,35 @@ export const setInspectorActions = (a) => (A = a);
 const title = (ic, name, sub, acts) => h("div", { className: "zs-ins-title" }, icon(ic, 14), h("b", {}, name), sub ? h("em", {}, sub) : null, h("span", { className: "grow" }), acts ?? null);
 const nameField = (value, rename) => text(value, (v) => (rename(v) === false ? bus.paint("inspector") : bus.paint("inspector", "left", "timeline", "header")));
 const btn = (label, onclick, o = {}) => h("button", { type: "button", className: `small${o.cls ? ` ${o.cls}` : ""}`, disabled: !!o.disabled, title: o.title, onclick }, o.icon ? icon(o.icon, 12) : null, label);
+
+// ---------- Sheet frames (the board's frame settings, see setSheetTiming) ----------
+// An fps field that may be empty: empty follows the fps for all motions (or the clip's)
+function fpsBox(value, placeholder, label, on, disabled) {
+	const input = h("input", { type: "text", inputmode: "numeric", value: value ?? "", placeholder, spellcheck: "false", "aria-label": label, disabled });
+	const shown = String(value ?? "");
+	input.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") input.blur();
+		if (e.key === "Escape") (input.value = shown), input.blur(), e.stopPropagation();
+	});
+	input.addEventListener("change", () => {
+		const s = input.value.trim();
+		if (s === shown) return;
+		const n = s === "" ? null : Number(s);
+		if (n === null || (Number.isFinite(n) && n > 0)) ST.timingSet?.(...on(n));
+		else input.value = shown;
+	});
+	return h("span", { className: "zs-num zs-fps" }, input, h("em", {}, "fps"));
+}
+const framesText = (r) => h("span", { className: "zs-frames" }, r?.n == null ? t("Auto") : t("{n} frames", { n: r.n }));
+const allFpsRow = (T) => row(t("All motions"), fpsBox(T.all, "–", t("FPS for all motions"), (n) => [null, "fps", n], T.busy), { hint: t("Frame rate of every motion in the sheet. A motion's own value comes first") });
+// One motion: its own fps (empty: the fps for all motions or its clip's) and the frame count it gets in the sheet
+const motionRow = (T, r, label) => row(label, [fpsBox(r.own, r.fps == null ? t("Auto") : String(r.fps), t("{anim} FPS", { anim: r.id }), (n) => [r.id, "fps", n], T.busy), framesText(r)]);
+function sheetFramesSection(id, clip) {
+	const T = ST.timing;
+	if (!cur()?.project || !T) return null;
+	const rows = clip ? T.rows.filter((r) => r.id === clip) : T.rows;
+	return section(id, t("Sheet frames"), [allFpsRow(T), rows.map((r) => motionRow(T, r, clip ? t("This motion") : r.id))]);
+}
 
 // ---------- Model: shape, bone, asset ----------
 // A part of a shape that is either absent or one of several types (surface pattern, color region, copies)
@@ -37,6 +66,7 @@ function shapeInspector(d, i) {
 		section("shape.place", t("Placement"), form(get, SHAPE_PLACE, base)),
 		section("shape.surface", t("Surface"), [
 			form(get, [{ k: "material", label: "Material", type: "mat", req: true }], base, { gotoMat: A.gotoMaterial }),
+			d.materials[s.material] ? materialCard(d, s.material, i) : null,
 			variant(t("Second color"), get, "region", ["stripes", "spots", "above", "below", "front", "noise"], () => REGION_FIELDS, (v, dd) => ({ type: v, material: Object.keys(dd.materials).find((m) => m !== get(dd).material) ?? get(dd).material, size: 0.2 }), base),
 			variant(t("Relief"), get, "pattern", ["scales", "plates", "fur", "noise", "ridges"], () => PATTERN_FIELDS, (v) => ({ type: v, size: 0.1, amp: 0.02 }), base),
 		]),
@@ -47,6 +77,20 @@ function shapeInspector(d, i) {
 		section("shape.deform", t("Deform and copies"), [form(get, SHAPE_DEFORM, base), variant(t("Repeat"), get, "repeat", ["radial", "linear"], (v) => REPEAT_FIELDS[v], (v) => (v === "radial" ? { type: v, n: 4, axis: "y", center: [0, 0, 0] } : { type: v, n: 3, step: [0, 0.2, 0], scale: 1 }), base)], { closed: !(s.bend || s.twist || s.inflate || s.mirror || s.repeat) }),
 		section("shape.pixel", t("Small-size rules"), form(get, SHAPE_PIXEL, base), { closed: !(s.min_px || s.landmark || s.priority) }),
 	];
+}
+// The material of the selected shape, edited where the shape is: its main fields and ramp, how many shapes share
+// it (all of them change), and a copy for this shape alone
+function materialCard(d, name, si) {
+	const m = d.materials[name], n = ops.materialUsers(d, name).length;
+	const get = (dd) => dd.materials[name];
+	return h("div", { className: "zs-card zs-matcard" },
+		h("div", { className: "zs-card-head" }, h("i", { className: "sw", style: `background:${m.color}` }), h("b", {}, name), h("em", {}, t("{n} shapes", { n })), h("span", { className: "grow" }),
+			n > 1 ? btn(t("Own material"), () => ops.splitMaterial(si), { title: t("A copy of {name} for this shape alone", { name }), disabled: Object.keys(d.materials).length >= 32 }) : null,
+			ibtn("palette", t("All material settings"), () => A.gotoMaterial(name))),
+		rampStrip(name),
+		// a ramp set by hand holds the colors: its steps are the color fields
+		m.ramp?.length ? row(t("Colors"), h("div", { className: "zs-ramp-steps" }, m.ramp.map((c, k) => h("input", { type: "color", value: c, title: c, "aria-label": `${t("Color")} ${k + 1}`, oninput: (e) => edit((dd) => (get(dd).ramp[k] = e.target.value), { key: `mat.${name}.ramp.${k}` }) })))) : null,
+		form(get, m.ramp?.length ? MATERIAL_BASIC.filter((f) => f.k !== "color") : MATERIAL_BASIC, `mat.${name}`));
 }
 function springBlock(d, si, withBone) {
 	return h("div", { className: "zs-card" }, h("div", { className: "zs-card-head" }, h("b", {}, withBone ? d.springs[si].bone : t("Spring")), h("span", { className: "grow" }), ibtn("trash", t("Remove"), () => edit((dd) => dd.springs.splice(si, 1), { structural: true }))), form((dd) => dd.springs?.[si], withBone ? SPRING_FIELDS : SPRING_FIELDS.slice(1), `spring.${si}`));
@@ -98,12 +142,56 @@ export function refreshFindings() {
 	el.replaceWith(fresh);
 	return true;
 }
+// The sheet's size, view angle and palette, set in the request and sheet stages (the model stage shows them)
+function sheetSection() {
+	const S = ST.sheet;
+	if (!cur()?.project || !S) return null;
+	const go = (stage) => btn(t(stage === "image" ? "Request" : "Sheet"), () => ST.goStage?.(stage), { cls: "go" });
+	return section("asset.sheet", t("Sheet settings"), [
+		row(t("Height"), [h("span", { className: "zs-val" }, `${S.height}px`), go("image")]),
+		row(t("View angle"), [h("span", { className: "zs-val" }, S.view), go("image")]),
+		row(t("Palette"), [S.palette.length ? h("span", { className: "zs-swatches inline", title: S.paletteName ?? "" }, S.palette.map((c) => h("i", { style: `background:${c}` }))) : h("span", { className: "zs-val" }, t("Free")), go("image")]),
+	]);
+}
+function keyLightSection() {
+	const dir = styleNow("light");
+	const [pad, fields] = dirControls(dir, (v) => (setStyle("light", v), bus.paint("handles")), t("Light direction"), { def: STYLE_DEFAULT.light });
+	return section("asset.keylight", t("Key light"), [pad, row(t("Direction"), fields, { hint: t("Toward the light in screen space: X right, Y up, Z toward the viewer"), cls: "wide", state: styleSource("light") })], { closed: true });
+}
+function materialsSection(d) {
+	const names = Object.keys(d.materials);
+	return section("asset.materials", t("Materials"), names.map((name) => {
+		const m = d.materials[name];
+		return h("button", { type: "button", className: "zs-link-row", onclick: () => A.gotoMaterial(name) }, h("i", { className: "sw", style: `background:${m.color}` }), h("span", {}, name), h("em", {}, `${m.kind || "matte"} · ${ops.materialUsers(d, name).length}`));
+	}), { count: names.length, actions: [ibtn("plus", t("New material"), () => (ops.addMaterial(null), A.gotoMaterial(ST.sel.mat)), { disabled: names.length >= 32 })] });
+}
+// The look of the sprite: outline and tones first, the rest closed. With no sheet palette (an example opened on its
+// own) the asset's palette is set here
+function spriteSections(a) {
+	const pal = styleNow("palette") ?? [];
+	const over = overrides().filter((k) => !CAMERA_KEYS.includes(k));
+	return [
+		over.length ? h("div", { className: "zs-note" }, h("span", {}, t("{n} preview-only values", { n: over.length })), btn(t("Save to asset"), keepOverrides), btn(t("Discard"), dropOverrides)) : null,
+		section("style.outline", t("Sprite"), [styleRow("outline"), styleRow("outline_color"), styleNow("outline_color") === "dark" ? styleRow("outline_dark") : null, styleRow("inner_lines"), styleRow("bands")]),
+		section("style.tone", t("Shading"), ["contrast", "saturation", "hue_shift", "shadow_hue", "light_hue", "ao", "rim", "shadows"].map(styleRow), { closed: true }),
+		cur()?.project && ST.sheet ? null : section("style.palette", t("Palette"), [
+			row(t("Palette"), select(pal.length ? JSON.stringify(pal) : "", [["", t("Free")], ...BUILTIN_PALETTES.map((p) => [JSON.stringify(p.colors), `${t(p.name)} · ${p.colors.length}`]), ...(pal.length && !BUILTIN_PALETTES.some((p) => JSON.stringify(p.colors) === JSON.stringify(pal)) ? [[JSON.stringify(pal), `${t("Custom")} · ${pal.length}`]] : [])], (v) => (setStyle("palette", v ? JSON.parse(v) : []), bus.paint("inspector"))), { state: styleSource("palette"), hint: t("Ramps snap to these colors") }),
+			pal.length ? h("div", { className: "zs-swatches" }, pal.map((c) => h("i", { style: `background:${c}`, title: c }))) : null,
+		], { closed: true }),
+		section("style.clean", t("Cleanup and stability"), ["dither", "clean", "stable", "snap", "normal_px", "ss"].map(styleRow), { closed: true }),
+	];
+}
 function assetInspector(a) {
 	const d = a.doc;
 	const groups = [...new Set([...Object.keys(d.groups ?? {}), ...d.shapes.map((s) => s.group ?? "body")])].sort();
 	return [
 		title("box", d.name, a.builtin ? t("Built-in") : null),
 		FINDINGS["asset.findings"](),
+		spriteSections(a),
+		keyLightSection(),
+		sheetSection(),
+		sheetFramesSection("asset.sheetframes", null),
+		materialsSection(d),
 		section("asset.info", t("Asset"), [
 			row(t("Name"), text(d.name, (v) => v.trim() && edit((dd) => (dd.name = v.trim()), { structural: true })), { hint: t("Name of the exported files") }),
 			row(t("Description"), text(d.desc ?? "", (v) => edit((dd) => (dd.desc = v), {}))),
@@ -179,7 +267,7 @@ function materialInspector(d, name) {
 	const users = ops.materialUsers(d, name), refs = ops.materialRefs(d, name);
 	const meta = ST.out?.meta.materials.find((x) => x.name === name);
 	return [
-		title("palette", name, `${refs} ${t("uses")}`, [ibtn("copy", t("Duplicate"), () => ops.addMaterial(name), { disabled: Object.keys(d.materials).length >= 32 }), ibtn("trash", refs ? t("Delete (used {n} times)", { n: refs }) : t("Delete"), () => ops.deleteMaterial(name), { disabled: !!refs })]),
+		title("palette", name, `${refs} ${t("uses")}`, [ibtn("copy", t("Duplicate"), () => ops.addMaterial(name), { disabled: Object.keys(d.materials).length >= 32 }), ibtn("trash", refs ? t("Delete (used {n} times)", { n: refs }) : t("Delete"), () => ops.deleteMaterial(name), { disabled: !!refs }), ST.ws === "model" ? ibtn("x", t("Close"), () => A.select(null)) : null]),
 		section("mat.form", t("Material"), [row(t("Name"), nameField(name, (v) => ops.renameMaterial(name, v))), form(get, m.ramp?.length ? MATERIAL_BASIC.filter((f) => f.k !== "color") : MATERIAL_BASIC, `mat.${name}`)]),
 		section("mat.ramp", t("Tone ramp"), [
 			rampStrip(name),
@@ -219,7 +307,7 @@ function keySection(d, c) {
 	const iks = (d.ik ?? []).map((k) => k.name);
 	return section("anim.key", `${t("Key")} ${ki + 1} / ${c.keys.length}`, [
 		h("div", { className: "zs-keynav" }, ibtn("stepL", t("Previous key"), () => selectKey(ki - 1), { disabled: ki === 0 }), ibtn("stepR", t("Next key"), () => selectKey(ki + 1), { disabled: ki >= c.keys.length - 1 }), h("span", { className: "grow" }), ibtn("copy", t("Duplicate key"), () => duplicateKey(ki), { disabled: !canDuplicateKey(c, ki) }), ibtn("trash", t("Delete key"), () => deleteKey(ki), { disabled: c.keys.length < 2 })),
-		row(t("Time"), num(key.t, (v) => (edit((dd) => (get(dd).t = v), { key: `key.${ki}.t` }), bus.paint("timeline")), { step: 1 / 60, digits: 3, min: Math.max(0, lo), max: hi, unit: "s" }), { hint: t("Pose time, between the neighboring keys. Frame {f} of the output", { f: Math.round(poseToFrame(c, key.t)) + 1 }) }),
+		row(t("Time"), num(key.t, (v) => (edit((dd) => (get(dd).t = v), { key: `key.${ki}.t` }), bus.paint("timeline")), { step: 1 / 60, digits: 3, min: Math.max(0, lo), max: hi, unit: "s" }), { hint: t("Between the neighboring keys. Frame {f} of the output", { f: Math.round(key.t * 60) + 1 }) }),
 		row(t("Easing"), [select(key.ease || "inout", ["inout", ...EASES], (v) => edit((dd) => (get(dd).ease = v === "inout" ? "" : v), { structural: true })), easeCurve(key.ease || "inout")], { hint: t("How values move from the previous key into this one"), cls: "ease" }),
 		bones.length ? null : empty(t("This key holds no bone values")),
 		bones.map((b) => poseBlock(c, ki, b)),
@@ -231,16 +319,18 @@ function keySection(d, c) {
 }
 function effectSection(d, c, ek) {
 	const def = EFFECTS[ek], list = c[ek] ?? [];
-	// read when the button is pressed. Particle bursts are timed in output time, the other effects in pose time
-	const tpNow = () => +(ek === "bursts" ? ST.frame / 60 : frameToPose(curClip(), ST.frame)).toFixed(3);
+	// the playhead time, read when the button is pressed
+	const tpNow = () => +(ST.frame / 60).toFixed(3);
 	return section(`anim.fx.${ek}`, t(def.name), [
 		list.map((x, i) => {
 			const open = ST.sel.fx?.kind === ek && ST.sel.fx.i === i;
-			return h("div", { className: `zs-card${open ? " on" : ""}`, "data-fx": `${ek}.${i}` },
+			const problem = def.problem?.(x, d);
+			return h("div", { className: `zs-card${open ? " on" : ""}${problem ? " bad" : ""}`, "data-fx": `${ek}.${i}` },
 				h("div", { className: "zs-card-head", onclick: () => ((ST.sel.fx = open ? null : { kind: ek, i }), bus.paint("inspector")) }, icon(open ? "chevDown" : "chev", 11), h("b", {}, def.title(x)), h("span", { className: "grow" }), ibtn("trash", t("Remove"), (e) => (e.stopPropagation(), edit((dd) => dd.clips[ST.clip][ek].splice(i, 1), { structural: true })))),
+				problem ? h("p", { className: "zs-card-problem" }, t(problem, { name: x.use, clip: x.clip, bone: x.bone })) : null,
 				open ? form((dd) => dd.clips[ST.clip]?.[ek]?.[i], def.fields, `fx.${ek}.${i}`) : null);
 		}),
-		h("div", { className: "zs-btns" }, btn(t("Add: {what}", { what: t(def.one) }), () => (edit((dd) => (dd.clips[ST.clip][ek] ??= []).push(def.make(dd, tpNow())), { structural: true }), (ST.sel.fx = { kind: ek, i: list.length })), { icon: "plus" })),
+		def.can && !def.can() ? null : h("div", { className: "zs-btns" }, btn(t("Add: {what}", { what: t(def.one) }), () => (edit((dd) => (dd.clips[ST.clip][ek] ??= []).push(def.make(dd, tpNow())), { structural: true }), (ST.sel.fx = { kind: ek, i: list.length })), { icon: "plus" })),
 	], { closed: !list.length && !(ST.sel.fx?.kind === ek), count: list.length, keepEmpty: true });
 }
 function animInspector(a) {
@@ -251,8 +341,9 @@ function animInspector(a) {
 		title("clip", ST.clip, c.loop === false ? t("Once") : t("Loops"), [ibtn("copy", t("Duplicate"), () => A.pickClip(ops.duplicateClip(ST.clip))), ibtn("trash", t("Delete"), () => A.deleteClip(ST.clip))]),
 		FINDINGS["anim.findings"](),
 		section("anim.clip", t("Clip"), [row(t("Name"), nameField(ST.clip, (v) => ops.renameClip(ST.clip, v))), form(get, CLIP_FIELDS, `clip.${ST.clip}`)]),
+		sheetFramesSection("anim.sheetframes", ST.clip),
 		keySection(d, c),
-		Object.keys(EFFECTS).map((ek) => effectSection(d, c, ek)),
+		effectsFor(d).filter((ek) => !(EFFECTS[ek].can && !EFFECTS[ek].can() && !c[ek]?.length)).map((ek) => effectSection(d, c, ek)),
 	];
 }
 
@@ -342,15 +433,38 @@ function lightInspector() {
 	];
 }
 
+// The model workspace's game lights: the live lights listed, the selected one set below (its handle is in the pixel view)
+function gameLightPanel() {
+	const s = ST.sel;
+	if (s.lightKind === "key" || (s.lightKind === "live" && !ST.lights[s.light])) (s.lightKind = ST.lights.length ? "live" : "env"), (s.light = 0);
+	const kindName = { dir: "Directional", point: "Point", spot: "Spot" };
+	const pick = (kind, i) => A.selectLight(kind, i);
+	const add = () => (ST.lights.push({ kind: "point", pos: [0.5, 0.3, 0.35], color: "#ffffff", intensity: 1, radius: 1.3, on: true }), (s.lightKind = "live"), (s.light = ST.lights.length - 1), A.lightsChanged());
+	const rowOf = (on, onclick, kids, extra = []) => h("div", { className: "zs-lrow" }, ...extra.slice(0, 1), h("button", { type: "button", className: `zs-link-row${on ? " on" : ""}`, onclick }, ...kids), ...extra.slice(1));
+	return [
+		title("bulb", t("Game lights"), t("Live"), [ibtn("x", t("Close"), () => (toggleGameLights(), invalidate(), bus.paint("status")))]),
+		section("light.list", t("Lights"), [
+			rowOf(s.lightKind === "env", () => pick("env", 0), [icon("image", 12), h("span", {}, t("Ambient")), h("i", { className: "sw", style: `background:${ST.env.ambient}` })]),
+			...ST.lights.map((l, i) => rowOf(s.lightKind === "live" && s.light === i, () => pick("live", i), [h("span", {}, `${i + 1} · ${t(kindName[l.kind])}`), h("i", { className: "sw", style: `background:${l.color}` })], [
+				check(l.on, (v) => ((l.on = v), A.lightsChanged()), { title: t("On") }),
+				ibtn("trash", t("Remove"), () => (ST.lights.splice(i, 1), (s.light = Math.max(0, Math.min(s.light, ST.lights.length - 1))), A.lightsChanged())),
+			])),
+		], { count: ST.lights.length, actions: [ibtn("plus", t("Add light"), add, { disabled: ST.lights.length >= 8 })] }),
+		...lightInspector().slice(1),
+	];
+}
+
 // ---------- Panel ----------
 function body() {
 	const a = cur();
 	if (!a) return [empty(t("No asset selected"))];
 	const d = a.doc;
 	if (ST.ws === "model") {
+		if (ST.sel.kind === "mat" && d.materials[ST.sel.mat]) return materialInspector(d, ST.sel.mat);
 		const part = ST.sel.kind === "shape" && d.shapes[ST.sel.shape] ? shapeInspector(d, ST.sel.shape) : ST.sel.kind === "bone" && d.bones[ST.sel.bone] ? boneInspector(d, ST.sel.bone) : null;
 		// the model's findings stay under the title while a shape or bone is open
-		return part ? [part[0], FINDINGS["asset.findings"](), ...part.slice(1)] : assetInspector(a);
+		if (part) return [part[0], FINDINGS["asset.findings"](), ...part.slice(1)];
+		return lightMode() ? gameLightPanel() : assetInspector(a);
 	}
 	if (ST.ws === "style") return ST.sel.mat && d.materials[ST.sel.mat] ? materialInspector(d, ST.sel.mat) : styleInspector(a);
 	if (ST.ws === "anim") return animInspector(a);
@@ -363,7 +477,7 @@ function paintInspector() {
 	const act = document.activeElement;
 	if (act && box.contains(act) && (act.tagName === "INPUT" || act.tagName === "TEXTAREA") && act.type !== "checkbox" && paintInspector.soft) return void (paintInspector.soft = false);
 	paintInspector.soft = false;
-	const key = `${ST.ws}|${ST.sel.kind}|${ST.sel.shape}|${ST.sel.bone}|${ST.sel.mat}|${ST.sel.lightKind}|${ST.sel.light}|${ST.clip}`;
+	const key = `${ST.ws}|${lightMode()}|${ST.sel.kind}|${ST.sel.shape}|${ST.sel.bone}|${ST.sel.mat}|${ST.sel.lightKind}|${ST.sel.light}|${ST.clip}`;
 	const top = key === box.dataset.key ? box.scrollTop : 0;
 	box.dataset.key = key;
 	put(box, body());

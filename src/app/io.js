@@ -9,8 +9,9 @@ import { t } from "../i18n/i18n.js";
 export const normPath = (p) => p.replace(/\\/g, "/").normalize("NFC");
 const slash = normPath;
 
-// Dev builds (npm run app) use their own name, so their project folder never mixes with the installed app's
-export const APP_NAME = import.meta.env.DEV ? "ZoetroPixel Dev" : "ZoetroPixel";
+// Dev builds (npm run app) use their own name, so their project folder never mixes with the installed app's; the
+// headless dev app (npm run app:headless) has one of its own as well
+export const APP_NAME = import.meta.env.VITE_ZPX_HEADLESS === "1" ? "ZoetroPixel Headless" : import.meta.env.DEV ? "ZoetroPixel Dev" : "ZoetroPixel";
 
 export const readText = (path) => invoke("read_text", { path });
 export const readBytes = async (path) => new Uint8Array(await invoke("read_bytes", { path }));
@@ -26,7 +27,7 @@ export const openLogDir = () => invoke("open_log_dir");
 // Move to Trash (restorable)
 export const trashFile = (path) => invoke("trash_file", { path });
 
-// The studio's own asset library and export folder: Documents/ZoetroPixel (dev: Documents/ZoetroPixel Dev)
+// The studio's own asset library and export folder: Documents/<APP_NAME>
 export async function homeDir() {
 	const dir = slash(await join(await documentDir(), APP_NAME));
 	await ensureDir(dir);

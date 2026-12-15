@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { SpriteRenderer, MODES, DEFAULT_ENV } from "../../../runtime/relight.js";
 import FRAG from "../../../runtime/relight.frag?raw";
-import { ST, bus, cur, layoutNow, SIZES, perf, styleNow } from "./core.js";
+import { ST, bus, cur, layoutNow, SIZES, perf, styleNow, viewStyle } from "./core.js";
 
 let glcv = null, R = null;
 function renderer() {
@@ -15,7 +15,7 @@ function renderer() {
 
 // One engine render: every channel of a clip (or the rest pose) as textures
 async function renderSet(doc, style, clip) {
-	const buf = new Uint8Array(await invoke("engine_render", { asset: JSON.stringify(doc), style, clip }));
+	const buf = new Uint8Array(await invoke("engine_render", { asset: JSON.stringify(doc), style, clip, project: ST.project?.dir ?? null }));
 	const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0, true);
 	const meta = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + n)));
 	const data = buf.subarray(4 + n);
@@ -48,7 +48,7 @@ export async function rerender() {
 	bus.paint("status");
 	const t0 = performance.now();
 	try {
-		const out = await renderSet(a.doc, ST.style, ST.clip);
+		const out = await renderSet(a.doc, viewStyle(), ST.clip);
 		if (my !== seq) return free(out);
 		out.roundtrip = performance.now() - t0;
 		out.rev = a.rev ?? 0;
@@ -113,14 +113,14 @@ async function runAux() {
 }
 export const auxBusy = () => auxRunning;
 const docSig = () => `${ST.cur}#${cur()?.rev ?? 0}`;
-const styleSig = (extra = {}) => JSON.stringify({ ...ST.style, ...extra });
+const styleSig = (extra = {}) => JSON.stringify({ ...viewStyle(), ...extra });
 
 // Other sizes of the same clip, for the size comparison
 export function sizeSet(res) {
 	if (res === (ST.out?.meta.frame ?? -1) && ST.out?.assetId === ST.cur) return ST.out;
 	const a = cur();
 	if (!a) return null;
-	return want(`size:${res}`, `${docSig()}|${styleSig({ res })}|${ST.clip}`, () => ({ doc: a.doc, style: { ...ST.style, res }, clip: ST.clip }));
+	return want(`size:${res}`, `${docSig()}|${styleSig({ res })}|${ST.clip}`, () => ({ doc: a.doc, style: { ...viewStyle(), res }, clip: ST.clip }));
 }
 // The model view's camera: its own size, and the sprite camera's direction and elevation. While a rotation is
 // dragged in the model view, angle / elev hold the new direction until the button is released.
@@ -153,7 +153,7 @@ export function modelCamera(doc, shot = null) {
 export function modelSet() {
 	const a = cur();
 	if (!a) return null;
-	const { res, angle, elev, ...rest } = ST.style; // same key order whether the camera is set here or in ST.style
+	const { res, angle, elev, ...rest } = viewStyle(); // same key order whether the camera is set here or in ST.style
 	const style = { ...rest, ...modelOver() };
 	return want("model", `${docSig()}|${JSON.stringify(style)}`, () => ({ doc: a.doc, style, clip: null }));
 }
@@ -191,7 +191,7 @@ const PLAIN = { outline: "none", clean: false, stable: false, dither: 0, palette
 function markPass(name, shapeIdx, styleOver, clip, model = false) {
 	const a = cur();
 	if (!a) return null;
-	const style = { ...ST.style, ...styleOver, ...PLAIN };
+	const style = { ...viewStyle(), ...styleOver, ...PLAIN };
 	const doc = a.doc;
 	let marks = null;
 	const out = want(name, `${docSig()}|${JSON.stringify(style)}|${clip}|${shapeIdx.join(",")}`, () => {
@@ -240,7 +240,7 @@ export async function shapeAt(where, frame, x, y) {
 	if (!mat) return null;
 	const cand = a.doc.shapes.map((s, i) => (s.material === mat.name || s.region?.material === mat.name ? i : -1)).filter((i) => i >= 0);
 	if (cand.length <= 1) return cand[0] ?? null;
-	const style = { ...ST.style, ...(model ? modelOver() : {}), ...PLAIN };
+	const style = { ...viewStyle(), ...(model ? modelOver() : {}), ...PLAIN };
 	const doc = a.doc;
 	const free = Math.max(1, 32 - Object.keys(a.doc.materials).length);
 	for (let off = 0; off < cand.length; off += free) {
@@ -286,7 +286,13 @@ export function drawFrame(cv, out, frame, channel, now) {
 	if (cv.width !== res || cv.height !== res) (cv.width = res), (cv.height = res);
 	const f = Math.min(frame, out.meta.frames - 1);
 	r.begin(res, res, [0, 0, 0, 0]);
-	if (channel === "lit") r.draw(out.set, f, 0, 0, { lights: activeLights(res, now), env: env() });
+	// runtime lighting lights the body; trails and particles are drawn as they are, behind and in front of it
+	if (channel === "lit") {
+		const fx = out.set.tex.fx;
+		if (fx) r.drawTex(out.set, "fx_back", f, 0, 0);
+		r.draw(out.set, f, 0, 0, { lights: activeLights(res, now), env: env() });
+		if (fx) r.drawTex(out.set, "fx", f, 0, 0);
+	}
 	else if (channel in MODES) r.draw(out.set, f, 0, 0, { mode: MODES[channel] });
 	else r.drawTex(out.set, channel, f, 0, 0);
 	r.present(res, res);

@@ -1,4 +1,5 @@
 mod capture;
+mod headless;
 mod engine;
 mod mcp;
 mod project;
@@ -113,7 +114,12 @@ fn take_opens(opens: State<Opens>) -> Vec<String> {
     std::mem::take(&mut *opens.0.lock().unwrap())
 }
 
+use headless::on as headless;
+
 fn focus_main(app: &AppHandle) {
+    if headless() {
+        return;
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -430,8 +436,8 @@ pub fn run() {
                 .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
                 .build(),
         )
-        // Window size · position · maximized are restored on launch and saved on exit
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        // Window size · position · maximized are restored on launch and saved on exit (not headless: that would show it)
+        .plugin(if headless() { tauri_plugin_window_state::Builder::new().with_denylist(&["main"]).skip_initial_state("main").build() } else { tauri_plugin_window_state::Builder::new().build() })
         .plugin(tauri_plugin_dialog::init())
         .manage(Procs::default())
         .manage(Opens::default())
@@ -439,6 +445,14 @@ pub fn run() {
         .manage(project::Projects::default())
         .setup(|app| {
             log::info!("{} {} starting", app.package_info().name, app.package_info().version);
+            // headless: no Dock icon and no menu bar of its own, so the app never comes to the front
+            if headless() {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Some(w) = app.get_webview_window("main") {
+                    headless::hide(&w);
+                }
+            }
             let args: Vec<String> = std::env::args().skip(1).collect();
             let cwd = std::env::current_dir().unwrap_or_default();
             queue_opens(app.handle(), arg_paths(&args, &cwd));
@@ -476,6 +490,13 @@ pub fn run() {
             project::project_folder_save,
             project::asset_open,
             project::asset_write,
+            project::asset_restore,
+            project::asset_fingerprint,
+            project::backup_begin,
+            project::backup_commit,
+            project::backup_list,
+            project::backup_meta,
+            project::backup_drop,
             project::project_get,
             project::project_asset,
             project::project_configure,

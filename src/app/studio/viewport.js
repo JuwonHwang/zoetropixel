@@ -3,7 +3,7 @@
 // sampling; grid, background and overlays are drawn by the UI over the engine output and never change it.
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, chan, setChan, CHANNELS, CHANNEL_NAME, SIZES, layoutNow, savePrefs, setStyle, styleNow, styleSource, STYLE_DEFAULT, keepOverrides, edit, CAMERA_KEYS, undo, canUndo } from "./core.js";
+import { ST, bus, cur, chan, setChan, lightMode, toggleGameLights, CHANNELS, CHANNEL_NAME, SIZES, layoutNow, savePrefs, setStyle, styleNow, styleSource, STYLE_DEFAULT, keepOverrides, edit, CAMERA_KEYS, undo, canUndo } from "./core.js";
 import { aux, auxBusy, sizeSet, modelSet, modelCamera, selectionMask, drawFrame, drawSheet, addDrawer, invalidate, pixelAt, materialAt, shapeAt, setPointer, lightPos, schedule } from "./engine.js";
 import { ibtn, icon, seg, select, slider, num, popup, closePopup, contextMenu, row, splitter } from "./widgets.js";
 
@@ -81,6 +81,7 @@ export function paintBar() {
 		h("span", { className: "zs-lbl" }, t("Size")),
 		seg(ST.style.res, SIZES, (v) => setStyle("res", +v), { cls: "res" }),
 		h("button", { type: "button", className: `zs-ib txt${camOver ? " mod" : ""}`, title: t("Camera: direction, elevation, projection"), onclick: (e) => cameraPopup(e.currentTarget) }, icon("camera", 14), h("span", {}, `${Math.round(styleNow("angle"))}° · ${Math.round(styleNow("elev"))}°`)),
+		ST.ws === "model" ? ibtn("bulb", t("Game lights"), () => (toggleGameLights(), invalidate(), build(), bus.paint("status")), { on: chan(0) === "lit", text: t("Game lights"), cls: "txt" }) : null,
 		h("span", { className: "grow" }),
 		ibtn("eye", t("Selection outline, light handles and axes"), () => ((ST.overlay = !ST.overlay), savePrefs(), paintBar(), build()), { on: ST.overlay }),
 		ibtn("grid", t("Pixel grid") + " (G)", toggleGrid, { on: ST.grid }),
@@ -367,7 +368,7 @@ async function click(p, e) {
 	if (!out || p.sheet) return;
 	const [x, y] = frameXY(p, e).map(Math.floor);
 	const f = p.src === "model" ? 0 : Math.min(ST.frame, out.meta.frames - 1);
-	if (ST.ws === "light" && p.src === "main") {
+	if (lightMode() && p.src === "main") {
 		const l = ST.lights[ST.sel.light];
 		if (ST.sel.lightKind === "live" && l && l.kind !== "dir") {
 			(l.pos[0] = +(frameXY(p, e)[0] / p.cv.width).toFixed(3)), (l.pos[1] = +(frameXY(p, e)[1] / p.cv.height).toFixed(3)), (l.follow = false), (l.orbit = false);
@@ -395,7 +396,7 @@ function buildHandles() {
 	for (const p of panes) {
 		for (const hd of p.handles) hd.el.remove();
 		p.handles = [];
-		if (!ST.overlay || ST.ws !== "light" || p.src !== "main" || p.sheet || p.small) continue;
+		if (!ST.overlay || !lightMode() || p.src !== "main" || p.sheet || p.small) continue;
 		const add = (kind, i, l) => {
 			const el = h("button", { type: "button", className: `zs-lh ${kind}${l.kind ? ` k-${l.kind}` : ""}`, title: kind === "key" ? t("Baked key light: drag to change its direction") : t("Light {n}", { n: i + 1 }), style: `--c:${l.color ?? "#ffe9a8"}` }, kind === "key" ? "K" : String(i + 1), h("i", { className: "ring" }));
 			el.addEventListener("pointerdown", (e) => {

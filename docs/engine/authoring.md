@@ -97,7 +97,7 @@ One or two saturated accents, the rest calmer. Avoid pure grey: tint metals and 
 
 ## Animation
 
-Every clip is rendered at 60 fps. `k.clip(name, { duration, loop, desc, on, osc, hitstops, smears, trails, bursts }, keys)`.
+Every clip is rendered at 60 fps. `k.clip(name, { duration, loop, desc, on, osc, smears<!-- fx -->, trails, bursts<!-- /fx --> }, keys)`.
 
 - `k.key(t, pose, { ease, ik })`: `t` in seconds. `pose` is `{ bone: { rot: [x, y, z], pos: [x, y, z],
   scale: [x, y, z], stretch: s } }` (helpers `r(x, y, z)`, `m(x, y, z)`, `rm(rot, pos)`, `st(s)`). Rotations are
@@ -118,20 +118,34 @@ Every clip is rendered at 60 fps. `k.clip(name, { duration, loop, desc, on, osc,
 - `osc: [{ bone, ch: "rot.x" | "pos.y" | "stretch" | ..., amp, freq, phase }]`: sine layered on the keys
   (`freq` = cycles per clip; whole numbers keep a loop closed). Breathing, hover, sway.
 - `on: 2` samples the pose every 2nd frame (animating on twos) while springs and effects stay at 60 fps.
-- `hitstops: [{ t, dur, shake, flash }]`: freeze the pose at pose time `t` for `dur` seconds, shake the sprite by
-  `shake` pixels, raise all colors by `flash` ramp steps on the first two frames.
+<!-- fx: effects, left out of the copy the app gives the agent (src/app/flow.js ENGINE_DOC) -->
 - `trails: [{ bone, a, b, from, to, life, material, width }]`: crescent ribbon swept by the segment a→b
-  (rest-space points on the bone, e.g. blade middle and tip) between pose times `from` and `to`; use an
+  (rest-space points on the bone, e.g. blade middle and tip) between the times `from` and `to`; use an
   `energy` material.
+<!-- /fx -->
 - `smears: [{ bone, from, to, span, samples }]`: earlier poses of the bone's shapes drawn together with the
   current one (stretched limb or body on fast frames).
+<!-- fx -->
 - `bursts: [{ t, bone, pos, n, dir, speed, spread, gravity, life, size, material, seed, span, drag }]`:
   particles (sparks, dust, droplets, embers). `span` > 0 keeps emitting; in a loop particles wrap around.
   `floor: y` makes particles land at that height and stay there until their life ends.
+- `fx: [{ use, clip, bone, pos, rot, scale, t, seed }]`: FX assets placed in the clip. `use` names an asset with
+  `kind: "fx"` (its path in the project; the CLI reads it from `--fx-dir`, by default the model file's folder, with
+  or without `.zpa.json`). From real time `t` its `clip` (default: its first) plays once at `pos` (rest space of the
+  model), turned by `rot` (degrees) and scaled by `scale`, moving with `bone`. Its shapes follow the bone; its
+  particles leave from where the bone is when they are emitted. `seed` varies the particles of two uses of one FX.
+  An FX asset is an ordinary asset (bones, materials, shapes, clips with keys, trails and bursts) that places no FX
+  itself.
+
+Trails, particles and placed FX are drawn apart from the body: each frame has the body and FX pixels in front of
+it and behind it. `<name>.png` is the sprite as seen (all of it); albedo, normal and the other maps are the body's,
+so exports also write `<name>_fx.png` and `<name>_fx-back.png`. A game that lights the sprite draws the back layer,
+the lit body, then the front layer.
+<!-- /fx -->
 
 Animation principles to apply, not just list: anticipation before every fast action (a slower key in the
 opposite direction), a few frames of very fast motion for the action itself (`in3` / `in5` into the contact
-key), a hit stop at contact for attacks, overshoot and settle afterward (`back`, `elastic`), offset timing
+key), overshoot and settle afterward (`back`, `elastic`), offset timing
 between body parts (the hips lead, the chest follows, the head and arms follow later), arcs (`smooth`),
 weight (heavy things start and stop slowly, squash on landing), holds on strong poses. Different creatures
 must move differently.

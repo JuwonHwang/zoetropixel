@@ -10,6 +10,7 @@ import AUTHORING_MD from "../../docs/engine/authoring.md?raw";
 import * as proj from "./project.js";
 import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
 import { activate, evenAngles, fileName, touch } from "./files.js";
+import { planTiming } from "./timing.js";
 import { renderAll } from "./view.js";
 import { toast } from "./main.js";
 import { t, lang, everyLang } from "../i18n/i18n.js";
@@ -130,7 +131,7 @@ export const verLabel = (v) => v.name || v.note;
 export function addVersion(d, note, src, n = nextVer(d), snap = null) {
 	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, frames: framesKey(d), anims: [...d.anims], loops: loopsKey(d), snap };
 	d.verSeq = n;
-	d.versions.push({ n, at: Date.now(), note, src, cost: null, maps: ASSETS.has(`${src}:nm`), spec });
+	d.versions.push({ n, at: Date.now(), note, src, cost: null, maps: ASSETS.has(`${src}:nm`), fx: ASSETS.has(`${src}:fx`), spec });
 	d.current = n;
 	d.viewing = null;
 	say(d, { who: "system", text: t("Version v{n}: {note}", { n, note }), version: n });
@@ -197,7 +198,9 @@ export async function workDir(d) {
 	return dir;
 }
 // The asset authoring reference as the agent reads it: the part about this repository's build script is left out
-const ENGINE_DOC = `# Authoring an engine asset\n\nThe asset is asset.zpa.json in the work folder. tools/kit.mjs builds one (createKit); tools/asset.mjs loads, changes and saves it.\n\n${AUTHORING_MD.slice(AUTHORING_MD.indexOf("## Coordinates and frame"))}`;
+// The agent's copy of the authoring guide has no effects (particles, trails): an agent task does not make them
+// (engine project.rs new_fx), effects are added to a sprite separately
+const ENGINE_DOC = `# Authoring an engine asset\n\nThe asset is asset.zpa.json in the work folder. tools/kit.mjs builds one (createKit); tools/asset.mjs loads, changes and saves it.\n\n${AUTHORING_MD.slice(AUTHORING_MD.indexOf("## Coordinates and frame")).replace(/<!-- fx[^>]*-->[\s\S]*?<!-- \/fx -->\n?/g, "")}`;
 // job.json of the tasks before the model (plan, palette, candidate prompts). A model or clip task gets its job.json from Rust (project.rs)
 export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, frames: d.frames ?? null, ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
@@ -273,7 +276,7 @@ export const candPrompt = (d, feedback, refs = []) =>
 	`Read AGENT.md first. Task: candidate image prompts.
 Decide on 4 looks that each interpret the job.json description ("${d.brief}") differently, and write English prompts for the image engine to prompts.json as a JSON array of 4 items [{"prompt": "..."}].
 Put these in each prompt: single subject, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
-Draw exactly what the description says; do not add anything it does not mention.${refs.length ? `\nThe user attached reference images: ${refs.join(", ")}. Open them. Where the description refers to them, carry what it asks for into the prompts. The image engine also receives these images.` : ""}
+Draw exactly what the description says; do not add anything it does not mention. Draw the subject itself only: leave out effects around it or coming from it (sparks, muzzle flashes, spell projectiles, smoke, dust, speed lines, glowing halos), even when the description mentions them; effects are added to the sprite separately. A subject whose body is fire, light or smoke keeps that body.${refs.length ? `\nThe user attached reference images: ${refs.join(", ")}. Open them. Where the description refers to them, carry what it asks for into the prompts. The image engine also receives these images.` : ""}
 The sprite height is small at ${d.height}px. Have it drawn with big chunks and a clear silhouette that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
 Also write title.txt: a short title for the file in English: 1 to 3 lowercase words joined by hyphens (for example forest-slime); it names the asset folder.
 Do not make images. Write only prompts.json and title.txt, then reply with a single word: "Done".`;
@@ -316,6 +319,8 @@ export function realCands(d, feedback) {
 				addAsset(key, await bytesToUrl(await io.readBytes(out)));
 				d.candKeys[i] = key;
 				d.cands = [...d.cands, i].sort((a, b) => a - b);
+				// each candidate is kept (and backed up) as it arrives
+				touch(d);
 				x.step(t("Received candidate {n}", { n: i + 1 }));
 			}),
 		);
@@ -376,6 +381,9 @@ export function tempTitle(text) {
 	const cut = s.slice(0, 32);
 	return (cut.lastIndexOf("-") > 8 ? cut.slice(0, cut.lastIndexOf("-")) : cut).replace(/-+$/, "");
 }
+// A temporary name from the description, only when it is written in English: from a description in another
+// language it would keep only the stray Latin words ("32px-idle-cast"). The agent's title replaces it.
+const briefTitle = (brief) => (/[^\x00-\x7f]/.test(brief ?? "") ? "" : tempTitle(brief));
 export function setBrief(d, text) {
 	if (d.job) return;
 	d.brief = text;
@@ -388,7 +396,7 @@ export function startFromForm(d) {
 	say(d, { who: "user", text: d.brief, stage: "image" });
 	d.setupStep = null;
 	// A temporary title from the description until the file is saved (the agent gives a shorter one with the candidates)
-	if (!d.path && tempTitle(d.brief)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
+	if (!d.path && briefTitle(d.brief)) (d.name = briefTitle(d.brief)), (d.autoName = d.name);
 	for (const k of ["palette", "view", "size"]) openPanel(d, k);
 	startCreate(d);
 }
@@ -470,12 +478,8 @@ export function applyPlan(d, p) {
 		for (const x of list) {
 			custom[x.id] = { name: String(x.name).slice(0, 24), desc: String(x.desc ?? "").slice(0, 200) };
 			// A length, frame rate or loop setting the user set by hand stays; the plan fills the others
-			const mine = d.src?.timing?.[x.id] ?? {};
-			const o = {};
-			if (mine.sec || mine.fps) Object.assign(o, per[x.id]);
-			if (+x.sec > 0 && !mine.sec) o.sec = clamp(Math.round(+x.sec * 100) / 100, 0.05, 10);
-			if (+x.fps > 0 && !mine.fps) o.fps = clamp(Math.round(+x.fps), 1, 60);
-			if (Object.keys(o).length) per[x.id] = o;
+			const o = planTiming(per[x.id], x, d.src?.timing?.[x.id] ?? {}, d.frames?.fps ?? null);
+			if (o) per[x.id] = o;
 			else delete per[x.id];
 			if (!mine.loop) typeof x.loop === "boolean" ? (loops[x.id] = x.loop) : delete loops[x.id];
 		}
@@ -519,7 +523,7 @@ const hasInput = (d) => !!(d.brief.trim() || d.refs?.length || d.mine?.length);
 function firstWords(d) {
 	d.brief = d.brief.trim();
 	if (!d.plan && !d.created && d.brief) say(d, { who: "user", text: d.brief, stage: "image" });
-	if (tempTitle(d.brief) && !d.plan && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
+	if (briefTitle(d.brief) && !d.plan && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = briefTitle(d.brief)), (d.autoName = d.name);
 }
 export function realPlan(d) {
 	if (d.job || d.voxel || !hasInput(d)) return;
