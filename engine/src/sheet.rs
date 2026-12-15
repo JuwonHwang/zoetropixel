@@ -188,10 +188,14 @@ pub fn render(asset: &Asset, s: &RenderSettings, cancelled: &(dyn Fn() -> bool +
     let cols = pack_cols(res, all.len());
     let (sw, sh) = (cols * res, all.len().div_ceil(cols) * res);
     let png = |f: fn(&Layers) -> &Vec<u8>| crate::export::png_bytes(sw, sh, &pack(&all.iter().map(|l| f(l).as_slice()).collect::<Vec<_>>(), res, res, cols));
-    let pivot = [(asset.view.pivot[0] * res as f32).round(), (asset.view.pivot[1] * res as f32).round()];
+    // where the origin lies in every frame at the sheet's view angle (pixels from the top-left), and the model
+    // units one frame side spans
+    let st = Style::layered(asset, &s.style_for(0.0));
+    let at = asset.view.at(st.elev, st.projection == "oblique");
+    let pivot = [(at[0] * res as f32 * 100.0).round() / 100.0, (at[1] * res as f32 * 100.0).round() / 100.0];
     let meta = json!({
         "w": res, "h": res, "frames": all.len(), "cols": cols, "tags": tags, "ms": ms,
-        "engine": { "fps": anim::FPS, "elev": s.elev, "pivot": pivot, "clips": clips, "angles": s.angles },
+        "engine": { "fps": anim::FPS, "elev": s.elev, "pivot": pivot, "span": asset.view.size, "clips": clips, "angles": s.angles },
     });
     Ok(Sheet { w: res, h: res, frames: all.len(), cols, baked: png(|l| &l.baked), albedo: png(|l| &l.albedo), normal: png(|l| &l.normal), meta, clips })
 }

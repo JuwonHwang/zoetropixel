@@ -126,72 +126,33 @@ const modelOver = () => {
 	const m = ST.modelCam;
 	return { res: m.res ?? 256, angle: m.angle ?? styleNow("angle"), elev: m.elev ?? styleNow("elev") };
 };
-// Middle of the skeleton's bounding box (bone joints and tips), in model units
-export function skeletonCenter(doc) {
-	const pts = (doc.bones ?? []).flatMap((b) => [b.pos, b.tip].filter(Array.isArray));
-	if (!pts.length) return [0, (doc.view?.size ?? 2) * 0.3, 0];
-	const lo = [0, 1, 2].map((i) => Math.min(...pts.map((p) => p[i]))), hi = [0, 1, 2].map((i) => Math.max(...pts.map((p) => p[i])));
-	return lo.map((v, i) => (v + hi[i]) / 2);
-}
-// Middle of the figure as drawn: the box around the rest pose seen from the front (x, y) and from the side (z, y),
-// rendered small with the origin well inside the frame. Measured again after every edit; until a measurement of
-// the current document arrives, the last one of the same asset is used.
-const centers = new Map(); // asset id → { key, c }
-let measuring = null;
-export function bodyCenter(doc) {
-	const key = docSig(), known = centers.get(ST.cur);
-	if (known?.key !== key && measuring !== key) measureCenter(doc, key, ST.cur);
-	return known?.c ?? null;
-}
-async function measureCenter(doc, key, id) {
-	measuring = key;
-	let c = null;
-	try {
-		const size = (doc.view?.size || 2) * 2, res = 96, piv = [0.5, 0.75], k = size / res;
-		const d = { ...doc, view: { ...doc.view, size, pivot: piv } };
-		const box = async (angle) => {
-			const out = await renderSet(d, { ...ST.style, ...PLAIN, res, angle, elev: 0, projection: "ortho" }, null);
-			let x0 = res, x1 = -1, y0 = res, y1 = -1;
-			for (let y = 0; y < res; y++)
-				for (let x = 0; x < res; x++)
-					if ((pixelAt(out, "baked", 0, x, y)?.[3] ?? 0) > 127) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y));
-			free(out);
-			return x1 < 0 ? null : { u: ((x0 + x1 + 1) / 2 - piv[0] * res) * k, v: (piv[1] * res - (y0 + y1 + 1) / 2) * k };
-		};
-		const front = await box(0), side = await box(90);
-		// front: u = x; side (angle 90): u = -z
-		if (front && side) c = [front.u, (front.v + side.v) / 2, -side.u];
-	} catch {}
-	if (measuring === key) measuring = null;
-	centers.set(id, { key, c: c ?? centers.get(id)?.c ?? null });
-	bus.paint("viewport");
-}
-// The model view's camera. The sprite camera turns about the model origin (the ground point under the figure),
-// which stays at view.pivot in every frame. The model view is a camera that circles the middle of the figure:
-// it keeps that point at the middle of its frame; zoom and pan only frame the picture and never move that point.
+// The model view's camera, the same as the sprite camera at its own size: it turns about the vertical axis through
+// the model origin and tilts about the point of that axis at the middle of the frame seen from the side, so that
+// point stays at the middle of the frame (engine spec.rs ViewBox::at). Nothing is measured and nothing moves while
+// it turns; zoom and pan only frame the picture.
 // right / up: the screen directions in model space (as render.rs camera: rx(elev) · ry(-angle));
 // project(p): a model point as a fraction of the frame (x right, y down).
 export function modelCamera(doc) {
-	const size = doc.view?.size || 1;
+	const v = doc.view ?? {};
+	const size = v.size || 1, piv = v.pivot ?? [0.5, 0.9];
 	const R = Math.PI / 180, a = -(ST.modelCam.angle ?? styleNow("angle")) * R, el = (ST.modelCam.elev ?? styleNow("elev")) * R;
 	const ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
+	const oblique = styleNow("projection") === "oblique";
 	const right = [ca, 0, sa];
-	const up = styleNow("projection") === "oblique" ? [se * sa, 1, -se * ca] : [se * sa, ce, -se * ca];
+	const up = oblique ? [se * sa, 1, -se * ca] : [se * sa, ce, -se * ca];
 	const toward = [-ce * sa, se, ce * ca]; // toward the viewer
 	const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-	const center = bodyCenter(doc) ?? skeletonCenter(doc);
-	const pivot = [0.5 - dot(center, right) / size, 0.5 + dot(center, up) / size];
+	const pivot = oblique ? piv : [piv[0], 0.5 + (piv[1] - 0.5) * ce];
+	const center = [0, (piv[1] - 0.5) * size, 0];
 	return { size, right, up, toward, center, pivot, project: (p) => [pivot[0] + dot(p, right) / size, pivot[1] - dot(p, up) / size] };
 }
-export const modelViewDoc = (doc) => (doc.view ? { ...doc, view: { ...doc.view, pivot: modelCamera(doc).pivot } } : doc);
-const targetSig = () => JSON.stringify(centers.get(ST.cur)?.c ?? null);
 // Model view: the rest pose at a large size with its own camera
 export function modelSet() {
 	const a = cur();
 	if (!a) return null;
 	const { res, angle, elev, ...rest } = ST.style; // same key order whether the camera is set here or in ST.style
 	const style = { ...rest, ...modelOver() };
-	return want("model", `${docSig()}|${JSON.stringify(style)}|${targetSig()}`, () => ({ doc: modelViewDoc(a.doc), style, clip: null }));
+	return want("model", `${docSig()}|${JSON.stringify(style)}`, () => ({ doc: a.doc, style, clip: null }));
 }
 // A copy of the document in which chosen shapes get marker materials, rendered to find those shapes in the image.
 // The engine stores at most 32 materials, so a pass marks only as many shapes as there are free ids.
@@ -228,9 +189,9 @@ function markPass(name, shapeIdx, styleOver, clip, model = false) {
 	const a = cur();
 	if (!a) return null;
 	const style = { ...ST.style, ...styleOver, ...PLAIN };
-	const doc = model ? modelViewDoc(a.doc) : a.doc;
+	const doc = a.doc;
 	let marks = null;
-	const out = want(name, `${docSig()}|${JSON.stringify(style)}|${clip}|${shapeIdx.join(",")}|${model ? targetSig() : ""}`, () => {
+	const out = want(name, `${docSig()}|${JSON.stringify(style)}|${clip}|${shapeIdx.join(",")}`, () => {
 		const m = markedDoc(doc, shapeIdx);
 		return { doc: m.d, style, clip };
 	});
@@ -277,7 +238,7 @@ export async function shapeAt(where, frame, x, y) {
 	const cand = a.doc.shapes.map((s, i) => (s.material === mat.name || s.region?.material === mat.name ? i : -1)).filter((i) => i >= 0);
 	if (cand.length <= 1) return cand[0] ?? null;
 	const style = { ...ST.style, ...(model ? modelOver() : {}), ...PLAIN };
-	const doc = model ? modelViewDoc(a.doc) : a.doc;
+	const doc = a.doc;
 	const free = Math.max(1, 32 - Object.keys(a.doc.materials).length);
 	for (let off = 0; off < cand.length; off += free) {
 		const part = cand.slice(off, off + free);

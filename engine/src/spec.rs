@@ -50,12 +50,26 @@ pub struct Asset {
 pub struct ViewBox {
     /// World units spanned by the frame side.
     pub size: f32,
-    /// Pivot position inside the frame as a fraction: [0.5, 0.9] = centered, near the bottom.
+    /// Pivot position inside the frame as a fraction: [0.5, 0.9] = centered, near the bottom. This is where the
+    /// origin lies seen from the side (view angle 0); see `at` for other view angles.
     #[serde(default = "pivot_default")]
     pub pivot: [f32; 2],
 }
 fn pivot_default() -> [f32; 2] {
     [0.5, 0.9]
+}
+impl ViewBox {
+    /// Where the origin lies in the frame at view angle `elev`. The camera tilts about the point on the vertical
+    /// axis through the origin that is at the middle of the frame seen from the side, so that point stays at the
+    /// middle of the frame at every view angle: seen from straight above the origin is at the middle. The camera
+    /// turns about the vertical axis through the origin, so the direction does not move the origin. With the
+    /// oblique projection heights are not foreshortened and the origin stays at the pivot.
+    pub fn at(&self, elev: f32, oblique: bool) -> [f32; 2] {
+        if oblique {
+            return self.pivot;
+        }
+        [self.pivot[0], 0.5 + (self.pivot[1] - 0.5) * elev.to_radians().cos()]
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -482,6 +496,9 @@ pub struct Style {
     pub normal_px: f32,
     pub saturation: f32,
     pub contrast: f32,
+    /// The origin is at view.pivot at every view angle (the studio's model view, which places the figure itself);
+    /// otherwise it is at `ViewBox::at`.
+    pub pivot_fixed: bool,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -511,6 +528,7 @@ impl Default for Style {
             normal_px: 0.9,
             saturation: 1.0,
             contrast: 1.0,
+            pivot_fixed: false,
         }
     }
 }

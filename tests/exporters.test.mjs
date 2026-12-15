@@ -120,3 +120,13 @@ test("Godot SpriteFrames: a motion that plays once is not set to loop", async ()
 	assert.match(tres, /"loop": true,\n"name": &"idle_s"/);
 	assert.match(tres, /"loop": false,\n"name": &"jump_s"/);
 });
+
+test("Engine sheets carry the origin the engine drew them with into the JSON and the Godot resource", async () => {
+	const { toSpriteFrames } = await import("../src/app/exporters.js");
+	const s = { ...engineSheet(), engine: { pivot: [16, 24.5], span: 5.25 } };
+	const meta = JSON.parse(sheetJson(s, pickFrames(s, ["idle"], ["s"]), "frog.png"));
+	assert.deepEqual([meta.pivot, meta.span], [[16, 24.5], 5.25]);
+	assert.match(toSpriteFrames(s, pickFrames(s, ["idle"], ["s"]), { image: "frog.png" }), /\nmetadata\/pivot = Vector2\(16, 24\.5\)\n$/);
+	// a sheet without engine data has no origin
+	assert.equal(JSON.parse(sheetJson(engineSheet(), pickFrames(engineSheet(), ["idle"], ["s"]), "frog.png")).pivot, undefined);
+});
