@@ -476,7 +476,7 @@ const Cands: FC = () => {
 					const on = d.stage === "image" && d.sel === c.i;
 					return (
 						<button key={`cand-${c.i}`} type="button" role="option" aria-selected={on} title={t("View candidate {n}", { n: c.i + 1 })} onClick={() => host.pickCand(c.i)} className={cn("relative aspect-square overflow-hidden rounded-md border-2 transition-colors", on ? "border-primary" : "border-transparent hover:border-[#4a4d57]")}>
-							<img src={c.url} alt={t("Candidate {n}", { n: c.i + 1 })} className="size-full object-cover [image-rendering:pixelated]" draggable={false} />
+							<img src={c.url} alt={t("Candidate {n}", { n: c.i + 1 })} className="size-full object-cover" draggable={false} />
 							<span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 font-mono text-[11px] font-bold text-white">{c.i + 1}</span>
 							{c.i === d.concept ? <span className="bg-ok absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-[#0d2a14]">{t("Reference")}</span> : d.concept === null && c.i === d.suggest ? <span className="bg-work absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-[#2a1405]">{t("Recommended")}</span> : d.mine.includes(c.i) ? <span className="absolute inset-x-0 bottom-0 bg-black/75 text-center text-[11px] font-medium text-white">{t("My image")}</span> : null}
 						</button>

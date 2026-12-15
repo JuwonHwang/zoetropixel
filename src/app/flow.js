@@ -7,6 +7,9 @@ import ASSET_MJS from "../agent/asset.mjs?raw";
 import ZPX_MJS from "../agent/zpx.mjs?raw";
 import KIT_MJS from "../engine/kit.mjs?raw";
 import AUTHORING_MD from "../../docs/engine/authoring.md?raw";
+import { workFiles } from "../agent/workfolder.mjs";
+// The hand-made example assets, for the agent to read in examples/
+const EXAMPLES = Object.fromEntries(Object.entries(import.meta.glob("../../assets/src/*.mjs", { query: "?raw", import: "default", eager: true })).map(([p, text]) => [p.split("/").pop(), text]));
 import * as proj from "./project.js";
 import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
 import { activate, evenAngles, fileName, touch } from "./files.js";
@@ -190,15 +193,15 @@ export async function workDir(d) {
 	await io.ensureDir(`${dir}/cands`);
 	// The agent's checks and previews run the engine of this app: tools/zpx.mjs starts this program with --zpx
 	await io.ensureDir(`${dir}/docs`);
+	await io.ensureDir(`${dir}/examples`);
 	const bin = await proj.toolPath();
-	await Promise.all([io.writeText(`${dir}/AGENT.md`, AGENT_ENGINE_MD), io.writeText(`${dir}/docs/authoring.md`, ENGINE_DOC), io.writeText(`${dir}/tools/kit.mjs`, KIT_MJS), io.writeText(`${dir}/tools/asset.mjs`, ASSET_MJS), io.writeText(`${dir}/tools/zpx.mjs`, ZPX_MJS), io.writeText(`${dir}/tools/zpx.json`, JSON.stringify({ bin, pre: ["--zpx"] }))]);
+	const files = workFiles({ agentMd: AGENT_ENGINE_MD, authoringMd: AUTHORING_MD, kit: KIT_MJS, asset: ASSET_MJS, zpx: ZPX_MJS, examples: EXAMPLES });
+	await Promise.all([...Object.entries(files).map(([f, text]) => io.writeText(`${dir}/${f}`, text)), io.writeText(`${dir}/tools/zpx.json`, JSON.stringify({ bin, pre: ["--zpx"] }))]);
 	// Work folders unused for a while are cleaned up at startup: put back the images the agent reads, from the project file
 	const restore = [...d.cands.map((i) => [`cands/cand-${i + 1}.png`, candKey(i, d)]), ...(d.concept != null ? [["concept.png", candKey(d.concept, d)]] : [])];
 	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
-// The asset authoring reference as the agent reads it: the part about this repository's build script is left out
-const ENGINE_DOC = `# Authoring an engine asset\n\nThe asset is asset.zpa.json in the work folder. tools/kit.mjs builds one (createKit); tools/asset.mjs loads, changes and saves it.\n\n${AUTHORING_MD.slice(AUTHORING_MD.indexOf("## Coordinates and frame"))}`;
 // job.json of the tasks before the model (plan, palette, candidate prompts). A model or clip task gets its job.json from Rust (project.rs)
 export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, frames: d.frames ?? null, ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
@@ -273,9 +276,9 @@ export const readJson = async (p) => JSON.parse((await io.readText(p)).replace(/
 export const candPrompt = (d, feedback, refs = []) =>
 	`Read AGENT.md first. Task: candidate image prompts.
 Decide on 4 looks that each interpret the job.json description ("${d.brief}") differently, and write English prompts for the image engine to prompts.json as a JSON array of 4 items [{"prompt": "..."}].
-Put these in each prompt: single subject, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
+Put these in each prompt: a character design illustration (not pixel art) of a single subject, its whole body in view, centered with margin around it, on a plain light background of one color, clean outlines, clear forms and volumes with simple cel shading, no text and no scene${d.palette ? `, colors limited to these: ${d.palette.colors.join(" ")}` : ""}. Choose for each look the view that shows its design best (a three-quarter view often does; any view is fine), with the limbs and held things apart from the body where the design allows.
 Draw exactly what the description says; do not add anything it does not mention. Draw the subject itself only: leave out effects around it or coming from it (sparks, muzzle flashes, spell projectiles, smoke, dust, speed lines, glowing halos), even when the description mentions them; the game adds effects. A subject whose body is fire, light or smoke keeps that body.${refs.length ? `\nThe user attached reference images: ${refs.join(", ")}. Open them. Where the description refers to them, carry what it asks for into the prompts. The image engine also receives these images.` : ""}
-The sprite height is small at ${d.height}px. Have it drawn with big chunks and a clear silhouette that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
+A 3D model is built from the chosen image and the game sprite is drawn from that model, small at ${d.height}px tall. So design for bold shapes and a clear silhouette rather than fine detail, but draw the picture itself as a clean illustration, not in pixels.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
 Also write title.txt: a short title for the file in English: 1 to 3 lowercase words joined by hyphens (for example forest-slime); it names the asset folder.
 Do not make images. Write only prompts.json and title.txt, then reply with a single word: "Done".`;
 export const pickPrompt = (nums) => `Task: pick a candidate. Open all the candidate images ${nums.map((n) => `cands/cand-${n}.png`).join(", ")}, weigh the description · palette · how readable each is at a small height, choose one, and write {"suggest": number (one of ${nums.join(", ")}), "why": "one sentence on why you chose it, in the same language as your reply"} to pick.json. Reply in 2–3 sentences comparing the candidates, ending by asking the user to choose in the candidates panel.`;
