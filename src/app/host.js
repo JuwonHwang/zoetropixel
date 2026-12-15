@@ -2,7 +2,7 @@
 import * as io from "./io.js";
 import { parsePaletteFile, extractColors, toGpl, toHexFile, parseHexList } from "./palette.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, EXT, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
+import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, motionId, dirLabel, presetOf, ENGINE_KEY, verAnims, BUILTIN_PALETTES, EXT, PANEL_STAGE, S, animLen, candKey, doc, h, library, myPalettes, palCopy, nextPalSeq, paletteById, savePalettes, sheetOf } from "./state.js";
 import { curVer, prevVer, touch } from "./files.js";
 import { rerender } from "./render-panel.js";
 import { anglesChanged, framesKey, loopsKey, nextVer, specAnims, specOf, verLabel } from "./flow.js";
@@ -135,13 +135,11 @@ export const chatHost = {
 		const d = doc();
 		name = name.trim();
 		if (!d || d.job || !name) return;
-		const known = (id) => animIds(d).includes(id);
-		const same = animIds(d).find((id) => animLabel(d, id).toLowerCase() === name.toLowerCase());
-		if (same) return d.anims.includes(same) || (d.anims = [...d.anims, same]), touch(d), renderAll();
-		const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "motion";
-		let id = base;
-		for (let n = 2; known(id); n++) id = `${base}_${n}`;
-		d.customAnims = { ...d.customAnims, [id]: { name, desc: desc.trim() } };
+		// the name is the motion's id: lowercase English letters, digits and _
+		const id = motionId(name);
+		if (!id) return;
+		if (animIds(d).includes(id)) return d.anims.includes(id) || (d.anims = [...d.anims, id]), touch(d), renderAll();
+		d.customAnims = { ...d.customAnims, [id]: { name: id, desc: desc.trim() } };
 		d.anims = [...d.anims, id];
 		markUser(d, "anims");
 		touch(d);

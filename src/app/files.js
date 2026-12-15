@@ -29,8 +29,9 @@ function pushRecent(dir) {
 	recentProjects.length = Math.min(recentProjects.length, 8);
 	localStorage.setItem(RECENT_KEY, JSON.stringify(recentProjects));
 }
-// S.project: { dir, data (zpx.project.json), assets: [{ rel, name, modified, card }] } or null. card: what the
-// overview shows of an asset that is not open (engine/src/folder.rs Card)
+// S.project: { dir, data (zpx.project.json), assets: [{ rel, name, modified, card }], folders: [rel] } or null. card:
+// what the overview shows of an asset that is not open (engine/src/folder.rs Card); folders: the folders that keep
+// assets (monster/, deco/), empty ones too
 export async function openProjectFolder(dir) {
 	dir = io.normPath(dir);
 	closeMenu();
@@ -44,7 +45,7 @@ export async function openProjectFolder(dir) {
 	}
 	// The assets of the project that was open are written and closed first
 	if (S.project && !(await closeAll())) return false;
-	S.project = { dir, data: x.project, assets: x.assets };
+	S.project = { dir, data: x.project, assets: x.assets, folders: x.folders ?? [] };
 	localStorage.setItem(LAST_PROJECT_KEY, dir);
 	pushRecent(dir);
 	renderAll();
@@ -63,7 +64,7 @@ export function refreshAssets() {
 	if (listing) return (again = true), listing;
 	const dir = S.project.dir;
 	listing = call("project_folder_list", { dir })
-		.then((assets) => S.project?.dir === dir && ((S.project.assets = assets), renderAll()))
+		.then((x) => S.project?.dir === dir && ((S.project.assets = x.assets), (S.project.folders = x.folders), renderAll()))
 		.catch((err) => console.warn("Could not list the assets", err))
 		.finally(() => {
 			listing = null;
@@ -158,7 +159,7 @@ export async function newDoc({ name = "", dir = "", model = null } = {}) {
 	closeMenu();
 	if (!S.project) return null;
 	untitled++;
-	const d = newDocState({ workId: crypto.randomUUID(), name: name || t("Untitled {n}", { n: untitled }), path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
+	const d = newDocState({ workId: crypto.randomUUID(), name: name || `untitled-${untitled}`, path: null, method: "engine", loops: {}, brief: "", palette: null, elev: 30, height: 32, dirs: 8, angles: evenAngles(8, 0), spriteSet: false, phase: null, suggest: null, anims: [], prompt: "", cands: [], concept: null, why: "", voxel: false, versions: [], current: null, thread: [] });
 	if (name) d.wantRel = [dir, folderName(name)].filter(Boolean).join("/");
 	d._files = {};
 	watchProjects();
@@ -295,6 +296,57 @@ export async function closeAll() {
 }
 
 // Move an asset folder to Trash. Closes its tab if open (stopping any running job)
+// ---------- Folders ----------
+const parentOf = (rel) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
+// A folder name typed by the user: one name, no "/" and no hidden or reserved name
+export const cleanFolderName = (s) => s.trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/^\.+/, "");
+export async function makeFolder(rel) {
+	if (!S.project || !rel) return false;
+	try {
+		await call("project_folder_make", { dir: S.project.dir, rel });
+	} catch (err) {
+		toast(t("Could not make the folder: {err}", { err: err.message ?? err }));
+		return false;
+	}
+	await refreshAssets();
+	return true;
+}
+// Moves an asset or a folder (rel) into the folder `into` ("" = the top of the project). The open tabs of what moves
+// are written first and follow it to its new place; a running task blocks the move.
+export async function moveItem(rel, into) {
+	if (!S.project || parentOf(rel) === into) return false;
+	const to = [into, rel.split("/").pop()].filter(Boolean).join("/");
+	const moving = S.docs.filter((d) => d.rel && (d.rel === rel || d.rel.startsWith(`${rel}/`)));
+	if (moving.some((d) => d.job)) return toast(t("An agent task is running on an asset there. Move it after the task ends.")), false;
+	for (const d of moving) {
+		clearTimeout(d._saveTimer);
+		await saveDoc(d).catch(() => {});
+		await d._saving?.catch(() => {});
+	}
+	try {
+		await call("project_folder_move", { dir: S.project.dir, from: rel, to });
+	} catch (err) {
+		toast(t("Could not move {file}: {err}", { file: rel, err: err.message ?? err }));
+		return false;
+	}
+	for (const d of moving) {
+		d.rel = to + d.rel.slice(rel.length);
+		d.path = io.normPath(absDir(d.rel));
+	}
+	await refreshAssets();
+	return true;
+}
+// A folder goes to Trash only when it keeps no asset
+export async function trashFolder(rel) {
+	if (!S.project) return;
+	if (S.project.assets.some((x) => x.rel.startsWith(`${rel}/`))) return toast(t("{folder} keeps assets. Move them out first.", { folder: rel }));
+	try {
+		await io.trashFile(io.normPath(absDir(rel)));
+	} catch (err) {
+		return toast(t("Could not move to Trash: {err}", { err: err.message ?? err }));
+	}
+	await refreshAssets();
+}
 export async function trashAsset(rel) {
 	const path = io.normPath(absDir(rel));
 	const d = S.docs.find((x) => x.path === path);

@@ -39,7 +39,10 @@ export const ANIM_DESC = {
 // Where an animation's name and description come from: the model, the agent's suggestions for this model
 // (d.animSuggest = [{ id, name, desc }]) or what the user added (d.customAnims = { id: { name, desc } }); old ids fall back to the built-in names
 const animMeta = (d, a) => d?.model?.anims?.[a]?.name ? d.model.anims[a] : (d?.animSuggest?.find((x) => x.id === a) ?? d?.customAnims?.[a] ?? null);
-export const animLabel = (d, a) => animMeta(d, a)?.name ?? (ANIM_NAME[a] ? t(ANIM_NAME[a]) : a);
+// The id a typed motion name gives: lowercase English letters, digits and _ ("" when it has none)
+export const motionId = (s) => String(s ?? "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+// A motion is shown and saved by its id, a lowercase English word (idle, walk, fire), in every language
+export const animLabel = (d, a) => a;
 export const animDesc = (d, a) => animMeta(d, a)?.desc || (ANIM_DESC[a] ? t(ANIM_DESC[a]) : "");
 // Selectable anims: what the model has, what the agent suggested for it, what the user added, and what is selected
 // Before a model exists the built-in motions are offered, so motions can be chosen while picking a candidate

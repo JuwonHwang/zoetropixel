@@ -6,7 +6,7 @@ import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withIn
 import { COMPASS, $, ALT, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
-import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset } from "./files.js";
+import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset, makeFolder, moveItem, trashFolder, cleanFolderName } from "./files.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
 import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady } from "./flow.js";
 import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
@@ -377,15 +377,56 @@ export function overview() {
 	const q = S.expQuery.trim().toLowerCase();
 	const assets = S.project.assets.filter((x) => !q || x.rel.toLowerCase().includes(q) || (x.card?.brief ?? "").toLowerCase().includes(q));
 	const fresh = S.docs.filter((d) => !d.path);
+	const parent = (rel) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
+	// Delete and move show on hover (and when a button of the card has focus)
 	const card = (x, d) =>
 		h(
-			"button",
-			{ type: "button", className: `ov-card${d ? " open" : ""}`, title: x?.rel ?? d?.name, onclick: () => (d ? activate(d.id) : openAsset(x.rel)) },
-			h("div", { className: "ov-thumb" }, cardThumb(x, d), d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : null),
-			h("b", {}, d ? fileName(d) : x.name),
-			h("span", { className: "muted small" }, cardLine(x, d)),
-			x?.rel.includes("/") ? h("small", { className: "muted mono" }, x.rel.slice(0, x.rel.lastIndexOf("/"))) : null,
+			"div",
+			{ className: "ov-item" },
+			h(
+				"button",
+				{ type: "button", className: `ov-card${d ? " open" : ""}`, title: x?.rel ?? d?.name, onclick: () => (d ? activate(d.id) : openAsset(x.rel)) },
+				h("div", { className: "ov-thumb" }, cardThumb(x, d), d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : null),
+				h("b", {}, d ? fileName(d) : x.name),
+				h("span", { className: "muted small" }, cardLine(x, d)),
+			),
+			x
+				? h(
+						"div",
+						{ className: "ov-acts" },
+						h("button", { type: "button", className: "icon", title: t("Move to folder"), "aria-label": t("Move {file} to a folder", { file: x.rel }), onclick: (e) => moveMenu(x.rel, e.currentTarget) }, icon("folder", 13)),
+						h("button", { type: "button", className: "icon", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: x.rel }), onclick: () => trashAsset(x.rel) }, icon("trash", 13)),
+					)
+				: null,
 		);
+	// The top of the project first, then each folder (empty ones too), with the assets kept directly in it
+	const folders = q ? [...new Set(assets.map((x) => parent(x.rel)).filter(Boolean))].sort() : S.project.folders ?? [];
+	const group = (dir) => {
+		const list = assets.filter((x) => parent(x.rel) === dir);
+		const cards = [...(dir === "" ? fresh.map((d) => card(null, d)) : []), ...list.map((x) => card(x, S.docs.find((d) => d.rel === x.rel)))];
+		if (dir === "") return cards.length ? h("div", { className: "ov-grid" }, ...cards) : null;
+		return h(
+			"section",
+			{ className: "ov-folder", "aria-label": dir },
+			h(
+				"header",
+				{ className: "ov-folder-head" },
+				icon("folder", 14),
+				h("b", {}, dir),
+				h("span", { className: "count" }, String(list.length)),
+				h("span", { className: "grow" }),
+				h(
+					"div",
+					{ className: "ov-acts" },
+					h("button", { type: "button", className: "icon", title: t("New asset in {folder}", { folder: dir }), "aria-label": t("New asset in {folder}", { folder: dir }), onclick: () => askNewAsset(dir) }, icon("plus", 13)),
+					h("button", { type: "button", className: "icon", title: t("Move to folder"), "aria-label": t("Move {file} to a folder", { file: dir }), onclick: (e) => moveMenu(dir, e.currentTarget) }, icon("folder", 13)),
+					h("button", { type: "button", className: "icon", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: dir }), onclick: () => trashFolder(dir) }, icon("trash", 13)),
+				),
+			),
+			cards.length ? h("div", { className: "ov-grid" }, ...cards) : null,
+		);
+	};
+	const groups = ["", ...folders].map(group).filter(Boolean);
 	return h(
 		"section",
 		{ className: "overview", "aria-label": t("Project overview") },
@@ -395,26 +436,40 @@ export function overview() {
 			h("div", {}, h("h2", {}, projectName()), h("p", { className: "muted small mono selectable" }, S.project.dir)),
 			h("span", { className: "grow" }),
 			h("span", { className: "muted small" }, t("{n} assets", { n: S.project.assets.length })),
+			h("button", { type: "button", onclick: () => askNewFolder() }, icon("folder", 15), t("New folder")),
 			h("button", { type: "button", className: "primary", onclick: () => askNewAsset() }, icon("plus", 15), t("New asset")),
 		),
-		assets.length || fresh.length
-			? h(
-					"div",
-					{ className: "ov-grid" },
-					...fresh.map((d) => card(null, d)),
-					...assets.map((x) => card(x, S.docs.find((d) => d.rel === x.rel))),
-				)
+		groups.length
+			? groups
 			: h("div", { className: "ov-empty" }, h("p", { className: "muted" }, q ? t('No assets match "{q}".', { q: S.expQuery }) : t("This project has no assets yet.")), q ? null : h("button", { type: "button", className: "primary", onclick: () => askNewAsset() }, icon("plus", 15), t("New asset"))),
 	);
 }
-
-// New asset: a name, the folder it goes in, and what it starts from (a request to the agent, a blank model, an example)
-export async function askNewAsset() {
+// Where an asset or a folder can go: the top of the project or another folder (not itself, not inside itself)
+function moveMenu(rel, btn) {
+	const here = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+	const targets = ["", ...(S.project.folders ?? [])].filter((f) => f !== here && f !== rel && !f.startsWith(`${rel}/`));
+	openMenu({ name: `move:${rel}`, items: targets.length ? targets.map((f) => [f || t("Top of the project"), "", () => moveItem(rel, f)]) : [[t("No other folder"), "", null, true]] }, btn);
+}
+// A new folder: its name and the folder it goes in
+export async function askNewFolder() {
 	if (!S.project) return;
 	const { dialog } = await import("./main.js");
-	const dirs = [...new Set(S.project.assets.filter((x) => x.rel.includes("/")).map((x) => x.rel.slice(0, x.rel.lastIndexOf("/"))))].sort();
+	const name = h("input", { type: "text", spellcheck: "false", placeholder: t("e.g. monster"), "aria-label": t("Name") });
+	const into = h("select", { "aria-label": t("Folder") }, h("option", { value: "" }, t("Top of the project")), ...(S.project.folders ?? []).map((f) => h("option", { value: f }, f)));
+	const row = (label, el) => h("label", { className: "na-row" }, h("span", {}, label), el);
+	const ok = await dialog({ title: t("New folder"), body: [row(t("Name"), name), row(t("Folder"), into)], buttons: [{ label: t("Cancel"), value: false }, { label: t("Create"), value: true, primary: true }] });
+	const n = cleanFolderName(name.value);
+	if (ok && n) await makeFolder([into.value, n].filter(Boolean).join("/"));
+}
+
+// New asset: a name, the folder it goes in, and what it starts from (a request to the agent, a blank model, an example)
+// in: the folder to put it in at first (a folder's + button)
+export async function askNewAsset(into = "") {
+	if (!S.project) return;
+	const { dialog } = await import("./main.js");
+	const dirs = [...new Set([...(S.project.folders ?? []), ...S.project.assets.filter((x) => x.rel.includes("/")).map((x) => x.rel.slice(0, x.rel.lastIndexOf("/")))])].sort();
 	const name = h("input", { type: "text", spellcheck: "false", placeholder: t("e.g. slime"), "aria-label": t("Name") });
-	const dir = h("input", { type: "text", spellcheck: "false", list: "na-dirs", placeholder: t("Top of the project"), "aria-label": t("Folder") });
+	const dir = h("input", { type: "text", spellcheck: "false", list: "na-dirs", placeholder: t("Top of the project"), "aria-label": t("Folder"), value: typeof into === "string" ? into : "" });
 	const from = h(
 		"select",
 		{ "aria-label": t("Start from") },
@@ -764,6 +819,8 @@ export function explorer() {
 		if (!dirs.has(dir)) dirs.set(dir, []);
 		dirs.get(dir).push(x);
 	}
+	// folders that keep no asset yet are listed too (not while searching)
+	if (!q) for (const f of S.project?.folders ?? []) if (!dirs.has(f)) dirs.set(f, []);
 	const order = [...dirs.keys()].sort((a, b) => a.localeCompare(b));
 	const fresh = S.docs.filter((d) => !d.path && (!q || fileName(d).toLowerCase().includes(q)));
 	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search assets"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search assets"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });

@@ -308,6 +308,18 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .ov-thumb { position: relative; height: 112px; margin-bottom: 4px; display: grid; place-items: center; border-radius: var(--r); background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0 / 8px 8px; color: var(--text-3); overflow: hidden; }
 .ov-thumb canvas { max-width: 100%; max-height: 100%; }
 .ov-thumb .tab-busy { position: absolute; top: 6px; right: 6px; }
+/* a card's move and delete buttons, over its picture, shown on hover or when one of them has focus */
+.ov-item { position: relative; min-width: 0; display: flex; }
+.ov-item > .ov-card { flex: 1; min-width: 0; }
+.ov-item > .ov-acts { position: absolute; top: 12px; right: 12px; }
+.ov-acts { display: flex; gap: 2px; opacity: 0; }
+.ov-item:hover > .ov-acts, .ov-item:focus-within > .ov-acts, .ov-folder-head:hover .ov-acts, .ov-folder-head:focus-within .ov-acts { opacity: 1; }
+.ov-acts .icon { width: 24px; height: 24px; padding: 0; border-radius: var(--r-sm); background: rgb(14 15 18 / 0.82); color: var(--text-2); }
+.ov-acts .icon:hover { color: var(--text); background: var(--surface-3); }
+.ov-folder { margin-top: 22px; }
+.ov-folder-head { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 8px; color: var(--text-2); border-bottom: 1px solid var(--line); }
+.ov-folder-head b { font-size: 13px; font-weight: 600; color: var(--text); }
+.ov-folder-head .ov-acts .icon { background: transparent; }
 .ov-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 0; }
 .na-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; }
 .na-row > span { color: var(--text-2); }

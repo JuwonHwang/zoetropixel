@@ -60,13 +60,28 @@ pub async fn project_folder_open(dir: String) -> Result<Value, String> {
     blocking(move || {
         let p = Path::new(&dir);
         let project = folder::open_project(p)?;
-        Ok(json!({ "project": project, "assets": folder::list_assets(p) }))
+        Ok(json!({ "project": project, "assets": folder::list_assets(p), "folders": folder::list_folders(p) }))
     })
     .await
 }
+/// The assets of a project and its folders that keep assets.
 #[tauri::command]
 pub async fn project_folder_list(dir: String) -> Result<Value, String> {
-    blocking(move || Ok(json!(folder::list_assets(Path::new(&dir))))).await
+    blocking(move || {
+        let p = Path::new(&dir);
+        Ok(json!({ "assets": folder::list_assets(p), "folders": folder::list_folders(p) }))
+    })
+    .await
+}
+/// Makes a folder for assets in the project (rel: path from the project folder).
+#[tauri::command]
+pub async fn project_folder_make(dir: String, rel: String) -> Result<(), String> {
+    blocking(move || folder::make_folder(Path::new(&dir), &rel)).await
+}
+/// Moves or renames an asset or a folder of the project.
+#[tauri::command]
+pub async fn project_folder_move(dir: String, from: String, to: String) -> Result<(), String> {
+    blocking(move || folder::move_folder(Path::new(&dir), &from, &to)).await
 }
 #[tauri::command]
 pub async fn project_folder_save(dir: String, project: Value) -> Result<(), String> {
