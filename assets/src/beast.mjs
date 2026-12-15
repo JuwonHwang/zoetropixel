@@ -1,5 +1,5 @@
 // Thornmane: horned saber-panther. Slate hide, pale belly, crimson mane, swept horns, long fangs, striped haunches.
-import { createKit, r, m, rm, st } from "../../src/engine/kit.mjs";
+import { createKit, r, rm } from "../../src/engine/kit.mjs";
 
 const k = createKit("beast", { desc: "Horned saber-panther with a crimson mane, striped haunches and a tufted tail", size: 5.0, pivot: [0.5, 0.82], style: { angle: 285, elev: 10 } });
 

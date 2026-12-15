@@ -186,7 +186,7 @@ CPU 기준 구현(`relight.rs`, 스프라이트 1개): 64px에서 광원 1/4/8�
 ## 15. 내보내기
 
 `zpx export` 또는 스튜디오의 내보내기 탭. 투명 PNG 시트, 채널별 시트, packed, 램프 LUT, 60fps 개별 프레임(`--frames`), 클립별 GIF, 메타 JSON(프레임 좌표, 클립, 재질, 팔레트, 규약), 편집 가능한 원본(`<name>.asset.json`), 참조 셰이더(`relight.glsl`).
-샘플 한 세트: `docs/engine/sample/slime_64/`. 전체 세트는 `node runtime/build-demo.mjs 32 64 128`로 다시 만든다(약 236MB라 저장소에는 넣지 않았다).
+샘플은 저장소에 두지 않는다. `zpx export <asset.zpa.json> --res 64 --out <폴더>`로 만든다.
 없는 것: 영상 파일(mp4 등), 여러 에셋을 한 장에 넣는 아틀라스.
 
 ## 16. 테스트

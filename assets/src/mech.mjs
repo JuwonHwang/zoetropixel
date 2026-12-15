@@ -1,6 +1,6 @@
 // Siege walker "Bulwark": squat hull on reverse-knee legs, arm cannon on its left, tower shield on its right,
 // one sensor eye in a visor slot, whip antenna, exhaust stacks.
-import { createKit, r, m, rm } from "../../src/engine/kit.mjs";
+import { createKit, r, m } from "../../src/engine/kit.mjs";
 
 const k = createKit("mech", { desc: "Squat bipedal siege walker with reverse-knee legs, an arm cannon, a hazard-striped tower shield and a single sensor eye", size: 3.5, pivot: [0.37, 0.9], style: { angle: 310, elev: 14 } });
 

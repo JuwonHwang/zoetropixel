@@ -28,7 +28,6 @@ const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const mix = (a, b, u) => a + (b - a) * u;
 const rnd = (v) => v.map((x) => Math.round(x * 1000) / 1000);
 // affine { r, t }; about(j, R) rotates about the point j
-const ID = { r: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [0, 0, 0] };
 const amul = (a, b) => ({ r: mul(a.r, b.r), t: add(app(a.r, b.t), a.t) });
 const about = (j, R, pos = [0, 0, 0]) => ({ r: R, t: add(sub(j, app(R, j)), pos) });
 const aapp = (a, p) => add(app(a.r, p), a.t);
