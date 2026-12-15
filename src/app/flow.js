@@ -8,11 +8,12 @@ import ZPX_MJS from "../agent/zpx.mjs?raw";
 import KIT_MJS from "../engine/kit.mjs?raw";
 import AUTHORING_MD from "../../docs/engine/authoring.md?raw";
 import { workFiles } from "../agent/workfolder.mjs";
+import { watchLive } from "./live.js";
 // The hand-made example assets, for the agent to read in examples/
 const EXAMPLES = Object.fromEntries(Object.entries(import.meta.glob("../../assets/src/*.mjs", { query: "?raw", import: "default", eager: true })).map(([p, text]) => [p.split("/").pop(), text]));
 import * as proj from "./project.js";
 import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
-import { activate, evenAngles, fileName, touch } from "./files.js";
+import { activate, evenAngles, fileName, saveDoc, touch } from "./files.js";
 import { planTiming } from "./timing.js";
 import { renderAll } from "./view.js";
 import { toast } from "./main.js";
@@ -139,6 +140,8 @@ export function addVersion(d, note, src, n = nextVer(d), snap = null) {
 	d.viewing = null;
 	say(d, { who: "system", text: t("Version v{n}: {note}", { n, note }), version: n });
 	touch(d);
+	// A drawn sheet is a point to come back to: the asset is written to its folder at once
+	saveDoc(d).catch(() => {});
 	return n;
 }
 
@@ -675,6 +678,8 @@ async function engineStage(d, x, job, st, ask = {}) {
 	x.job.at = st.id;
 	const files = { concept: d.concept != null ? "concept.png" : null, refs: await writeRefs(d, x.dir), own: await writeOwn(d, x.dir) };
 	await proj.beginStage(d, job.id, st.id, x.dir, files, ask.text || null, (ask.marks ?? []).map((m) => m.label));
+	// The model as the agent writes it, shown in the model stage while the stage runs
+	const stopLive = watchLive(d, x.dir, st.id, renderAll);
 	try {
 		let r = await x.agent(stagePrompt(d, st, ask));
 		let sub = await proj.submitStage(d, job.id, st.id, x.dir);
@@ -688,6 +693,8 @@ async function engineStage(d, x, job, st, ask = {}) {
 	} catch (err) {
 		if (!x.job.cancelled && !err.cancelled) await proj.failStage(d, job.id, st.id, String(err.message ?? err)).catch(() => {});
 		throw err;
+	} finally {
+		stopLive();
 	}
 }
 // The sheet of the current asset and settings as a new version (Rust renders it and records the version)
