@@ -3,7 +3,7 @@
 // the right panel (settings · history) beside it. The model and animation stages are the engine studio's workspaces
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { COMPASS, $, ALT, presetOf, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, ALT, presetOf, animLabel, dirLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
 import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, restoreUnsaved, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset, makeFolder, moveItem, trashFolder, cleanFolderName } from "./files.js";
@@ -277,6 +277,7 @@ function stageArea(d) {
 function studioArea(d) {
 	if (!d.voxel) {
 		const building = jobPart(d) === "model";
+		if (building && d.live?.views) return h("section", { className: "canvas-area" }, liveModel(d));
 		return h("section", { className: "canvas-area" }, placeholder(building ? t("The agent is building the 3D model.") : t("No 3D model yet. Pick a candidate in the request stage and start."), building));
 	}
 	if (studioOn(d)) return h("section", { className: "studio-host", "aria-label": t(STAGE_LABEL[d.stage]) }, studioScreen());
@@ -287,6 +288,18 @@ function studioArea(d) {
 			.catch((err) => toast(t("Could not open the model: {err}", { err: err.message ?? err })))
 			.finally(() => ((d._studioOpening = null), renderAll()));
 	return h("section", { className: "canvas-area" }, placeholder("", true));
+}
+
+// The model as the agent is building it (live.js): its latest drawing from four directions, updated as it changes
+function liveModel(d) {
+	const L = d.live;
+	return h(
+		"div",
+		{ className: "live-model" },
+		h("p", { className: "live-head" }, h("span", { className: "spinner", "aria-hidden": "true" }), t("The agent is building the 3D model. Change {n} at {time}", { n: L.n, time: clock(L.at) })),
+		h("div", { className: "live-views" }, ...L.views.map((v) => h("figure", {}, h("img", { src: v.url, alt: dirLabel(v.angle), draggable: "false" }), h("figcaption", {}, dirLabel(v.angle))))),
+		L.error ? h("p", { className: "live-error muted small" }, t("The latest change cannot be drawn yet: {err}", { err: L.error })) : null,
+	);
 }
 
 // Stage tabs of the open asset; export and the saved state on the right
@@ -1076,7 +1089,7 @@ export function versionsPanel(d) {
 								"div",
 								{ className: "ver-actions" },
 								// A version made with an earlier 3D method has no asset to go back to: it can be viewed, not set as current
-								v.n !== d.current && hasSnapshot(d, v.n) ? h("button", { type: "button", className: "small ghost", title: t("Set v{n} as the current version", { n: v.n }), onclick: () => restore(d, v.n) }, icon("undo", 13), t("Undo")) : null,
+								v.n !== d.current && hasSnapshot(d, v.n) ? h("button", { type: "button", className: "small ghost ver-restore", title: t("Set v{n} as the current version", { n: v.n }), onclick: () => restore(d, v.n) }, icon("undo", 13), t("Undo")) : null,
 								h("button", { type: "button", className: "icon small ghost", title: t("Rename"), "aria-label": t("Rename v{n}", { n: v.n }), disabled: !!d.job, onclick: () => editVersionName(d, v.n) }, icon("pencil", 13)),
 								h("button", { type: "button", className: "icon small ghost ver-del", title: t("Delete"), "aria-label": t("Delete v{n}", { n: v.n }), disabled: !!d.job, onclick: () => deleteVersion(d, v.n) }, icon("trash", 13)),
 							),

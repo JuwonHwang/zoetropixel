@@ -205,6 +205,8 @@ export default {
 	"Changed by you": "직접 바꿈",
 	"Model made by hand": "직접 만든 모델",
 	"Pixel example": "픽셀 예시",
+	"The agent is building the 3D model. Change {n} at {time}": "에이전트가 3D 모델을 만들고 있다. {n}번째 변경 · {time}",
+	"The latest change cannot be drawn yet: {err}": "마지막 변경은 아직 그릴 수 없다: {err}",
 	"Pixel example · {h}px": "픽셀 예시 · {h}px",
 	"Reduced from the picture by fixed rules. The sprite itself is drawn from the 3D model.": "그림을 정해진 규칙으로 줄인 예시다. 실제 스프라이트는 3D 모델에서 그린다.",
 };
