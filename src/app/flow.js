@@ -375,7 +375,7 @@ export function tempTitle(text) {
 	return (cut.lastIndexOf(" ") > 8 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).trim();
 }
 export function setBrief(d, text) {
-	if (d.voxel || d.job) return;
+	if (d.job) return;
 	d.brief = text;
 	touch(d);
 }
@@ -414,7 +414,7 @@ export function askedPanel(text) {
 	if (!/(보여|열어|보자|볼래|보기|\bshow\b|\bopen\b|let me see)/i.test(text)) return null;
 	if (/후보|그림|candidate|image|picture/i.test(text)) return "cands";
 	if (/복셀|모델|voxel|model/i.test(text)) return "voxel";
-	if (/동작|재생|방향|프레임|animation|play|direction|frame/i.test(text)) return "anim";
+	if (/동작|애니메이션|재생|방향|프레임|animation|play|direction|frame/i.test(text)) return "anim";
 	return null;
 }
 
@@ -566,8 +566,11 @@ async function toPng(url, max = 1024) {
 }
 const imageKey = (d, tag) => `${d.workId}:${tag}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 // The user's own image: one more candidate, marked as theirs and chosen at once
+// The user's own image: a candidate to start from, or, for a model made without one (in the studio), its original
+// drawing, which a fix by the agent then follows
+export const ownImageOk = (d) => !d.job && (!d.voxel || d.concept == null);
 export async function addOwnImage(d, url) {
-	if (d.job || d.voxel) return;
+	if (!ownImageOk(d)) return;
 	const key = imageKey(d, "m");
 	addAsset(key, await toPng(url));
 	const i = d.cands.length ? Math.max(...d.cands) + 1 : 0;
@@ -575,14 +578,15 @@ export async function addOwnImage(d, url) {
 	d.cands = [...d.cands, i];
 	d.mine = [...(d.mine ?? []), i];
 	d.candSel = i;
-	d.phase = "pick";
+	if (d.voxel) d.concept = i;
+	else d.phase = "pick";
 	d.created = true;
 	touch(d);
 	renderAll();
 }
 // Reference images that go with the prompt
 export async function addRefs(d, urls) {
-	if (d.job || d.voxel) return;
+	if (d.job) return;
 	for (const u of urls) {
 		const key = imageKey(d, "r");
 		addAsset(key, await toPng(u));
@@ -592,7 +596,7 @@ export async function addRefs(d, urls) {
 	renderAll();
 }
 export function removeRef(d, key) {
-	if (d.job || d.voxel) return;
+	if (d.job) return;
 	d.refs = (d.refs ?? []).filter((k) => k !== key);
 	touch(d);
 	renderAll();
@@ -606,12 +610,12 @@ export async function fileUrl(path) {
 export const blobUrl = async (b) => bytesToUrl(new Uint8Array(await b.arrayBuffer()), b.type || "image/png");
 // File dialogs for the two kinds of images
 export async function pickRefs(d) {
-	if (!d || d.job || d.voxel) return;
+	if (!d || d.job) return;
 	const ps = await io.pickImages(t("Reference images"), true);
 	if (ps.length) await addRefs(d, await Promise.all(ps.map(fileUrl)));
 }
 export async function pickOwnImage(d) {
-	if (!d || d.job || d.voxel) return;
+	if (!d || !ownImageOk(d)) return;
 	for (const p of await io.pickImages(t("My image"))) await addOwnImage(d, await fileUrl(p));
 }
 

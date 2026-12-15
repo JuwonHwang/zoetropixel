@@ -375,7 +375,7 @@ async function click(p, e) {
 		}
 		return;
 	}
-	if (ST.ws === "style" || ST.ws === "export") {
+	if (ST.ws === "style") {
 		const m = materialAt(out, f, x, y);
 		if (m) actions.pickMaterial?.(m.name);
 		return;

@@ -9,9 +9,9 @@ export const EASES = ["linear", "hold", "in", "out", "inout", "in3", "out3", "in
 // Channels the viewer can show. "lit" is the runtime relighting of the same textures a game loads.
 export const CHANNELS = ["baked", "lit", "albedo", "normal", "normal_geo", "depth", "ao", "emission", "material", "motion"];
 export const CHANNEL_NAME = { baked: "Baked", lit: "Live light", albedo: "Albedo", normal: "Normal", normal_geo: "Geometric normal", depth: "Depth", ao: "AO", emission: "Emission", material: "Material ID", motion: "Motion" };
-export const WORKSPACES = [["model", "Model"], ["style", "Style"], ["anim", "Animate"], ["light", "Light setup"], ["export", "Export"]];
+export const WORKSPACES = [["model", "Model"], ["style", "Style"], ["anim", "Animate"], ["light", "Light setup"]];
 // Tabs of the first studio (kept for the MCP engine tool): tab → workspace
-export const LEGACY_TAB = { render: "style", light: "light", mats: "style", model: "model", anim: "anim", export: "export" };
+export const LEGACY_TAB = { render: "style", light: "light", mats: "style", model: "model", anim: "anim" };
 export const CAMERA_KEYS = ["angle", "elev", "projection"];
 
 const PREF_KEY = "zoetropixel-studio-ui";
@@ -58,10 +58,8 @@ export const ST = {
 	env: P.env ?? DEFAULT_ENV(),
 	out: null, // { meta, set, images } of the last main render
 	busy: false,
+	findings: null, // the engine check of the project asset shown: { model: { state, report }, clips: { id: { state, report } } }
 	error: "",
-	note: "",
-	exp: { dir: "", sizes: [64], frames: false, gif: 4, clips: null, ...(P.exp ?? {}) }, // clips: null = all
-	exported: [], // folders written by the last export
 	panel: { left: 252, right: 332, bottom: 256, leftOpen: true, rightOpen: true, bottomOpen: {}, assetsOpen: true, assetsH: 252, ...(P.panel ?? {}) },
 	sections: P.sections ?? {}, // collapsed inspector sections by id
 	treeQuery: "",
@@ -72,7 +70,7 @@ export const ST = {
 };
 
 // Each workspace remembers its own channels: lighting opens on the lit view, the others on the baked sprite
-const DEFAULT_CHAN = { model: ["baked", "normal"], style: ["baked", "albedo"], anim: ["baked", "lit"], light: ["lit", "baked"], export: ["baked", "normal"] };
+const DEFAULT_CHAN = { model: ["baked", "normal"], style: ["baked", "albedo"], anim: ["baked", "lit"], light: ["lit", "baked"] };
 export const chan = (i = 0) => ST.chan[ST.ws]?.[i] ?? DEFAULT_CHAN[ST.ws][i];
 export function setChan(i, v) {
 	ST.chan[ST.ws] = [chan(0), chan(1)];
@@ -86,26 +84,18 @@ let saveTimer = 0;
 export function savePrefs() {
 	clearTimeout(saveTimer);
 	saveTimer = setTimeout(() => {
-		const { cur, ws, chan, layout, sizesShown, sizesTrue, modelCam, speed, grid, bg, overlay, lights, env, exp, panel, sections, tlBones, mouse, splitAt } = ST;
+		const { cur, ws, chan, layout, sizesShown, sizesTrue, modelCam, speed, grid, bg, overlay, lights, env, panel, sections, tlBones, mouse, splitAt } = ST;
 		try {
-			localStorage.setItem(PREF_KEY, JSON.stringify({ cur, res: ST.style.res, ws, chan, layout, sizesShown, sizesTrue, modelCam: { res: modelCam.res }, speed, grid, bg, overlay, lights, env, exp, panel, sections, tlBones , splitAt, mouse}));
+			localStorage.setItem(PREF_KEY, JSON.stringify({ cur, res: ST.style.res, ws, chan, layout, sizesShown, sizesTrue, modelCam: { res: modelCam.res }, speed, grid, bg, overlay, lights, env, panel, sections, tlBones , splitAt, mouse}));
 		} catch {}
 	}, 300);
 }
 export const resetLights = () => ((ST.lights = DEFAULT_LIGHTS()), (ST.env = DEFAULT_ENV()));
 
 export const cur = () => ST.assets.find((a) => a.id === ST.cur) ?? null;
-// the export selection of clips belongs to the asset it was made for; another asset exports all of its clips
-// A selection whose clips are all gone (renamed back by undo, deleted) also counts as all; an empty selection is the base pose only.
-export const expClips = () => {
-	const picked = ST.exp.clipsOf === ST.cur ? ST.exp.clips : null;
-	if (!picked?.length) return picked;
-	const names = Object.keys(cur()?.doc.clips ?? {}), live = picked.filter((c) => names.includes(c));
-	return live.length ? live : null;
-};
 export const curClip = () => cur()?.doc.clips?.[ST.clip] ?? null;
 export const isDirty = (a) => !!a && JSON.stringify(a.doc) !== a.saved;
-export const DEFAULT_LAYOUT = { model: "split", style: "single", anim: "single", light: "split", export: "sheet" };
+export const DEFAULT_LAYOUT = { model: "split", style: "single", anim: "single", light: "split" };
 export const layoutNow = () => ST.layout[ST.ws] ?? DEFAULT_LAYOUT[ST.ws];
 export const bottomOpen = () => ST.panel.bottomOpen[ST.ws] ?? ST.ws === "anim";
 

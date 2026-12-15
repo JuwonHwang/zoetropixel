@@ -2,7 +2,7 @@
 // lights or the clips to export. (The project's assets are in the app's asset tree.)
 import { h, put } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, savePrefs, edit, resetLights, expClips } from "./core.js";
+import { ST, bus, cur, edit, resetLights } from "./core.js";
 import { invalidate } from "./engine.js";
 import { ibtn, icon, popup, contextMenu, check } from "./widgets.js";
 import { PRIM_NAME } from "./schema.js";
@@ -90,28 +90,11 @@ function lightList() {
 			check(l.on, (v) => ((l.on = v), A.lightsChanged()), { title: t("On") }), h("span", { className: "nm" }, `${i + 1} · ${t(kindName[l.kind])}`), l.kind !== "dir" ? h("em", {}, l.follow ? t("Pointer") : l.orbit ? t("Orbit") : t("Fixed")) : null, h("i", { className: "sw", style: `background:${l.color}` }))),
 	];
 }
-function exportList() {
-	const a = cur();
-	if (!a) return [];
-	const names = Object.keys(a.doc.clips ?? {});
-	const sel = expClips();
-	const setSel = (list) => ((ST.exp.clips = list.length === names.length ? null : list), (ST.exp.clipsOf = ST.cur), savePrefs(), bus.paint("left", "inspector"));
-	return [
-		listRow({ cls: "global", onclick: () => setSel(sel === null ? [] : names) }, check(sel === null, () => setSel(sel === null ? [] : names)), h("span", { className: "nm" }, t("All animations")), h("em", {}, String(names.length))),
-		...names.map((n) => {
-			const on = sel === null || sel.includes(n);
-			const toggle = () => setSel(on ? (sel ?? names).filter((x) => x !== n) : [...(sel ?? []), n]);
-			return listRow({ on: ST.clip === n, onclick: () => A.pickClip(n) }, check(on, toggle, { title: t("Export this animation") }), h("span", { className: "nm" }, n), h("em", {}, `${(+a.doc.clips[n].duration).toFixed(2)}s`));
-		}),
-		names.length ? null : h("div", { className: "zs-empty" }, h("span", {}, t("Only the rest pose is exported"))),
-	];
-}
 const LISTS = {
 	model: { title: "Structure", body: modelList, search: true, actions: () => [ibtn("plus", t("Add shape"), (e) => addShapeMenu(e.currentTarget), { text: t("Shape"), cls: "txt" }), ibtn("bone", t("Add bone"), () => ops.addBone())] },
 	style: { title: "Style and materials", body: styleList, actions: () => [ibtn("plus", t("New material"), () => ops.addMaterial(ST.sel.mat), { disabled: Object.keys(cur()?.doc.materials ?? {}).length >= 32 })] },
 	anim: { title: "Animations", body: animList, actions: () => [ibtn("plus", t("New animation (copy of the current one)"), () => A.pickClip(ops.duplicateClip(ST.clip)))] },
 	light: { title: "Lights", body: lightList, actions: () => [ibtn("plus", t("Add light"), () => (ST.lights.push({ kind: "point", pos: [0.5, 0.3, 0.35], color: "#ffffff", intensity: 1, radius: 1.3, on: true }), (ST.sel.lightKind = "live"), (ST.sel.light = ST.lights.length - 1), A.lightsChanged()), { disabled: ST.lights.length >= 8 }), ibtn("reset", t("Reset lights"), () => (resetLights(), A.lightsChanged()))] },
-	export: { title: "Animations to export", body: exportList },
 };
 function paintList() {
 	if (!root) return;

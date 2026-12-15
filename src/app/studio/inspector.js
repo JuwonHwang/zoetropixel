@@ -1,7 +1,7 @@
 // Right panel: properties of what is selected in the current workspace, grouped; advanced groups start closed.
 import { h, put, BUILTIN_PALETTES } from "../state.js";
 import { t } from "../../i18n/i18n.js";
-import { ST, bus, cur, curClip, edit, savePrefs, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, SIZES, EASES, CAMERA_KEYS, fmt, poseToFrame, frameToPose, isDirty, expClips } from "./core.js";
+import { ST, bus, cur, curClip, edit, savePrefs, styleNow, styleSource, setStyle, STYLE_DEFAULT, overrides, keepOverrides, dropOverrides, EASES, CAMERA_KEYS, fmt, poseToFrame, frameToPose, isDirty } from "./core.js";
 import { invalidate, seek } from "./engine.js";
 import { num, slider, vec, seg, select, check, text, color, row, section, ibtn, icon, popup, empty, easeCurve, pointsEditor, contextMenu } from "./widgets.js";
 import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
@@ -72,11 +72,18 @@ function boneInspector(d, i) {
 		], { closed: !(b.lod_scale ?? []).length, keepEmpty: true }),
 	];
 }
+// What the engine's check found in the model or in one clip. A section edited since its check is shown dimmed
+function findings(id, f) {
+	const items = f?.report ?? [];
+	const stale = f?.state === "edited";
+	return section(id, t("Findings"), items.map((x) => h("div", { className: `zs-finding ${x.level}${stale ? " stale" : ""}`, title: stale ? t("Checked before the latest edits") : null }, icon("warn", 12), h("span", { className: "selectable" }, x.message))), { count: items.length });
+}
 function assetInspector(a) {
 	const d = a.doc;
 	const groups = [...new Set([...Object.keys(d.groups ?? {}), ...d.shapes.map((s) => s.group ?? "body")])].sort();
 	return [
 		title("box", d.name, a.builtin ? t("Built-in") : null),
+		a.project ? findings("asset.findings", ST.findings?.model) : null,
 		section("asset.info", t("Asset"), [
 			row(t("Name"), text(d.name, (v) => v.trim() && edit((dd) => (dd.name = v.trim()), { structural: true })), { hint: t("Name of the exported files") }),
 			row(t("Description"), text(d.desc ?? "", (v) => edit((dd) => (dd.desc = v), {}))),
@@ -222,6 +229,7 @@ function animInspector(a) {
 	const get = (dd) => dd.clips[ST.clip];
 	return [
 		title("clip", ST.clip, c.loop === false ? t("Once") : t("Loops"), [ibtn("copy", t("Duplicate"), () => A.pickClip(ops.duplicateClip(ST.clip))), ibtn("trash", t("Delete"), () => A.deleteClip(ST.clip))]),
+		a.project ? findings("anim.findings", ST.findings?.clips[ST.clip]) : null,
 		section("anim.clip", t("Clip"), [row(t("Name"), nameField(ST.clip, (v) => ops.renameClip(ST.clip, v))), form(get, CLIP_FIELDS, `clip.${ST.clip}`)]),
 		keySection(d, c),
 		Object.keys(EFFECTS).map((ek) => effectSection(d, c, ek)),
@@ -314,39 +322,6 @@ function lightInspector() {
 	];
 }
 
-// ---------- Export ----------
-const CHANNEL_FILES = ["", "_albedo", "_normal", "_normal_geo", "_alpha", "_depth", "_ao", "_emission", "_material", "_motion", "_packed", "_ramps"];
-function exportInspector(a) {
-	const e = ST.exp, d = a.doc;
-	const names = Object.keys(d.clips ?? {});
-	const picked = expClips();
-	const clips = picked === null ? names : picked.filter((c) => names.includes(c));
-	const framesOf = (c) => Math.max(1, Math.round((d.clips[c].duration + (d.clips[c].hitstops ?? []).reduce((s, x) => s + x.dur, 0)) * 60));
-	const total = clips.length ? clips.reduce((s, c) => s + framesOf(c), 0) : 1;
-	const toggle = (s) => ((e.sizes = e.sizes.includes(s) ? e.sizes.filter((x) => x !== s) : [...e.sizes, s].sort((x, y) => x - y)), savePrefs(), bus.paint("inspector"));
-	const over = overrides();
-	return [
-		title("export", t("Export"), d.name),
-		section("exp.what", t("What to export"), [
-			row(t("Sizes"), h("span", { className: "zs-seg", role: "group" }, SIZES.map((s) => h("button", { type: "button", className: e.sizes.includes(s) ? "on" : "", "aria-pressed": String(e.sizes.includes(s)), onclick: () => toggle(s) }, String(s))))),
-			row(t("Animations"), h("span", { className: "zs-val" }, clips.length ? (picked === null ? t("All ({n})", { n: names.length }) : clips.join(", ")) : t("Rest pose only")), { hint: t("Chosen in the list on the left") }),
-			row(t("Camera"), h("span", { className: "zs-val" }, `${Math.round(styleNow("angle"))}° · ${Math.round(styleNow("elev"))}° · ${t(styleNow("projection") === "oblique" ? "Oblique" : "Orthographic")}`), { hint: t("The camera of the viewport is the camera of the export"), state: over.length ? "preview" : undefined }),
-			row(t("Frame rate"), h("span", { className: "zs-val" }, "60 fps"), { hint: t("The engine renders every clip at 60 frames per second") }),
-		]),
-		section("exp.files", t("Files"), [
-			row(t("Folder"), h("span", { className: "zs-path" }, text(e.dir, (v) => ((e.dir = v), savePrefs()), { placeholder: A.defaultExportDir() }), ibtn("folder", t("Choose folder"), A.chooseExportDir))),
-			row(t("Frame images"), check(e.frames, (v) => ((e.frames = v), savePrefs(), bus.paint("inspector"))), { hint: t("Also writes every frame of the baked sprite as its own PNG") }),
-			row(t("GIF scale"), seg(e.gif, [[1, "1×"], [2, "2×"], [4, "4×"], [8, "8×"]], (v) => ((e.gif = +v), savePrefs(), bus.paint("inspector")))),
-		]),
-		section("exp.plan", t("Output"), [
-			h("div", { className: "zs-plan" }, e.sizes.map((s) => h("div", {}, h("b", {}, `${d.name}_${s}/`), h("span", {}, `${total} ${t("frames")} · ${s}×${s}`))), e.sizes.length ? null : h("span", { className: "warn" }, t("Choose at least one size"))),
-			h("div", { className: "zs-chips", title: t("Every sheet is written; the engine has no per-channel switch") }, CHANNEL_FILES.map((c) => h("span", {}, `${d.name}${c}.png`)), h("span", {}, `${d.name}.json`), h("span", {}, `${d.name}.asset.json`), h("span", {}, "relight.glsl"), h("span", {}, `GIF × ${Math.max(0, clips.length)}`), e.frames ? h("span", {}, `frames/ × ${total}`) : null),
-		], { closed: false }),
-		h("div", { className: "zs-export-go" }, h("button", { type: "button", className: "primary", disabled: !e.sizes.length || ST.exporting, onclick: A.runExport }, icon("export", 14), ST.exporting ? t("Exporting {i} / {n}", ST.exporting) : `${t("Export")} (⌘E)`)),
-		ST.exported.length ? section("exp.done", t("Last export"), ST.exported.map((x) => h("div", { className: `zs-done${x.error ? " err" : ""}` }, icon(x.error ? "warn" : "check", 12), h("span", { className: "selectable", title: x.dir }, x.error ? `${x.res}px · ${x.error}` : x.dir), x.error ? null : h("em", {}, `${x.frames} ${t("frames")} · ${(x.ms / 1000).toFixed(1)} s`), x.error ? null : ibtn("reveal", t("Show in file manager"), () => A.reveal(x.dir)))), { keepEmpty: true }) : null,
-	];
-}
-
 // ---------- Panel ----------
 function body() {
 	const a = cur();
@@ -355,8 +330,7 @@ function body() {
 	if (ST.ws === "model") return ST.sel.kind === "shape" && d.shapes[ST.sel.shape] ? shapeInspector(d, ST.sel.shape) : ST.sel.kind === "bone" && d.bones[ST.sel.bone] ? boneInspector(d, ST.sel.bone) : assetInspector(a);
 	if (ST.ws === "style") return ST.sel.mat && d.materials[ST.sel.mat] ? materialInspector(d, ST.sel.mat) : styleInspector(a);
 	if (ST.ws === "anim") return animInspector(a);
-	if (ST.ws === "light") return lightInspector();
-	return exportInspector(a);
+	return lightInspector();
 }
 function paintInspector() {
 	if (!root) return;

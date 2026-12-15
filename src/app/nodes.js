@@ -3,7 +3,7 @@
 // animation workspace) → sheet (the rendered versions). A node is the part of a stage a request goes to.
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ASSETS, animLabel, doc, h, icon } from "./state.js";
-import { IMAGE_EXT, addOwnImage, addRefs, blobUrl, fileUrl, pickRefs, realSuggestBrief, removeRef, runPromptAction, setBrief } from "./flow.js";
+import { IMAGE_EXT, addOwnImage, addRefs, blobUrl, fileUrl, ownImageOk, pickRefs, realSuggestBrief, removeRef, runPromptAction, setBrief } from "./flow.js";
 import { renderAll } from "./view.js";
 import { ST } from "./studio.js";
 import { t } from "../i18n/i18n.js";
@@ -92,13 +92,14 @@ export function stageState(d, s) {
 }
 
 // ---------- The request: prompt and reference images (top of the request stage) ----------
+// The prompt and the reference images stay editable after the model exists: a fix by the agent reads them
 export function promptCard(d) {
-	const editable = !d.voxel && !d.job;
+	const editable = !d.job;
 	const editing = editable && (!d.plan || d._editPrompt || !d.brief.trim());
 	return h(
 		"div",
 		{ className: "req-card", "data-drop": "ref" },
-		h("div", { className: "req-head" }, h("b", {}, t("Prompt")), h("span", { className: "grow" }), editing && !d.created && !d.brief.trim() ? h("button", { type: "button", className: "ghost small", onclick: () => (realSuggestBrief(d), renderAll()) }, t("Example")) : null),
+		h("div", { className: "req-head" }, h("b", {}, t("Prompt")), h("span", { className: "grow" }), editing && !d.created && !d.voxel && !d.brief.trim() ? h("button", { type: "button", className: "ghost small", onclick: () => (realSuggestBrief(d), renderAll()) }, t("Example")) : null),
 		editing ? promptBox(d) : promptText(d, editable),
 		refStrip(d, editable),
 	);
@@ -191,11 +192,11 @@ export function initDrop() {
 	const target = (pos) => {
 		const el = document.elementFromPoint(pos.x / devicePixelRatio, pos.y / devicePixelRatio);
 		const d = doc();
-		if (!d || d.job || d.voxel || d.stage !== "image" || !el) return null;
+		if (!d || d.job || d.stage !== "image" || !el) return null;
 		const card = el.closest('[data-drop="ref"]');
 		if (card) return { el: card, kind: "ref" };
 		const area = el.closest(".canvas-area");
-		return area ? { el: area, kind: "own" } : null;
+		return area && ownImageOk(d) ? { el: area, kind: "own" } : null;
 	};
 	getCurrentWebview()
 		.onDragDropEvent((e) => {
@@ -217,7 +218,7 @@ export function initDrop() {
 	// A pasted image outside text fields is the user's own image (inside the prompt box it is a reference image)
 	addEventListener("paste", (e) => {
 		const d = doc();
-		if (!d || d.job || d.voxel || d.stage !== "image" || e.target.closest?.("input, textarea, [contenteditable]")) return;
+		if (!d || d.job || !ownImageOk(d) || d.stage !== "image" || e.target.closest?.("input, textarea, [contenteditable]")) return;
 		const imgs = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 		if (!imgs.length) return;
 		e.preventDefault();

@@ -67,6 +67,7 @@ export const nextPalSeq = () => ++palSeq;
 export const PANEL_STAGE = { cands: "image", voxel: "model", sprite: "sheet", anim: "sheet" };
 export const EXT = { pix: ".pix", png: ".png", gif: ".gif" };
 export const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+export const ALT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt+";
 
 // ---------- Images ----------
 // Images are kept as key → { url (data URL), meta (sheet info) }. Project files embed the images they use as data URLs

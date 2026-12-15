@@ -16,7 +16,7 @@ export default {
 	"Image": "그림",
 	"2D image": "2D 이미지",
 	"2D animation": "2D 애니메이션",
-	"Animation": "동작",
+	"Animation": "애니메이션",
 	"PICO-8 default palette (Lexaloffle)": "PICO-8 기본 팔레트 (Lexaloffle)",
 	"Dark forest": "어두운 숲",
 	"Cold sea": "차가운 바다",

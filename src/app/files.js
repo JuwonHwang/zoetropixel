@@ -56,14 +56,19 @@ export async function pickProjectFolder() {
 	if (dir) await openProjectFolder(dir);
 }
 export const projectName = () => S.project?.data?.name ?? "";
-let listing = null;
+// A refresh asked for while a listing runs lists again after it: that listing may have read the folder before the change
+let listing = null, again = false;
 export function refreshAssets() {
 	if (!S.project) return Promise.resolve();
+	if (listing) return (again = true), listing;
 	const dir = S.project.dir;
-	listing ??= call("project_folder_list", { dir })
+	listing = call("project_folder_list", { dir })
 		.then((assets) => S.project?.dir === dir && ((S.project.assets = assets), renderAll()))
 		.catch((err) => console.warn("Could not list the assets", err))
-		.finally(() => (listing = null));
+		.finally(() => {
+			listing = null;
+			if (again) (again = false), refreshAssets();
+		});
 	return listing;
 }
 const absDir = (rel) => `${S.project.dir}/${rel}`;

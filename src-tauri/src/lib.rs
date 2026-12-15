@@ -464,7 +464,6 @@ pub fn run() {
             capture::capture_window,
             engine::engine_render,
             engine::engine_check,
-            engine::engine_export,
             engine::engine_list,
             project::project_open,
             project::project_close,
