@@ -87,7 +87,7 @@ export const candKey = (i, d) => d?.candKeys?.[i] ?? `cand-${i + 1}`;
 export const sheetOf = (src) => ASSETS.get(src).meta;
 // Image keys a doc uses
 export function assetKeys(d) {
-	const keys = new Set(d.versions.flatMap((v) => (v.maps ? [v.src, `${v.src}:alb`, `${v.src}:nm`] : [v.src])));
+	const keys = new Set(d.versions.flatMap((v) => [v.src, ...(v.maps ? [`${v.src}:alb`, `${v.src}:nm`] : []), ...(v.fx ? [`${v.src}:fx`, `${v.src}:fxb`] : [])]));
 	for (const i of d.cands) keys.add(candKey(i, d));
 	for (const k of d.refs ?? []) keys.add(k);
 	return [...keys];
@@ -183,7 +183,7 @@ export const clock = (t) => new Date(t).toLocaleTimeString(lang, { hour: "2-digi
 export const secs = (ms) => (ms < 60000 ? t("{s}s", { s: Math.round(ms / 1000) }) : t("{m}m {s}s", { m: Math.floor(ms / 60000), s: Math.round((ms % 60000) / 1000) }));
 export const kbd = (k) => h("kbd", {}, k);
 
-export const S = { project: null, docs: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: localStorage.getItem("zoetropixel-tree") !== "hidden", studio: false, expQuery: "", expClosed: new Set(), dragging: false, verEdit: null };
+export const S = { project: null, docs: [], backups: [], active: null, tool: null, menu: null, quit: false, sideTab: "agent", explorer: localStorage.getItem("zoetropixel-tree") !== "hidden", studio: false, expQuery: "", expClosed: new Set(), dragging: false, verEdit: null };
 export const doc = () => S.docs.find((d) => d.id === S.active) ?? null;
 // Anims in a version's sheet (empty for a still): shows what was actually drawn, not what settings chose
 export function verAnims(src) {

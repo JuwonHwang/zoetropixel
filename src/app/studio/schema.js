@@ -6,7 +6,7 @@
 import { h } from "../state.js";
 import ENGINE from "./engine-fields.json";
 import { t } from "../../i18n/i18n.js";
-import { cur, edit, KINDS } from "./core.js";
+import { cur, edit, KINDS, ST } from "./core.js";
 import { num, slider, vec, seg, select, check, text, color, row, ibtn, pointsEditor } from "./widgets.js";
 
 const U = "u"; // model units (the frame spans view.size units)
@@ -110,7 +110,7 @@ export const IK_FIELDS = [
 ];
 export const CLIP_FIELDS = [
 	{ k: "desc", label: "Description", type: "text" },
-	{ k: "duration", label: "Length", type: "num", step: 0.05, min: 0.05, unit: "s", req: true, hint: "Pose time; hit stops add output frames on top" },
+	{ k: "duration", label: "Length", type: "num", step: 0.05, min: 0.05, unit: "s", req: true, },
 	{ k: "loop", label: "Loop", type: "bool" },
 	{ k: "on", label: "Pose every", type: "seg", options: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], zero: 1, hint: "Output frames per pose (2 = on twos). Springs, trails and particles still run every frame" },
 ];
@@ -118,10 +118,24 @@ const CH = ["rot.x", "rot.y", "rot.z", "pos.x", "pos.y", "pos.z", "stretch"];
 const T = (k, label, o = {}) => ({ k, label, type: "num", step: 0.01, min: 0, unit: "s", ...o });
 export const EFFECTS = {
 	osc: { name: "Oscillations", one: "Oscillation", title: (x) => `${x.bone} · ${x.ch}`, make: (d) => ({ bone: d.bones[0].name, ch: "rot.z", amp: 5, freq: 1, phase: 0 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, { k: "ch", label: "Channel", type: "select", options: CH.map((c) => [c, c]), req: true }, { k: "amp", label: "Amplitude", type: "num", step: 0.1, req: true }, { k: "freq", label: "Cycles per clip", type: "num", step: 0.5, hint: "Whole numbers keep a loop closed" }, { k: "phase", label: "Phase", type: "num", step: 0.05 }] },
-	hitstops: { name: "Hit stops", one: "Hit stop", title: (x) => `${x.t}s · ${x.dur}s`, span: (x) => [x.t, x.t, x.dur], make: (d, tp) => ({ t: tp, dur: 0.08, shake: 1, flash: 1 }), fields: [T("t", "Time", { req: true }), T("dur", "Hold", { req: true }), { k: "shake", label: "Shake", type: "num", step: 0.5, min: 0, unit: "px" }, { k: "flash", label: "Flash", type: "num", step: 1, int: true, min: 0, max: 4, hint: "Raises every tone by this many steps on the first frames" }] },
-	smears: { name: "Smears", one: "Smear", title: (x) => x.bone, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, from: tp, to: tp + 0.1, span: 0.04, samples: 4 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, T("from", "From", { req: true }), T("to", "To", { req: true }), T("span", "Reach", { step: 0.005, hint: "How far back in pose time the swept shape reaches" }), { k: "samples", label: "Samples", type: "num", step: 1, int: true, min: 1, max: 16 }] },
-	trails: { name: "Trails", one: "Trail", title: (x) => `${x.bone} · ${x.material}`, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, a: [0, 0, 0], b: [0, 0.5, 0], from: tp, to: tp + 0.15, life: 0.1, material: Object.keys(d.materials)[0], width: 0.06 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, P3("a", "Edge start", { req: true }), P3("b", "Edge end", { req: true }), T("from", "From", { req: true }), T("to", "To", { req: true }), T("life", "Life"), { k: "material", label: "Material", type: "mat", req: true }, { k: "width", label: "Width", type: "num", step: 0.01, min: 0, unit: U }] },
-	bursts: { name: "Particles", one: "Particle burst", title: (x) => `${x.t}s · ${x.n} · ${x.material}`, span: (x) => [x.t, x.t + (x.span ?? 0)], make: (d, tp) => ({ t: tp, pos: [0, 0.5, 0], n: 8, dir: [0, 1, 0], speed: 1, spread: 1, gravity: 0, life: 0.4, size: 0.08, material: Object.keys(d.materials)[0], seed: 1 }), fields: [T("t", "Time", { req: true }), T("span", "Emit for", { hint: "0 = one burst" }), { k: "bone", label: "Bone", type: "bone", opt: true, auto: "None" }, P3("pos", "Position"), { k: "n", label: "Count", type: "num", step: 1, int: true, min: 1, max: 256, req: true }, { k: "dir", label: "Direction", type: "vec", step: 0.1 }, { k: "speed", label: "Speed", type: "num", step: 0.1, unit: "u/s" }, { k: "spread", label: "Spread", type: "slider", min: 0, max: 1, step: 0.05 }, { k: "gravity", label: "Gravity", type: "num", step: 0.1 }, { k: "drag", label: "Drag", type: "num", step: 0.1, min: 0 }, T("life", "Life"), { k: "size", label: "Size", type: "num", step: 0.01, min: 0, unit: U }, { k: "material", label: "Material", type: "mat", req: true }, { k: "floor", label: "Floor height", type: "num", step: 0.05, unit: U, opt: true, def: 0, auto: "None" }, { k: "seed", label: "Seed", type: "num", step: 1, int: true, min: 0 }] },
+	smears: { name: "Smears", one: "Smear", title: (x) => x.bone, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, from: tp, to: tp + 0.1, span: 0.04, samples: 4 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, T("from", "From", { req: true }), T("to", "To", { req: true }), T("span", "Reach", { step: 0.005, hint: "How many seconds back the swept shape reaches" }), { k: "samples", label: "Samples", type: "num", step: 1, int: true, min: 1, max: 16 }] },
+	trails: { kind: "fx", name: "Trails", one: "Trail", title: (x) => `${x.bone} · ${x.material}`, span: (x) => [x.from, x.to], make: (d, tp) => ({ bone: d.bones[0].name, a: [0, 0, 0], b: [0, 0.5, 0], from: tp, to: tp + 0.15, life: 0.1, material: Object.keys(d.materials)[0], width: 0.06 }), fields: [{ k: "bone", label: "Bone", type: "bone", req: true }, P3("a", "Edge start", { req: true }), P3("b", "Edge end", { req: true }), T("from", "From", { req: true }), T("to", "To", { req: true }), T("life", "Life"), { k: "material", label: "Material", type: "mat", req: true }, { k: "width", label: "Width", type: "num", step: 0.01, min: 0, unit: U }] },
+	bursts: { kind: "fx", name: "Particles", one: "Particle burst", title: (x) => `${x.t}s · ${x.n} · ${x.material}`, span: (x) => [x.t, x.t + (x.span ?? 0)], make: (d, tp) => ({ t: tp, pos: [0, 0.5, 0], n: 8, dir: [0, 1, 0], speed: 1, spread: 1, gravity: 0, life: 0.4, size: 0.08, material: Object.keys(d.materials)[0], seed: 1 }), fields: [T("t", "Time", { req: true }), T("span", "Emit for", { hint: "0 = one burst" }), { k: "bone", label: "Bone", type: "bone", opt: true, auto: "None" }, P3("pos", "Position"), { k: "n", label: "Count", type: "num", step: 1, int: true, min: 1, max: 256, req: true }, { k: "dir", label: "Direction", type: "vec", step: 0.1 }, { k: "speed", label: "Speed", type: "num", step: 0.1, unit: "u/s" }, { k: "spread", label: "Spread", type: "slider", min: 0, max: 1, step: 0.05 }, { k: "gravity", label: "Gravity", type: "num", step: 0.1 }, { k: "drag", label: "Drag", type: "num", step: 0.1, min: 0 }, T("life", "Life"), { k: "size", label: "Size", type: "num", step: 0.01, min: 0, unit: U }, { k: "material", label: "Material", type: "mat", req: true }, { k: "floor", label: "Floor height", type: "num", step: 0.05, unit: U, opt: true, def: 0, auto: "None" }, { k: "seed", label: "Seed", type: "num", step: 1, int: true, min: 0 }] },
+};
+// FX assets of the project (ST.project.fx) placed in the clip: models only; plays once from `t`
+const fxOf = (rel) => ST.project?.fx.find((f) => f.rel === rel);
+const fxLength = (x) => { const c = fxOf(x.use)?.clips ?? {}; return c[x.clip ?? Object.keys(c)[0]] ?? 0; };
+// Effect kinds an asset edits: `kind` "fx" (trails, particles) only in FX assets, "model" only in models
+export const effectsFor = (d) => Object.keys(EFFECTS).filter((ek) => !EFFECTS[ek].kind || EFFECTS[ek].kind === (d.kind === "fx" ? "fx" : "model"));
+EFFECTS.fx = {
+	kind: "model", name: "Placed FX", one: "FX",
+	title: (x) => `${x.t}s · ${fxOf(x.use)?.name ?? x.use}${x.bone ? ` · ${x.bone}` : ""}`,
+	span: (x) => [x.t, x.t + fxLength(x)],
+	can: () => !!ST.project?.fx.length,
+	// why the engine leaves a placement out (fx::assemble), or null
+	problem: (x, d) => (!fxOf(x.use) ? "The FX asset {name} is not in the project." : x.clip && !(x.clip in fxOf(x.use).clips) ? "The FX asset has no clip {clip}." : x.bone && !d.bones.some((b) => b.name === x.bone) ? "The model has no bone {bone}." : null),
+	make: (d, tp) => ({ use: ST.project.fx[0].rel, bone: d.bones[0].name, pos: [...d.bones[0].pos], t: tp }),
+	fields: [{ k: "use", label: "FX asset", type: "fxasset", req: true }, { k: "clip", label: "Clip", type: "fxclip", opt: true, auto: "First" }, T("t", "Start", { req: true }), { k: "bone", label: "Bone", type: "bone", opt: true, auto: "None" }, P3("pos", "Position"), { k: "rot", label: "Rotation", type: "vec", step: 1, unit: "°", def: [0, 0, 0] }, { k: "scale", label: "Scale", type: "num", step: 0.05, min: 0.01, unit: "×", def: 1 }, { k: "seed", label: "Seed", type: "num", step: 1, int: true, min: 0, def: 0 }],
 };
 export const POSE_FIELDS = [
 	{ k: "rot", label: "Rotation", type: "vec", step: 1, unit: "°", opt: true, def: [0, 0, 0], auto: "—" },
@@ -168,6 +182,8 @@ export function form(get, defs, base, o = {}) {
 		else if (d.type === "color") c = color(val, (x) => set(x));
 		else if (d.type === "text") c = text(val, (x) => set(x, true));
 		else if (d.type === "bone") c = select(val, doc.bones.map((b) => b.name), (x) => set(x, true));
+		else if (d.type === "fxasset") c = select(val, [...(ST.project?.fx ?? []).map((f) => [f.rel, f.name]), ...(fxOf(val) ? [] : [[val, val]])], (x) => set(x, true));
+		else if (d.type === "fxclip") c = select(val, [...new Set([...Object.keys(fxOf(obj.use)?.clips ?? {}), val])], (x) => set(x, true));
 		else if (d.type === "mat") c = h("span", { className: "zs-matref" }, h("i", { className: "sw", style: `background:${doc.materials[val]?.color ?? "transparent"}` }), select(val, Object.keys(doc.materials), (x) => set(x, true)), o.gotoMat ? ibtn("pencil", t("Edit this material"), () => o.gotoMat(val)) : null);
 		else if (d.type === "group") c = h("span", { className: "zs-matref" }, select(val, [...new Set([...Object.keys(doc.groups ?? {}), ...doc.shapes.map((s) => s.group ?? "body"), val])].sort(), (x) => set(x, true)), ibtn("plus", t("New group"), o.newGroup));
 		else if (d.type === "points") return h("div", { className: "zs-row tall" }, h("span", { className: "lb" }, label), pointsEditor(val, (pts) => set(pts), d));

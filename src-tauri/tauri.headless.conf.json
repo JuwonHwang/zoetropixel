@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ZoetroPixel Headless",
+  "identifier": "io.github.juwonhwang.zoetropixel.headless",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --port 5193",
+    "devUrl": "http://localhost:5193"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "ZoetroPixel Headless",
+        "width": 1600,
+        "height": 1000,
+        "minWidth": 960,
+        "minHeight": 600,
+        "decorations": false,
+        "visible": false,
+        "focus": false,
+        "backgroundThrottling": "disabled"
+      }
+    ],
+    "security": { "csp": null }
+  }
+}

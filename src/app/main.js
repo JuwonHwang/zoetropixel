@@ -18,7 +18,8 @@ import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
 import { STAGE_IDS, STAGE_LABEL, initDrop, setStage, stageOpen } from "./nodes.js";
 import { SIZES, askNewAsset, drawers, fitView, layoutStage, renderAll, renderApp, setSize, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
-import { studioKeydown, studioMenus } from "./studio.js";
+import { flushProjectEdits, studioKeydown, studioMenus } from "./studio.js";
+import { dropBackup } from "./backup.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
 import { LANGS, lang, onLang, setLang, t } from "../i18n/i18n.js";
 // ---------- Dialogs ----------
@@ -90,19 +91,24 @@ export async function pickGameDir(d) {
 }
 // Export files: generic (pix · png + json · gif) or Godot 4 (png + SpriteFrames .tres). Unshaded color and normal maps only for png-based formats
 const mapsOn = (e) => e.engine === "godot" || e.fmt === "png";
-export function exportFiles(e) {
+// v: the version exported. A lit export (unshaded color or normal map, which are the body's) of a version with trails
+// or particles also gets their layers in front of and behind the body; Godot a SpriteFrames for each
+export function exportFiles(e, v = null) {
 	const b = `${e.dir}/${e.name.trim()}`;
-	const extra = mapsOn(e) ? [...(e.albedo ? [`${b}_albedo.png`] : []), ...(e.normal ? [`${b}_n.png`] : [])] : [];
-	if (e.engine === "godot") return [`${b}.png`, ...extra, `${b}.tres`];
+	const lit = mapsOn(e) && (e.albedo || e.normal);
+	const fx = lit && v?.fx ? [`${b}_fx.png`, `${b}_fx-back.png`] : [];
+	const extra = mapsOn(e) ? [...(e.albedo ? [`${b}_albedo.png`] : []), ...(e.normal ? [`${b}_n.png`] : []), ...fx] : [];
+	if (e.engine === "godot") return [`${b}.png`, ...extra, `${b}.tres`, ...fx.map((f) => f.replace(/\.png$/, ".tres"))];
 	return [`${b}${EXT[e.fmt]}`, ...(e.fmt === "png" ? [`${b}.json`] : []), ...extra];
 }
 export async function checkExport(d) {
 	const e = d.ex;
 	if (!e || e.done) return;
 	if (!e.dir || !e.name.trim()) return void (e.exists = false);
-	const key = exportFiles(e).join("|");
-	const found = (await Promise.all(exportFiles(e).map((p) => io.exists(p)))).some(Boolean);
-	if (d.ex === e && exportFiles(e).join("|") === key && e.exists !== found) (e.exists = found), renderAll();
+	const v = d.versions.find((x) => x.n === e.ver);
+	const key = exportFiles(e, v).join("|");
+	const found = (await Promise.all(exportFiles(e, v).map((p) => io.exists(p)))).some(Boolean);
+	if (d.ex === e && exportFiles(e, v).join("|") === key && e.exists !== found) (e.exists = found), renderAll();
 }
 export function openExport(d) {
 	closeMenu();
@@ -141,6 +147,7 @@ function exportError(err) {
 	const c = /^export\.colors (\d+) (pix|gif)$/.exec(m);
 	if (c) return c[2] === "gif" ? t("There are more than 255 colors, so the file cannot be written as GIF.") : t("There are more than {n} colors, so the file cannot be written as .pix.", { n: c[1] });
 	if (m === "export.no_frames") return t("No frames match the selected animations and directions.");
+	if (m === "export.no_fx") return t("This version has no layers of its trails and particles. A new version renders them.");
 	if (m === "export.no_maps") return t("This version has no unshaded color sheet or normal map. A new version renders both.");
 	return m;
 }
@@ -152,18 +159,20 @@ export async function runExport(d) {
 	e.busy = true;
 	renderAll();
 	try {
-		const files = exportFiles(e);
+		const files = exportFiles(e, v);
 		const main = files[0];
 		const fname = (p) => p.split("/").pop();
 		// Unshaded color · normal map: cut from the sheets drawn alongside the version, with the same frames
 		const albedo = files.find((f) => f.endsWith("_albedo.png")) ?? null, normal = files.find((f) => f.endsWith("_n.png")) ?? null;
-		const data = files.find((f) => f !== main && /\.(json|tres)$/.test(f)) ?? null;
+		const fx = files.find((f) => f.endsWith("_fx.png")) ?? null, fxBack = files.find((f) => f.endsWith("_fx-back.png")) ?? null;
+		const data = files.find((f) => f !== main && /\.(json|tres)$/.test(f) && !/_fx(-back)?\.tres$/.test(f)) ?? null;
 		const urls = { baked: ASSETS.get(v.src).url };
 		if (v.maps && albedo) urls.albedo = ASSETS.get(`${v.src}:alb`)?.url;
 		if (v.maps && normal) urls.normal = ASSETS.get(`${v.src}:nm`)?.url;
+		if (v.fx && fx) (urls.fx = ASSETS.get(`${v.src}:fx`)?.url), (urls.fx_back = ASSETS.get(`${v.src}:fxb`)?.url);
 		for (const k of Object.keys(urls)) if (!urls[k]) delete urls[k];
 		const kind = e.engine === "godot" ? "godot" : e.fmt;
-		const body = await exportBlob({ meta: sheetOf(v.src), anims: d.anims.length ? e.anims : [], dirs: exportDirs(d).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal }, urls);
+		const body = await exportBlob({ meta: sheetOf(v.src), anims: d.anims.length ? e.anims : [], dirs: exportDirs(d).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal, fx, fx_back: fxBack }, urls);
 		await invoke("export_game", body);
 		e.done = main;
 		say(d, { who: "system", text: t("Exported: {files} (v{ver})", { files: `${main}${files.length > 1 ? ` · ${files.slice(1).map(fname).join(" · ")}` : ""}`, ver: e.ver }) });
@@ -185,11 +194,22 @@ export async function closeDoc(d) {
 		if (!ok) return;
 		stopJob(d);
 	}
-	// Whatever was made is written to the asset's folder before the tab goes
-	if (!pristine(d) && !(await save(d)) && d.dirty) {
-		const ok = await confirmBox(t("{file} could not be saved", { file: fileName(d) }), S.project ? t("Closing the tab loses the changes that were not written.") : t("No project folder is open, so this asset has nowhere to be saved."), t("Close without saving"), true);
-		if (!ok) return;
+	// Changes not yet saved: the user saves them, closes without them, or keeps the tab. Studio edits not yet in the
+	// asset are added first; one that is not valid yet counts as unsaved
+	const studioOk = await flushProjectEdits(d.workId).catch(() => false);
+	// an asset that has something but no folder yet is unsaved too
+	if ((!studioOk || (!d.path && !pristine(d))) && !d.dirty) d.dirty = 1;
+	if (!pristine(d) && (d.dirty || d._saving)) {
+		await d._saving?.catch(() => {});
+		const ask = d.dirty && S.project ? await dialog({ title: t("Unsaved changes in {file}", { file: fileName(d) }), sub: t("Closing without saving loses the changes made since the last save."), buttons: [{ label: t("Don't save"), value: "drop", danger: true, left: true }, { label: t("Cancel"), value: null }, { label: t("Save"), value: "save", primary: true }] }) : d.dirty ? "save" : "drop";
+		if (!ask) return;
+		if (ask === "save" && !(await save(d))) {
+			const ok = await confirmBox(t("{file} could not be saved", { file: fileName(d) }), S.project ? t("Closing the tab loses the changes that were not written.") : t("No project folder is open, so this asset has nowhere to be saved."), t("Close without saving"), true);
+			if (!ok) return;
+		}
 	}
+	// the changes were saved or let go: their backup goes with the tab
+	await dropBackup(d, { off: true });
 	const i = S.docs.indexOf(d);
 	S.docs.splice(i, 1);
 	dropProject(d);

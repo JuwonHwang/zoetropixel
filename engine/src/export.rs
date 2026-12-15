@@ -134,9 +134,18 @@ pub fn write_set(dir: &Path, base: &str, asset: &Asset, ctx: &Ctx, frames: &[Lay
     let res = ctx.style.res as usize;
     let sh = Sheet::new(frames.len(), res, res);
     let (w, h) = (sh.cols * res, sh.rows * res);
-    let rgba = |f: fn(&Layers) -> &Vec<u8>| -> Vec<u8> { sh.pack(&frames.iter().map(|l| f(l).as_slice()).collect::<Vec<_>>(), 4) };
+    let rgba = |f: fn(&Layers) -> &[u8]| -> Vec<u8> { sh.pack(&frames.iter().map(f).collect::<Vec<_>>(), 4) };
     let p = |s: &str| dir.join(format!("{base}{s}.png"));
+    // the color image is the sprite as seen; the maps are the body's, so FX (trails, particles, placed FX) also go to
+    // images of their own, in front of and behind it, for a game that lights the body
     write_png(&p(""), w, h, &rgba(|l| &l.baked), png::ColorType::Rgba, png::BitDepth::Eight, true)?;
+    let fx = frames.iter().any(Layers::has_fx);
+    if fx {
+        let blank = vec![0u8; res * res * 4];
+        let layer = |f: fn(&Layers) -> &[u8]| sh.pack(&frames.iter().map(|l| if l.has_fx() { f(l) } else { blank.as_slice() }).collect::<Vec<_>>(), 4);
+        write_png(&p("_fx"), w, h, &layer(|l| &l.fx_front), png::ColorType::Rgba, png::BitDepth::Eight, true)?;
+        write_png(&p("_fx-back"), w, h, &layer(|l| &l.fx_back), png::ColorType::Rgba, png::BitDepth::Eight, true)?;
+    }
     write_png(&p("_albedo"), w, h, &rgba(|l| &l.albedo), png::ColorType::Rgba, png::BitDepth::Eight, true)?;
     write_png(&p("_normal"), w, h, &rgba(|l| &l.normal), png::ColorType::Rgba, png::BitDepth::Eight, false)?;
     write_png(&p("_normal_geo"), w, h, &rgba(|l| &l.normal_geo), png::ColorType::Rgba, png::BitDepth::Eight, false)?;
@@ -167,7 +176,7 @@ pub fn write_set(dir: &Path, base: &str, asset: &Asset, ctx: &Ctx, frames: &[Lay
         "asset": asset.name,
         "frame": { "w": res, "h": res }, "sheet": { "w": w, "h": h, "cols": sh.cols, "rows": sh.rows },
         "fps": 60,
-        "images": { "baked": format!("{base}.png"), "albedo": format!("{base}_albedo.png"), "normal": format!("{base}_normal.png"), "normal_geo": format!("{base}_normal_geo.png"), "alpha": format!("{base}_alpha.png"), "depth": format!("{base}_depth.png"), "ao": format!("{base}_ao.png"), "emission": format!("{base}_emission.png"), "material": format!("{base}_material.png"), "motion": format!("{base}_motion.png"), "packed": format!("{base}_packed.png"), "ramps": format!("{base}_ramps.png") },
+        "images": { "fx": fx.then(|| format!("{base}_fx.png")), "fx_back": fx.then(|| format!("{base}_fx-back.png")), "baked": format!("{base}.png"), "albedo": format!("{base}_albedo.png"), "normal": format!("{base}_normal.png"), "normal_geo": format!("{base}_normal_geo.png"), "alpha": format!("{base}_alpha.png"), "depth": format!("{base}_depth.png"), "ao": format!("{base}_ao.png"), "emission": format!("{base}_emission.png"), "material": format!("{base}_material.png"), "motion": format!("{base}_motion.png"), "packed": format!("{base}_packed.png"), "ramps": format!("{base}_ramps.png") },
         "frames": (0..frames.len()).map(|i| json!({ "x": (i % sh.cols) * res, "y": (i / sh.cols) * res })).collect::<Vec<_>>(),
         "clips": clips.iter().map(|c| json!({ "name": c.name, "from": c.from, "count": c.count, "loop": c.looped, "durations_ms": c.durations_ms })).collect::<Vec<_>>(),
         "materials": ctx.mats.iter().enumerate().map(|(i, m)| json!({ "id": i, "name": m.name, "kind": KINDS[m.kind as usize], "ramp": m.ramp.iter().map(|c| to_hex(*c)).collect::<Vec<_>>(), "base": m.base, "outline": to_hex(m.outline), "emission": m.emission, "gloss": m.gloss })).collect::<Vec<_>>(),

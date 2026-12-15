@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, RotateCwIcon, SlidersHorizontalIcon, SquareArrowOutUpRightIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
+import { EyeIcon, PaletteIcon, RulerIcon, PlusIcon, CpuIcon, BoxIcon, CheckIcon, ChevronDownIcon, FilmIcon, Grid3x3Icon, ImagesIcon, SlidersHorizontalIcon, SquareArrowOutUpRightIcon, CompassIcon, TriangleAlertIcon, UploadIcon, XIcon, Loader2Icon, type LucideIcon, SparklesIcon, FileTextIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useHost } from "./ctx";
@@ -683,24 +683,23 @@ export const ExportDialog: FC = () => {
 };
 
 
-// ---------- Setting chips above the composer: reopen panels shown so far ----------
-// Palette, view and size can change after creation; affected stages are rebuilt with the rebuild button
-const REDO_FOR: Record<RedoKind, PanelKind[]> = { sprite: ["palette", "view", "size", "setup", "sprite"], cands: ["palette", "setup"] };
+// Palette, view and size can change after creation; the stages they affect are made again with these buttons,
+// shown once under the settings of the request stage (each kind of remake one button, whichever setting changed)
 const RedoRow: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
-	if (!d.created) return null;
+	if (!d.created || !d.redo.length) return null;
 	const busy = !!snap.job;
 	const label: Record<RedoKind, string> = { sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
 	return (
-		<>
+		<div className="flex flex-col gap-2 border-b border-[#2a2c33] p-3">
 			{d.redo.map((r) => (
 				<Primary key={r} onClick={() => host.redo(r)} disabled={busy}>
 					{r === "sprite" ? <FilmIcon className="size-3.5" /> : <ImagesIcon className="size-3.5" />}
 					{label[r]}
 				</Primary>
 			))}
-		</>
+		</div>
 	);
 };
 const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
@@ -712,14 +711,12 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 		return (
 			<>
 				<PaletteField disabled={busy} />
-				<RedoRow />
 			</>
 		);
 	if (kind === "view")
 		return (
 			<>
 				<ViewPresetField disabled={busy} />
-				<RedoRow />
 			</>
 		);
 	if (kind === "size")
@@ -731,7 +728,6 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 				<Field label={t("Frame size")}>
 					<CellField />
 				</Field>
-				<RedoRow />
 			</>
 		);
 	const B = BODY[kind];
@@ -739,9 +735,7 @@ const ReBody: FC<{ kind: PanelKind }> = ({ kind }) => {
 };
 // ---------- Inspector (left column): collapsible panels for the current stage ----------
 // Section header: collapse arrow, icon, name. Collapsed state is remembered by the app
-// redo: if changing this section's settings requires rebuilding a stage, show a rebuild button in the header
-type Redo = { label: string; run: () => void; disabled: boolean };
-const InspSection: FC<{ id: string; title: string; icon: LucideIcon; redo?: Redo | null; closed?: boolean; children: ReactNode }> = ({ id, title, icon: Icon, redo, closed, children }) => {
+const InspSection: FC<{ id: string; title: string; icon: LucideIcon; closed?: boolean; children: ReactNode }> = ({ id, title, icon: Icon, closed, children }) => {
 	const key = `zoetropixel-insp-${id}`;
 	const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (closed ? "0" : "1")) !== "0");
 	const toggle = () => (localStorage.setItem(key, open ? "0" : "1"), setOpen(!open));
@@ -753,12 +747,6 @@ const InspSection: FC<{ id: string; title: string; icon: LucideIcon; redo?: Redo
 					<Icon className="text-muted-foreground size-3.5 shrink-0" />
 					<span className="min-w-0 flex-1 truncate">{title}</span>
 				</button>
-				{redo ? (
-					<button type="button" onClick={redo.run} disabled={redo.disabled} title={redo.label} aria-label={redo.label} className="bg-work-soft text-work-text enabled:hover:bg-work/25 flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-semibold disabled:opacity-40">
-						<RotateCwIcon className="size-3" />
-						{t("Remake")}
-					</button>
-				) : null}
 			</div>
 			{open ? <div className="flex min-w-0 flex-col gap-2.5 px-3 pt-2.5 pb-3.5">{children}</div> : null}
 		</section>
@@ -836,14 +824,8 @@ const InspectorBody: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	const busy = !!snap.job;
-	const redoLabel: Record<RedoKind, string> = { sprite: t("Remake sprites with the changed settings"), cands: t("Draw more candidates with the new palette") };
-	// Stage to rebuild due to this section's settings (earliest first if several)
-	const redoFor = (k: PanelKind): Redo | null => {
-		const r = d.redo.find((x) => REDO_FOR[x].includes(k));
-		return r ? { label: redoLabel[r], run: () => host.redo(r), disabled: busy } : null;
-	};
 	const section = (k: PanelKind) => (
-		<InspSection key={k} id={k} title={t(PANEL[k].name)} icon={PANEL[k].icon} redo={redoFor(k)}>
+		<InspSection key={k} id={k} title={t(PANEL[k].name)} icon={PANEL[k].icon}>
 			<ReBody kind={k} />
 		</InspSection>
 	);
@@ -852,7 +834,7 @@ const InspectorBody: FC = () => {
 	let body: ReactNode;
 	// The right panel shows the settings of the stage: the request (prompt, plan, style, candidates) or the sheet
 	// (sprite settings, motions). The model and animation stages use the studio's own panels
-	if (d.stage === "image") body = [<PromptNode key="prompt" />, ...(["palette", "view", "size"] as PanelKind[]).map(section), ...(d.cands.length || d.generating ? [section("cands")] : [])];
+	if (d.stage === "image") body = [<PromptNode key="prompt" />, ...(["palette", "view", "size"] as PanelKind[]).map(section), <RedoRow key="redo" />, ...(d.cands.length || d.generating ? [section("cands")] : [])];
 	else if (anim) body = <AnimNode a={anim} />;
 	else if (d.has3d)
 		body = (

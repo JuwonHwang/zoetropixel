@@ -10,6 +10,7 @@ use std::collections::HashMap;
 /// Errors the app shows in its own words: "export.colors <limit> <pix|gif>", "export.no_frames", "export.no_maps".
 pub const NO_FRAMES: &str = "export.no_frames";
 pub const NO_MAPS: &str = "export.no_maps";
+pub const NO_FX: &str = "export.no_fx";
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tag {
@@ -285,6 +286,11 @@ struct JsonOut<'a> {
     normal: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     normal_space: Option<&'a str>,
+    /// Trails and particles in front of and behind the body (drawn back, body, front), same frames
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fx: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fx_back: Option<&'a str>,
     frame_width: usize,
     frame_height: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -302,6 +308,10 @@ struct JsonOut<'a> {
 /// count, frames per second, length of one pass and whether it repeats. Angles: 0 = facing the camera, 90 = facing
 /// screen left. `albedo` and `normal` name the unshaded color sheet and the normal map when they are written too.
 pub fn sheet_json(sheet: &Sheet, sel: &Selection, image: &str, albedo: Option<&str>, normal: Option<&str>) -> String {
+    sheet_json_fx(sheet, sel, image, albedo, normal, None)
+}
+/// The same, naming the FX layer sheets (front, back) when they are written too.
+pub fn sheet_json_fx(sheet: &Sheet, sel: &Selection, image: &str, albedo: Option<&str>, normal: Option<&str>, fx: Option<(&str, &str)>) -> String {
     let n = sel.frames.len();
     let (pivot, span) = origin(sheet);
     let known: Vec<(&SelTag, &About)> = sel.tags.iter().filter_map(|t| t.about.as_ref().map(|a| (t, a))).collect();
@@ -341,6 +351,8 @@ pub fn sheet_json(sheet: &Sheet, sel: &Selection, image: &str, albedo: Option<&s
         albedo,
         normal,
         normal_space: normal.map(|_| "x right · y up · z out of screen (OpenGL · Godot convention)"),
+        fx: fx.map(|f| f.0),
+        fx_back: fx.map(|f| f.1),
         frame_width: sheet.meta.w,
         frame_height: sheet.meta.h,
         pivot,
@@ -482,6 +494,12 @@ pub struct Request {
     pub albedo: Option<String>,
     #[serde(default)]
     pub normal: Option<String>,
+    /// The FX layer sheets (front, back), cut with the same frames; for a lit export, whose unshaded color and normal
+    /// map are the body's. A Godot export gets a SpriteFrames resource for each, with the same animations.
+    #[serde(default)]
+    pub fx: Option<String>,
+    #[serde(default)]
+    pub fx_back: Option<String>,
 }
 fn file_name(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)
@@ -489,6 +507,10 @@ fn file_name(p: &str) -> &str {
 /// The files of one export as (path, bytes). `baked` is the version's sheet; `albedo` and `normal` its unshaded color
 /// sheet and normal map, decoded, when the request writes them.
 pub fn export(req: &Request, baked: Vec<u8>, albedo: Option<Vec<u8>>, normal: Option<Vec<u8>>) -> Result<Vec<(String, Vec<u8>)>, String> {
+    export_fx(req, baked, albedo, normal, None)
+}
+/// The same, with the version's FX layer sheets (front, back) decoded, when the request writes them.
+pub fn export_fx(req: &Request, baked: Vec<u8>, albedo: Option<Vec<u8>>, normal: Option<Vec<u8>>, fx: Option<(Vec<u8>, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, String> {
     let sheet = |rgba: Vec<u8>| Sheet { meta: req.meta.clone(), rgba };
     let main = sheet(baked);
     let sel = pick(&req.meta, &req.anims, &req.dirs);
@@ -502,6 +524,17 @@ pub fn export(req: &Request, baked: Vec<u8>, albedo: Option<Vec<u8>>, normal: Op
             out.push((p.clone(), strip_png(&sheet(rgba), &sel)));
         }
     }
+    let (fx_front, fx_back) = match fx {
+        Some((a, b)) => (Some(a), Some(b)),
+        None => (None, None),
+    };
+    for (path, rgba) in [(&req.fx, fx_front), (&req.fx_back, fx_back)] {
+        if let Some(p) = path {
+            let rgba = rgba.ok_or(NO_FX)?;
+            out.push((p.clone(), strip_png(&sheet(rgba), &sel)));
+        }
+    }
+    let fx_names = req.fx.as_deref().zip(req.fx_back.as_deref()).map(|(a, b)| (file_name(a), file_name(b)));
     let data = |ext: &str| req.data.clone().unwrap_or_else(|| format!("{}.{ext}", req.main.rsplit_once('.').map(|x| x.0).unwrap_or(&req.main)));
     match req.kind.as_str() {
         "godot" => {
@@ -512,11 +545,16 @@ pub fn export(req: &Request, baked: Vec<u8>, albedo: Option<Vec<u8>>, normal: Op
                 _ => file_name(&req.main),
             };
             out.push((data("tres"), to_sprite_frames(&main, &sel, image, req.normal.as_deref().map(file_name)).into_bytes()));
+            // the FX layers: one SpriteFrames each, played beside the body's (back below it, front above it)
+            for p in [&req.fx, &req.fx_back].into_iter().flatten() {
+                let stem = p.rsplit_once('.').map(|x| x.0).unwrap_or(p);
+                out.push((format!("{stem}.tres"), to_sprite_frames(&main, &sel, file_name(p), None).into_bytes()));
+            }
         }
         "pix" => out.push((req.main.clone(), to_pix(&main, &sel)?.into_bytes())),
         "png" => {
             out.push((req.main.clone(), strip_png(&main, &sel)));
-            out.push((data("json"), sheet_json(&main, &sel, file_name(&req.main), req.albedo.as_deref().map(file_name), req.normal.as_deref().map(file_name)).into_bytes()));
+            out.push((data("json"), sheet_json_fx(&main, &sel, file_name(&req.main), req.albedo.as_deref().map(file_name), req.normal.as_deref().map(file_name), fx_names).into_bytes()));
         }
         // GIF is for viewing, so 4x
         "gif" => out.push((req.main.clone(), to_gif(&main, &sel, 4)?)),

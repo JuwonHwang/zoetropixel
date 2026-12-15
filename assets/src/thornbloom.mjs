@@ -47,9 +47,6 @@ k.mat("pod", "chitin", "#6a2f7c", { shadow_hue: 280 });
 k.mat("mouth", "skin", "#f27f92", { shadow_hue: 340 });
 k.mat("tooth", "matte", "#f3ead0", { shadow_hue: 300 });
 k.mat("tongue", "liquid", "#c8365f");
-k.mat("lash", "energy", "#d9ff7a", { emission: 1, ramp: ["#5fae2f", "#a6e04a", "#d9ff7a", "#f1ffb8", "#ffffff"], base: 2 });
-k.mat("dust", "matte", "#b79d77");
-k.mat("pollen", "energy", "#ffe27a", { emission: 0.6, ramp: ["#e0a030", "#ffc94a", "#ffe27a", "#fff0b0", "#fff8dc"], base: 2 });
 
 k.group("stem", 0.06);
 k.group("bulb", 0.08);
@@ -176,7 +173,6 @@ k.clip("idle", {
 		{ bone: "vL1", ch: "rot.z", amp: 5, freq: 1, phase: 0.5 }, { bone: "vL2", ch: "rot.x", amp: 7, freq: 1, phase: 0.3 },
 		{ bone: "leafA", ch: "rot.z", amp: 5, freq: 1, phase: 0.6 }, { bone: "leafB", ch: "rot.z", amp: 5, freq: 1, phase: 0.2 }, { bone: "leafC", ch: "rot.x", amp: 5, freq: 2, phase: 0.4 },
 	],
-	bursts: [{ t: 0, bone: "head", pos: [0, 2.24, 0.5], n: 6, dir: [0, 1, 0.3], speed: 0.35, spread: 0.8, gravity: 0.3, life: 1.2, size: 0.06, material: "pollen", seed: 3, span: 3.0, drag: 1 }],
 }, [
 	k.key(0, { head: r(0, 0, 0), ...fold(0) }),
 	k.key(0.7, { head: r(4, 22, 0) }, { ease: "inout" }),
@@ -205,10 +201,6 @@ k.clip("idle", {
 	});
 	k.clip("grow", {
 		duration: 2.7, loop: false, desc: "Sprouts from a bud on the ground: bulb pops, stem uncurls with overshoot, leaves pop out in sequence, vines sprout, the flower opens last and gapes, then settles",
-		bursts: [
-			{ t: 0.4, pos: [0, 0.05, 0], n: 14, dir: [0, 1, 0], speed: 2.2, spread: 0.85, gravity: 7, life: 0.5, size: 0.1, material: "dust", seed: 5, drag: 1 },
-			{ t: 1.9, bone: "head", pos: [0, 2.24, 0.45], n: 14, dir: [0, 0.4, 1], speed: 1.4, spread: 0.9, gravity: 1, life: 0.7, size: 0.07, material: "pollen", seed: 8, drag: 2 },
-		],
 	}, [
 		k.key(0, { bulb: sc(0.2), head: { rot: [30, 0, 0], scale: [0.8, 0.8, 0.8] }, ...jaws(CLOSED) }),
 		k.key(0.12, { bulb: sc(0.3, 0.2, 0.3) }),
@@ -231,23 +223,16 @@ k.clip("idle", {
 	]);
 }
 
-// whip: the vine coils back while the head rears and gapes, lashes forward segment after segment with a trail
-// and smear, snaps at full extension (hit stop, flash), the jaws snap shut in the lunge, then recoil and return
+// whip: the vine coils back while the head rears and gapes, lashes forward segment after segment with a smear,
+// snaps at full extension, the jaws snap shut in the lunge, then recoil and return
 {
-	const TIP = add(CLUB, TIPD, 0.34);
 	const body = (lean, turn, st, open, pf) => ({ bulb: { rot: [lean * 0.4, turn, 0], stretch: st }, stem1: r(lean * 0.5, turn * 0.4, 0), stem2: r(lean * 0.9, 0, 0), stem3: r(lean * 0.8, 0, 0), stem4: r(lean * 0.5, 0, 0), head: r(lean, turn * 0.8, 0), ...jaws(open), ...fold(pf) });
 	const vine = (a, b, c, d, z = 0) => ({ vR1: { rot: [a, 0, z], stretch: 1 }, vR2: { rot: [b, 0, 0], stretch: 1 }, vR3: { rot: [c, 0, 0], stretch: 1 }, vR4: { rot: [d, 0, 0], stretch: 1 } });
 	k.clip("whip", {
-		duration: 1.5, loop: false, desc: "Vine coils back, lashes forward in an arc with a trail, snaps at full extension with a hit stop while the jaws snap shut, recoils and returns",
-		hitstops: [{ t: 0.63, dur: 0.09, shake: 2, flash: 1 }],
+		duration: 1.5, loop: false, desc: "Vine coils back, lashes forward in an arc, snaps at full extension while the jaws snap shut, recoils and returns",
 		smears: [{ bone: "vR1", from: 0.53, to: 0.625, span: 0.03, samples: 3 }],
-		bursts: [
-			// arc of the lash drawn with particles left along the tip's path (the engine trail leaves a ball at its old end)
-			{ t: 0.535, bone: "vR4", pos: TIP, n: 46, dir: [0, 1, 0], speed: 0.15, spread: 1, life: 0.17, size: 0.2, material: "lash", seed: 12, span: 0.095 },
-			{ t: 0.63, bone: "vR4", pos: TIP, n: 12, dir: [0, 0.5, 1], speed: 2.6, spread: 0.75, gravity: 6, life: 0.35, size: 0.1, material: "lash", seed: 2, drag: 1.5 },
-			{ t: 0.63, bone: "vR4", pos: TIP, n: 6, dir: [0, 1, 0.2], speed: 1.6, spread: 0.8, gravity: 5, life: 0.5, size: 0.09, material: "dust", seed: 6 },
-		],
 	}, [
+
 		k.key(0, { ...body(0, 0, 1, 0, 0), ...vine(0, 0, 0, 0) }),
 		k.key(0.38, { ...body(9, -10, 0.94, -22, 20), ...vine(-20, -46, -58, -70, -6) }, { ease: "inout" }),
 		k.key(0.5, { ...body(11, -12, 0.93, -26, 24), ...vine(-23, -50, -62, -74, -7) }, { ease: "linear" }),

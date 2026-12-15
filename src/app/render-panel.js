@@ -19,7 +19,7 @@ export function rerender(d, note = null) {
 }
 export const renderPending = (d) => !!d?.versions.length && redoList(d).includes("sprite");
 // The sheet of a version as the board draws it
-export const shownSheet = (d, v) => ({ src: v.src, meta: sheetOf(v.src), maps: !!v.maps });
+export const shownSheet = (d, v) => ({ src: v.src, meta: sheetOf(v.src), maps: !!v.maps, fx: !!v.fx });
 export const redraw = () => drawers.forEach((x) => x.tick?.());
 
 // ---------- Drawing ----------
@@ -49,6 +49,8 @@ export function paintFrame(cv, sh, idx, scale, gl) {
 	const lit = !!gl && sh.maps;
 	const A = lit ? pixelsOf(`${sh.src}:alb`) : null;
 	const N = lit ? pixelsOf(`${sh.src}:nm`) : null;
+	// trails and particles are not lit: the back layer under the body, the front one over it
+	const F = lit && sh.fx ? pixelsOf(`${sh.src}:fx`) : null, B = lit && sh.fx ? pixelsOf(`${sh.src}:fxb`) : null;
 	if (!(A && N)) {
 		const im = img(sh.src);
 		if (im?.complete) im.naturalWidth && ctx.drawImage(im, p.x, p.y, m.w, m.h, 0, 0, m.w * scale, m.h * scale);
@@ -59,6 +61,11 @@ export function paintFrame(cv, sh, idx, scale, gl) {
 	for (let y = 0; y < m.h; y++)
 		for (let x = 0; x < m.w; x++) {
 			const o = ((p.y + y) * W + p.x + x) * 4, q = (y * m.w + x) * 4;
+			const layer = F?.[o + 3] ? F : !A[o + 3] && B?.[o + 3] ? B : null;
+			if (layer) {
+				out.data.set(layer.subarray(o, o + 4), q);
+				continue;
+			}
 			if (!A[o + 3]) continue;
 			const nx = N[o] / 127.5 - 1, ny = N[o + 1] / 127.5 - 1, nz = N[o + 2] / 127.5 - 1;
 			// To the light: screen y points down, normal y points up

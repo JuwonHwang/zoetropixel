@@ -262,6 +262,7 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .tree-item:hover .tree-del, .tree-del:focus-visible { opacity: 1; }
 .tree-del:hover { color: var(--danger-text); }
 .exp-dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); flex: none; }
+.exp-backup { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }
 .exp-empty { padding: 8px; }
 
 /* ---------- Stage tabs of the open asset ---------- */

@@ -3,20 +3,22 @@
 // the right panel (settings · history) beside it. The model and animation stages are the engine studio's workspaces
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { COMPASS, $, ALT, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, ALT, presetOf, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
-import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset, makeFolder, moveItem, trashFolder, cleanFolderName } from "./files.js";
+import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, restoreUnsaved, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset, makeFolder, moveItem, trashFolder, cleanFolderName } from "./files.js";
+import { backupOf } from "./backup.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
 import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady } from "./flow.js";
-import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
+import { agentPanel, animBase, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
+import { timingOf } from "./timing.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
 import { STAGE_IDS, STAGE_LABEL, jobPart, promptCard, setStage, stageOpen, stageState } from "./nodes.js";
 import { dropVersion } from "./project.js";
 import { t } from "../i18n/i18n.js";
 import { dragItem } from "./dnd.js";
-import { BUILTIN, flushProjectEdits, projectAssetState, setFindings, setRenderable, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
+import { BUILTIN, flushProjectEdits, projectAssetState, setFindings, setSheetInfo, setRenderable, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
 export function renderAll() {
@@ -234,16 +236,31 @@ export function thumbCanvas(src, size = 64) {
 export const quitScreen = () => null; // quitting closes the window
 
 // ---------- Stages of the open asset ----------
-// Model and animation are the studio's workspaces on the asset's engine model
+// Model and animation are the studio's workspaces on the asset's engine model. The model stage is one workspace:
+// structure, the sprite's look, the key light and materials are all set from its panels
 export const isStudioStage = (d) => d.stage === "model" || d.stage === "motion";
-const STUDIO_WS = { model: ["model", "style", "light"], motion: ["anim"] };
+const STUDIO_WS = { model: ["model"], motion: ["anim"] };
 // Is the studio showing this asset's model now?
 export const studioOn = (d) => !!d && S.active === d.id && isStudioStage(d) && !!d.voxel && projectAssetState()?.id === d.workId;
+// The sheet's settings as the studio shows them. timing: every chosen or made motion with its own fps (null: it
+// follows the fps for all motions or its clip), the fps it gets and its frame count. sheet: size, view angle, palette
+const VIEW_NAME = { side: "Side view", quarter: "Quarter view", top: "Top-down", custom: "Custom" };
+function sheetInfo(d) {
+	const f = { fps: d.frames?.fps ?? null, per: d.frames?.per ?? {} }, base = animBase(d);
+	const ids = [...new Set([...d.anims, ...Object.keys(base)])];
+	return {
+		timing: { all: f.fps, busy: !!d.job, rows: ids.map((a) => ({ id: a, own: f.per[a]?.fps ?? null, ...timingOf(f, base, a) })) },
+		sheet: { height: d.height, elev: d.elev, view: `${t(VIEW_NAME[presetOf(d).k])} ${d.elev}°`, palette: [...(d.palette?.colors ?? [])], paletteName: d.palette ? t(d.palette.name) : null },
+		// the project's FX assets, which clips place; `modified` makes a saved change to one draw again
+		project: { dir: S.project?.dir ?? null, fx: (S.project?.assets ?? []).filter((a) => a.card?.kind === "fx" && a.rel !== d.rel).map((a) => ({ rel: a.rel, name: a.name, clips: a.card.clips ?? {}, modified: a.modified })) },
+	};
+}
 // S.studio follows what is shown: the studio's keys, menus, title bar and status line are on while it is
 export function syncStudio() {
 	const d = doc();
 	const on = studioOn(d);
 	if (on) setStageWorkspaces(STUDIO_WS[d.stage]), setRenderable(renderReady(d)), setFindings(d.eng?.has_asset ? { model: d.eng.model, clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { report: c.report ?? [], reported: !!c.reported, current: c.current !== false }])) } : null);
+	if (on) setSheetInfo(sheetInfo(d), chatHost.setTiming, (s) => setStage(d, s));
 	if (S.studio && !on) flushProjectEdits().catch(() => {});
 	S.studio = on;
 }
@@ -296,7 +313,7 @@ export function stageBar(d) {
 		h("span", { className: "grow" }),
 		S.studio && studioOn(d) ? [titleContent(), h("span", { className: "stage-sep", "aria-hidden": "true" })] : null,
 		h("button", { type: "button", className: "ghost", onclick: () => openExport(d), disabled: !d.versions.length, title: `${t("Export")} (${MOD}E)` }, icon("export", 15), t("Export")),
-		h("span", { className: "muted small save-state", title: d.path ?? "" }, d._saving || d.dirty ? t("Saving…") : d.path ? t("Saved") : t("Not saved yet")),
+		h("span", { className: "muted small save-state", title: d.path ?? "" }, d._saving ? t("Saving…") : d.dirty ? t("Unsaved changes") : d.path ? t("Saved") : t("Not saved yet")),
 	);
 }
 
@@ -476,6 +493,7 @@ export async function askNewAsset(into = "") {
 		{ "aria-label": t("Start from") },
 		h("option", { value: "" }, t("A request to the agent")),
 		h("option", { value: "blank" }, t("A blank model (by hand)")),
+		h("option", { value: "fx" }, t("A blank FX (by hand)")),
 		...BUILTIN.map((b) => h("option", { value: b.id }, t("Example: {name}", { name: b.doc.name }))),
 	);
 	const row = (label, el) => h("label", { className: "na-row" }, h("span", {}, label), el);
@@ -487,10 +505,19 @@ export async function askNewAsset(into = "") {
 	});
 	if (!ok) return;
 	const clean = (s) => s.replace(/\\/g, "/").split("/").map((p) => p.trim()).filter((p) => p && p !== "." && p !== "..").join("/");
-	const model = from.value === "blank" ? BLANK_MODEL(name.value.trim() || "asset") : (BUILTIN.find((b) => b.id === from.value)?.doc ?? null);
+	const model = from.value === "blank" ? BLANK_MODEL(name.value.trim() || "asset") : from.value === "fx" ? BLANK_FX(name.value.trim() || "fx") : (BUILTIN.find((b) => b.id === from.value)?.doc ?? null);
 	await newDoc({ name: name.value.trim(), dir: clean(dir.value), model });
 }
 export const BLANK_MODEL = (name) => ({ name, desc: "", view: { size: 2, pivot: [0.5, 0.9] }, bones: [{ name: "root", pos: [0, 0.5, 0] }], materials: { base: { kind: "matte", color: "#8aa0c8" } }, groups: { body: { blend: 0.05 } }, shapes: [{ name: "body", bone: "root", group: "body", material: "base", prim: { type: "sphere", r: 0.5 }, pos: [0, 0.5, 0] }], springs: [], ik: [], clips: {} });
+// An FX asset that model clips place (engine kind "fx"): a flash on one bone at the origin, pointing along +z, with
+// sparks, playing once
+export const BLANK_FX = (name) => ({
+	name, kind: "fx", desc: "", view: { size: 1, pivot: [0.5, 0.5] }, bones: [{ name: "root", pos: [0, 0, 0] }],
+	materials: { flash: { kind: "energy", color: "#ffcf5a", emission: 1 } }, groups: { flash: { blend: 0.04 } },
+	shapes: [{ name: "flash", bone: "root", group: "flash", material: "flash", prim: { type: "cone", h: 0.4, r1: 0.16, r2: 0, round: 0 }, pos: [0, 0, 0.2], rot: [90, 0, 0] }],
+	springs: [], ik: [],
+	clips: { play: { duration: 0.3, loop: false, keys: [{ t: 0, pose: { root: { scale: [0.4, 0.4, 0.4] } } }, { t: 0.04, ease: "out", pose: { root: { scale: [1, 1, 1.4] } } }, { t: 0.25, pose: { root: { scale: [0.01, 0.01, 0.01] } } }], bursts: [{ t: 0, bone: "root", pos: [0, 0, 0.1], n: 12, dir: [0, 0, 1], speed: 3, spread: 0.5, gravity: 0, drag: 8, life: 0.25, size: 0.1, material: "flash", seed: 1 }] } },
+});
 
 // Zoom and pan are kept per stage: an image candidate is about 1000 source px wide and a sprite about 40,
 // so one zoom value does not suit both. zoom 0 = fit to the board
@@ -836,7 +863,7 @@ export function explorer() {
 		return h(
 			"li",
 			{ className: "tree-item", "data-drop-dir": x.rel.includes("/") ? x.rel.slice(0, x.rel.lastIndexOf("/")) : "", ...dragItem(x.rel, x.name) },
-			treeRow({ name: x.name, title: [x.rel, x.card?.brief].filter(Boolean).join("\n"), depth, doc: d, model: x.card?.model, versions: x.card?.versions, onclick: () => openAsset(x.rel) }),
+			treeRow({ name: x.name, title: [x.rel, x.card?.brief].filter(Boolean).join("\n"), depth, doc: d, model: x.card?.model, versions: x.card?.versions, backup: !d && !!backupOf(x.rel), onclick: () => openAsset(x.rel) }),
 			h("button", { type: "button", className: "icon tree-del", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: x.rel }), onclick: () => trashAsset(x.rel) }, icon("trash", 12)),
 		);
 	};
@@ -858,6 +885,8 @@ export function explorer() {
 			{ className: "tree", id: "left-body", role: "tree", "data-drop-dir": "" },
 			h("li", { className: "tree-item" }, h("button", { type: "button", className: `tree-row${S.active == null ? " on" : ""}`, "aria-current": S.active == null ? "page" : null, onclick: showOverview }, icon("grid", 13), h("span", { className: "tree-name" }, t("Overview")), h("span", { className: "count" }, String(S.project?.assets.length ?? 0)))),
 			...fresh.map((d) => h("li", { className: "tree-item" }, treeRow({ name: fileName(d), title: t("Not saved yet"), depth: 0, doc: d, onclick: () => activate(d.id) }))),
+			// assets never saved that a backup holds (the app ended before they were saved)
+			...(S.backups ?? []).filter((b) => !b.meta.rel && (!q || (b.meta.name ?? "").toLowerCase().includes(q))).map((b) => h("li", { className: "tree-item" }, treeRow({ name: b.meta.name, title: t("Not saved yet"), depth: 0, backup: true, onclick: () => restoreUnsaved(b) }))),
 			...order.flatMap((dir) => {
 				const list = dirs.get(dir);
 				if (!dir) return list.map((x) => row(x, 0));
@@ -875,9 +904,9 @@ export function explorer() {
 		),
 	);
 }
-function treeRow({ name, title, depth, doc: d, model, versions, onclick }) {
+function treeRow({ name, title, depth, doc: d, model, versions, backup = false, onclick }) {
 	const active = !!d && d.id === S.active;
-	const mark = d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : d?.dirty ? h("i", { className: "exp-dirty", title: t("Saving…") }) : null;
+	const mark = d?.job ? h("i", { className: "tab-busy", title: t("Agent working") }) : d?.dirty ? h("i", { className: "exp-dirty", title: t("Unsaved changes") }) : backup ? h("i", { className: "exp-backup", title: t("Backup of unsaved changes") }) : null;
 	const kind = (d ? d.versions.length : versions) ? "film" : (d ? d.voxel : model) ? "box" : "file";
 	return h("button", { type: "button", className: `tree-row${active ? " on" : ""}${d ? " open" : ""}`, style: `padding-left:${8 + depth * 14}px`, title, "aria-current": active ? "true" : null, onclick }, icon(kind, 13), h("span", { className: "tree-name" }, name), mark);
 }

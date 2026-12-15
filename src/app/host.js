@@ -11,7 +11,7 @@ import { renderAll, toggleTool } from "./view.js";
 import { nodeName, selectNode, setStage, validNode } from "./nodes.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
 import { t } from "../i18n/i18n.js";
-import { MAX_FRAMES, timingOf } from "./timing.js";
+import { MAX_FRAMES, timingOf, withAllFps } from "./timing.js";
 import { ENGINE_FPS, deriveModel } from "./project.js";
 import { openProjectAsset } from "./studio.js";
 import { save } from "./main.js";
@@ -32,7 +32,7 @@ export let chatSnap = null;
 // Anim pipeline: per stage, whether it differs from the current version · anims missing from the model (the agent must make them)
 const PIPE_NAME = { anim: "Animation", frames: "Frames", view: "View angle", dirs: "Directions", cell: "Frame size" };
 // What each animation in the model was made with (before frame overrides)
-const animBase = (d) => Object.fromEntries(Object.entries(d.model?.anims ?? {}).map(([k, a]) => [k, a.base ?? { frames: a.frames.length, fps: a.fps }]));
+export const animBase = (d) => Object.fromEntries(Object.entries(d.model?.anims ?? {}).map(([k, a]) => [k, a.base ?? { frames: a.frames.length, fps: a.fps }]));
 function pipeState(d) {
 	const spec = specOf(d) ?? {};
 	const has = d.versions.length > 0;
@@ -162,8 +162,14 @@ export const chatHost = {
 			if (Object.keys(o).length) f.per[anim] = o;
 			else delete f.per[anim];
 		};
-		if (anim == null) f.fps = ok ? fpsVal(v) : null;
-		else if (key === "frames") {
+		if (anim == null) {
+			// For every motion: the fps each motion had (from the plan or set by hand) gives way
+			const all = withAllFps(f, ok ? fpsVal(v) : null);
+			f.fps = all?.fps ?? null;
+			f.per = all?.per ?? {};
+			const timing = Object.fromEntries(Object.entries(d.src?.timing ?? {}).map(([a, m]) => [a, (({ fps: _, ...rest }) => rest)(m)]));
+			d.src = { ...d.src, timing };
+		} else if (key === "frames") {
 			// Frame count is stored as loop time at the current fps; with no fps yet, the default fps is set as well
 			const cur = timingOf(f, animBase(d), anim);
 			if (!ok) put("sec", null);
@@ -399,7 +405,7 @@ export function docVM(d) {
 		exMaps = !!ev.maps;
 		const nd = exportDirs(d).length;
 		const frames = e.anims.length ? e.anims.reduce((s, a) => s + animLen(ev.src, a) * nd, 0) : nd;
-		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }).map((f) => f.split("/").pop());
+		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }, ev).map((f) => f.split("/").pop());
 		summary = `${files.join(" + ")} · ${sheetOf(ev.src).w}×${sheetOf(ev.src).h} · ${t("{n} frames", { n: frames })}`;
 	}
 	const node = validNode(d);

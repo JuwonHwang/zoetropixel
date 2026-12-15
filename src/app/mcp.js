@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
 import { activate, newDoc, openAsset, openProjectFolder, saveDoc, showOverview, curVer, hasSnapshot, touch } from "./files.js";
 import { effAgent, effEngine, AGENT_LABEL, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
-import { BLANK_MODEL, renderAll, addMark, layoutStage } from "./view.js";
+import { BLANK_MODEL, BLANK_FX, renderAll, addMark, layoutStage } from "./view.js";
 import { chatHost } from "./host.js";
 import { openExport, runExport as runBoardExport } from "./main.js";
 import { restore } from "./view.js";
@@ -358,9 +358,10 @@ async function docs(a) {
 	}
 	if (!S.project) throw err('no project folder is open. Use op="project" with path first');
 	if (op === "new") {
-		// name and dir make the folder at once; from: "blank" (a blank model) or an example's name start from a model
+		// name and dir make the folder at once; from: "blank" (a blank model), "fx" (a blank FX asset) or an example's name start from a model
 		let model = null;
 		if (a.from === "blank") model = { ...BLANK_MODEL(a.name || "asset") };
+		else if (a.from === "fx") model = BLANK_FX(a.name || "fx");
 		else if (a.from) {
 			model = BUILTIN.find((b) => b.doc.name === a.from)?.doc;
 			if (!model) throw err(`no example named ${a.from}. Examples: ${BUILTIN.map((b) => b.doc.name).join(", ")}`);
@@ -453,7 +454,7 @@ const TOOLS = [
 	{ name: "mark", description: "Mark a spot to fix (sent with the next say). on=candidate (n, x, y: 0-100 %) · on=sprite (anim, dir: s/sw/w/nw/n/ne/e/se, frame: from 1, x, y: px within the frame). note is a short memo.", inputSchema: { type: "object", properties: { on: { type: "string", enum: ["candidate", "sprite"] }, n: { type: "number" }, x: { type: "number" }, y: { type: "number" }, anim: { type: "string" }, dir: { type: "string" }, frame: { type: "number" }, note: { type: "string" } }, required: ["on"] } },
 	{ name: "see", description: "View images. what=candidates (candidate images) · concept (reference image) · model (the rest pose of the 3D model at the given angles, drawn by the engine) · sprite (the whole current version sheet, or only those frames enlarged when anim or dir is given).", inputSchema: { type: "object", properties: { what: { type: "string", enum: ["candidates", "concept", "model", "sprite"] }, angles: { type: "array", items: { type: "number" } }, elev: { type: "number" }, anim: { type: "string" }, dir: { type: "string", description: "s · sw · w · nw · n · ne · e · se" } }, required: ["what"] } },
 	{ name: "wait", description: "Wait until the app agent's job finishes (up to 300 seconds). When done, returns new messages and the next available actions. If not done, call again.", inputSchema: { type: "object", properties: { timeout_s: { type: "number" } } } },
-	{ name: "docs", description: "Project and assets: op=list (the project folder, its assets, the open tabs) · project (path: open a folder as the project) · new (new asset. name and dir (a folder of the project) make its folder at once; from: \"blank\" or an example's name starts from that model instead of a request; with brief and no from, sends the description right away) · open (path: asset folder relative to the project) · switch (id) · overview (show the project overview) · save (write the asset now; assets are also written automatically).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "project", "new", "open", "switch", "overview", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" }, name: { type: "string" }, dir: { type: "string" }, from: { type: "string" } }, required: ["op"] } },
+	{ name: "docs", description: "Project and assets: op=list (the project folder, its assets, the open tabs) · project (path: open a folder as the project) · new (new asset. name and dir (a folder of the project) make its folder at once; from: \"blank\" (a model), \"fx\" (an FX asset) or an example's name starts from that model instead of a request; with brief and no from, sends the description right away) · open (path: asset folder relative to the project) · switch (id) · overview (show the project overview) · save (write the asset to its folder; changes are written only when saved, and a backup of unsaved changes is kept meanwhile).", inputSchema: { type: "object", properties: { op: { type: "string", enum: ["list", "project", "new", "open", "switch", "overview", "save"] }, path: { type: "string" }, id: { type: "number" }, brief: { type: "string" }, name: { type: "string" }, dir: { type: "string" }, from: { type: "string" } }, required: ["op"] } },
 	{ name: "stop", description: "Stop the app agent's running job.", inputSchema: { type: "object", properties: {} } },
 	{ name: "dialog", description: "The app's open dialog (for example a confirmation). Without button: its title, text and button labels. With button: press that button (same as the user clicking it).", inputSchema: { type: "object", properties: { button: { type: "string", description: "label of the button to press, as listed" } } } },
 	{ name: "window", description: "Screenshot of the app window as the user sees it now (macOS), with the window size and the position and size of the main layout regions in CSS pixels. For checking the layout. stage · side switch the view first (like clicking that stage or right tab).", inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["image", "model", "motion", "sheet"], description: "image = the request stage, motion = the animation stage (the studio)" }, node: { type: "string", description: "what requests go to: prompt · style · cands · model · anim:<id> · anims · sheet (switches to its stage)" }, side: { type: "string", enum: ["settings", "history"] } } } },

@@ -49,9 +49,6 @@ k.mat("gold", "metal", "#dba640", { shadow_hue: 20 });
 k.mat("blade", "metal", "#d6dfec", { contrast: 0.9 });
 k.mat("grip", "matte", "#5b2b34");
 k.mat("eye", "flat", "#1a1423");
-k.mat("slash", "energy", "#aeeaff", { emission: 1 });
-k.mat("spark", "energy", "#ffd27a", { emission: 1 });
-k.mat("dust", "matte", "#b3a892");
 
 k.group("cloth", 0.05);
 k.group("pants", 0.04);
@@ -188,40 +185,7 @@ function sampler(keys, dur, loop) {
 //   sw [th, ph, roll]: blade pitch (0 forward, 90 up), yaw toward +x, roll (180 = edge up when pointing forward)
 //   two [w]: left hand on the grip; fL, fR [x, sole height, z, pitch (toe down), yaw]
 //   "r:<bone>" [rx, ry, rz]: rotation of any other bone
-// Sword grip and orientation for one sampled pose
-function swordAt(c) {
-	const h = c.hips ?? [0, 0, 0, 0, 0, 0];
-	const Mh = about(J.hips, euler(h), [h[3], h[4], h[5]]);
-	const Mc = amul(amul(Mh, about(J.spine, euler(c.spine ?? [0, 0, 0]))), about(J.chest, euler(c.chest ?? [0, 0, 0])));
-	const grip = add(aapp(Mc, J.shR), mulS(dir(c.aR[1], c.aR[2]), Math.min(c.aR[0], ARM * 0.985)));
-	return { grip, W: euler([-c.sw[0], c.sw[1], c.sw[2]]) };
-}
-// Slash arcs: the engine trail leaves a disc at its oldest end, so each strike gets its own crescent, a tapered
-// tube along the path of the outer blade between the frames `from` and `to`. It is modeled far below the frame
-// on a free bone and moved into place for the contact frame (thick) and the frames after it (thin).
-const FX_OFF = -40;
-let fxCount = 0;
-function slashArc(fn, from, to, R, fade) {
-	const at = (t, s) => { const q = swordAt(fn(t)); return add(q.grip, app(q.W, [0, 0, s])); };
-	const make = (s, R, tail) => {
-		const N = 96, pts = [], acc = [0];
-		for (let i = 0; i <= N; i++) pts.push(at(mix(from, to, i / N) / 60, s));
-		for (let i = 1; i <= N; i++) acc.push(acc[i - 1] + len(sub(pts[i], pts[i - 1])));
-		const pick = (u) => { const d = mix(tail, 1, u) * acc[N]; let i = 1; while (i < N && acc[i] < d) i++; const w = (d - acc[i - 1]) / Math.max(1e-9, acc[i] - acc[i - 1]); return pts[i - 1].map((x, c) => mix(x, pts[i][c], w)); };
-		const [p0, p1, p2, p3, p4] = [0, 0.25, 0.5, 0.75, 1].map(pick);
-		const ctrl = (a, m, b) => a.map((_, c) => 2 * m[c] - (a[c] + b[c]) / 2);
-		const bone = `fx${fxCount++}`;
-		k.bone(bone, [0, FX_OFF, 0]);
-		const off = (q) => rnd([q[0], q[1] + FX_OFF, q[2]]);
-		k.shape(bone, "slash", k.bez(off(p0), off(ctrl(p0, p1, p2)), off(p2), 0.006, R * 0.42), { group: bone });
-		k.shape(bone, "slash", k.bez(off(p2), off(ctrl(p2, p3, p4)), off(p4), R * 0.42, R), { group: bone });
-		return bone;
-	};
-	return { thick: make(TIP - 0.24, R, 0), thin: make(TIP - 0.1, R * 0.4, 0.3), to, fade };
-}
 function bake(name, o, fn) {
-	const fx = o.fx ?? [];
-	delete o.fx;
 	const n = Math.round(o.duration * 60);
 	const keys = [];
 	let prev = null;
@@ -270,10 +234,6 @@ function bake(name, o, fn) {
 			ik[`leg${s}`] = { pos: rnd(ank), w: 1 };
 		}
 		for (const [ch, v] of Object.entries(c)) if (ch.startsWith("r:")) pose[ch.slice(2)] = { rot: rnd(v) };
-		for (const a of fx) {
-			pose[a.thick] = { pos: [0, f === a.to ? -FX_OFF : 0, 0] };
-			pose[a.thin] = { pos: [0, f > a.to && f <= a.to + a.fade ? -FX_OFF : 0, 0] };
-		}
 		keys.push(k.key(Math.round(t * 1e5) / 1e5, pose, { ease: "linear", ik }));
 	}
 	if (process.env.ZPX_WARN) console.error(`${name}: arm over ${warn.arm.toFixed(3)}, leg over ${warn.leg.toFixed(3)}, lowest tip ${warn.tipY.toFixed(2)} at ${warn.tipT.toFixed(2)}, tip reach ${warn.ext[0].toFixed(2)}, tip top ${warn.ext[1].toFixed(2)} at ${warn.topT.toFixed(2)}`);
@@ -333,7 +293,7 @@ const P = (base, over) => ({ ...base, ...over });
 }
 
 // attack: rising cut, descending cut, leaping two-handed slam. Times are frames at 60 fps.
-// Each strike takes two frames; the slash arc appears on the contact frame and stays through the hit stop.
+// Each strike takes two frames.
 {
 	const F = (n) => n / 60;
 	const FT = [0.13, 0, 0.32, 0, -5], BK = [-0.15, 0, -0.36, 0, -22];
@@ -373,16 +333,9 @@ const P = (base, over) => ({ ...base, ...over });
 		{ t: F(97), ease: "inout", fL: [0.13, 0.08, 0.38, -5, -5], fR: BK, sw: [10, -4, 0] },
 		{ t: F(108), ease: "inout", ...GUARD },
 	];
-	const H1 = 4, H2 = 5, H3 = 8; // hit stop lengths in frames
 	const fn = sampler(keys, F(108), false);
-	bake("attack", { duration: F(108), loop: false, fx: [slashArc(fn, 15, 17, 0.2, 2), slashArc(fn, 33, 35, 0.2, 2), slashArc(fn, 66, 68, 0.24, 3)], desc: "Three hits: rising cut, descending cut, leaping two-handed slam",
-		hitstops: [{ t: F(17), dur: F(H1), shake: 1, flash: 0 }, { t: F(35), dur: F(H2), shake: 1, flash: 0 }, { t: F(68), dur: F(H3), shake: 2, flash: 1 }],
-		bursts: [
-			{ t: F(17), bone: "sword", pos: S(1.0), n: 6, dir: [0, 0.6, 1], speed: 2.4, spread: 0.6, gravity: 8, life: 0.22, size: 0.13, material: "spark", seed: 5 },
-			{ t: F(35 + H1), bone: "sword", pos: S(1.1), n: 6, dir: [0, 0.3, 1], speed: 2.2, spread: 0.7, gravity: 8, life: 0.22, size: 0.13, material: "spark", seed: 9 },
-			{ t: F(68 + H1 + H2), bone: "sword", pos: S(1.25), n: 12, dir: [0, 1, 0.1], speed: 3.0, spread: 0.8, gravity: 9, life: 0.36, size: 0.14, material: "spark", seed: 3 },
-			{ t: F(68 + H1 + H2), bone: "sword", pos: S(1.05), n: 14, dir: [0, 0.6, -0.5], speed: 1.6, spread: 0.8, gravity: 1, life: 0.5, size: 0.24, material: "dust", seed: 11, drag: 4 },
-		] }, fn);
+	bake("attack", { duration: F(108), loop: false, desc: "Three hits: rising cut, descending cut, leaping two-handed slam" }, fn);
+
 }
 
 export default k.asset;

@@ -12,7 +12,6 @@ k.mat("bone", "matte", "#efe3c2", { shadow_hue: 30 });
 k.mat("dark", "matte", "#22202e");
 k.mat("mouth", "flat", "#7a1f2e");
 k.mat("eye", "flat", "#ffb52e", { emission: 1 });
-k.mat("dust", "matte", "#a89f94");
 
 k.group("flesh", 0.11);
 k.group("mane", 0.08);
@@ -249,9 +248,7 @@ const air = (u) => {
 };
 const crouch = { y: -0.3, z: -0.22, pitch: 9, flex: 0.55, neck: -22, head: 8, ears: -30, tail: [-12, -8, 12, 20] };
 const AIR0 = 0.56, AIRT = 0.46, TD = AIR0 + AIRT;
-k.clip("leap", { duration: 1.6, loop: false, desc: "Pounce in place: crouch, launch, the poses of the arc, landing squash, recovery",
-	bursts: [{ t: 0.55, pos: [0, 0.05, -0.95], n: 7, dir: [0, 1, -1], speed: 1.6, spread: 0.35, gravity: 3, life: 0.3, size: 0.12, material: "dust", seed: 5 },
-		{ t: TD + 0.02, pos: [0, 0.05, 0.6 + LEAP], n: 9, dir: [0, 1, 0.5], speed: 1.7, spread: 0.4, gravity: 3, life: 0.3, size: 0.13, material: "dust", seed: 9 }] }, [
+k.clip("leap", { duration: 1.6, loop: false, desc: "Pounce in place: crouch, launch, the poses of the arc, landing squash, recovery" }, [
 	K(0, idleBase),
 	K(0.3, crouch, "out"),
 	K(0.44, { ...crouch, y: -0.38, z: -0.3, pitch: 12, flex: 0.75, neck: -28, tail: [-18, -10, 16, 26] }, "inout"),
@@ -264,11 +261,11 @@ k.clip("leap", { duration: 1.6, loop: false, desc: "Pounce in place: crouch, lau
 	K(1.6, { ...idleBase, z: LEAP, feet: land }, "inout"),
 ]);
 
-// bite: coil back, lunge with the jaw open, snap (hit stop), tear, settle
+// bite: coil back, lunge with the jaw open, snap, tear, settle
 const coil = { y: -0.2, z: -0.34, pitch: -10, flex: 0.65, neck: -34, head: 26, ears: -30, tail: [14, 10, 0, 0] };
 const SNAP = 0.46;
-k.clip("bite", { duration: 1.05, loop: false, desc: "Lunging bite: coil back, lunge with open jaws, snap, tear, settle. Feet stay planted",
-	hitstops: [{ t: SNAP, dur: 0.1, shake: 2, flash: 1 }] }, [
+k.clip("bite", { duration: 1.05, loop: false, desc: "Lunging bite: coil back, lunge with open jaws, snap, tear, settle. Feet stay planted" }, [
+
 	K(0, idleBase),
 	K(0.22, coil, "out"),
 	K(0.31, { ...coil, y: -0.24, z: -0.38, neck: -38, head: 14, jaw: 30 }, "inout"),

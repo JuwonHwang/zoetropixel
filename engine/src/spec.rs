@@ -26,6 +26,12 @@ fn o3() -> [f32; 3] {
 pub struct Asset {
     #[serde(default)]
     pub name: String,
+    /// "fx": an effect (muzzle flash, dust, slash) that model clips place on their bones (Clip::fx); empty: a model.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// Set by fx::assemble: shapes from this index on belong to placed FX assets. Not part of the document.
+    #[serde(skip)]
+    pub fx_from: Option<usize>,
     #[serde(default)]
     pub desc: String,
     /// Frame: world units spanned by the square sprite frame, and the model-space point at the pivot.
@@ -337,19 +343,6 @@ pub struct Osc {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct HitStop {
-    /// Pose time at which the pose freezes.
-    pub t: f32,
-    pub dur: f32,
-    /// Shake of the whole sprite in pixels during the stop.
-    #[serde(default)]
-    pub shake: f32,
-    /// Raise every ramp index by this many steps on the first frames of the stop (hit flash).
-    #[serde(default)]
-    pub flash: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Smear {
     pub bone: String,
     pub from: f32,
@@ -433,7 +426,7 @@ fn burst_size() -> f32 {
 pub struct Clip {
     #[serde(default)]
     pub desc: String,
-    /// Pose-time length in seconds (hit stops add real time on top).
+    /// Length in seconds.
     pub duration: f32,
     #[serde(default = "t", rename = "loop")]
     pub looped: bool,
@@ -444,13 +437,40 @@ pub struct Clip {
     #[serde(default)]
     pub on: u32,
     #[serde(default)]
-    pub hitstops: Vec<HitStop>,
-    #[serde(default)]
     pub smears: Vec<Smear>,
     #[serde(default)]
     pub trails: Vec<Trail>,
     #[serde(default)]
     pub bursts: Vec<Burst>,
+    /// FX assets placed on the model during the clip (drawn into the FX layers, see render::Pass).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fx: Vec<FxUse>,
+}
+
+/// An FX asset placed in a clip: from time `t` (seconds of the clip, like Burst::t) the FX asset's clip plays once,
+/// at `pos` / `rot` / `scale` in the space of `bone` (none: model space). Its shapes follow the bone; its particles
+/// leave from where the bone is when they are emitted and then move on their own.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FxUse {
+    /// The FX asset: its path in the project (the engine is given the FX documents by that name).
+    #[serde(rename = "use")]
+    pub asset: String,
+    /// Clip of the FX asset; none = its first clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bone: Option<String>,
+    #[serde(default = "z3")]
+    pub pos: [f32; 3],
+    /// Degrees about x, y, z (the same order as Shape::rot).
+    #[serde(default = "z3")]
+    pub rot: [f32; 3],
+    #[serde(default = "one")]
+    pub scale: f32,
+    pub t: f32,
+    /// Added to the seeds of the FX asset's particles, so two uses of one FX differ.
+    #[serde(default)]
+    pub seed: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -599,10 +619,10 @@ pub fn studio_fields() -> serde_json::Value {
         "spring": of::<Spring>(json!({ "bone": "b" })),
         "clip": clip,
         "osc": of::<Osc>(json!({ "bone": "b", "ch": "c", "amp": 1 })),
-        "hitstops": of::<HitStop>(json!({ "t": 0, "dur": 0 })),
         "smears": of::<Smear>(json!({ "bone": "b", "from": 0, "to": 0 })),
         "trails": of::<Trail>(json!({ "bone": "b", "a": v3, "b": v3, "from": 0, "to": 0, "material": "m" })),
         "bursts": of::<Burst>(json!({ "t": 0, "n": 1, "material": "m" })),
+        "fx": of::<FxUse>(json!({ "use": "u", "t": 0 })),
         "ikkey": of::<IkKey>(json!({ "pos": v3 })),
     }));
     json!({ "kinds": crate::render::KINDS, "defaults": defaults })

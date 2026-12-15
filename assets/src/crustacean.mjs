@@ -47,10 +47,6 @@ k.mat("blade", "metal", "#cfe0dc", { contrast: 0.9, shadow_hue: 220 });
 k.mat("eye", "energy", "#ffd640", { emission: 0.6 });
 k.mat("pupil", "flat", "#1a1423");
 k.mat("mouth", "matte", "#3a1d2c");
-k.mat("slash", "energy", "#fff1c4", { emission: 1 });
-k.mat("spark", "energy", "#ffd27a", { emission: 1 });
-k.mat("dust", "matte", "#b9ac92");
-k.mat("rock", "stone", "#6d6672");
 
 k.group("body", 0.05);
 k.group("claw", 0.05);
@@ -178,33 +174,8 @@ function solve(c) {
 	const wrist = add(aapp(Mb, SR), mulS([-d[0], d[1], d[2]], Math.min(c.cl[0], ARMR * 0.985)));
 	return { Mb, grip, W: bladeM(c.bw), wrist };
 }
-// Slash arc: a tapered tube along the path of the outer blade between two frames, modeled far below the frame on
-// a free bone and moved into place for the contact frame (thick) and the frames after it (thin). The engine
-// trail is not used because it leaves a disc at its oldest end.
-const FX_OFF = -40;
-let fxCount = 0;
-function slashArc(fn, from, to, R, fade) {
-	const at = (t, s) => { const q = solve(fn(t)); return add(q.grip, app(q.W, [s, 0, 0])); };
-	const make = (s, R, tail) => {
-		const N = 96, pts = [], acc = [0];
-		for (let i = 0; i <= N; i++) pts.push(at(mix(from, to, i / N) / 60, s));
-		for (let i = 1; i <= N; i++) acc.push(acc[i - 1] + len(sub(pts[i], pts[i - 1])));
-		const pick = (u) => { const d = mix(tail, 1, u) * acc[N]; let i = 1; while (i < N && acc[i] < d) i++; const w = (d - acc[i - 1]) / Math.max(1e-9, acc[i] - acc[i - 1]); return pts[i - 1].map((x, c) => mix(x, pts[i][c], w)); };
-		const [p0, p1, p2, p3, p4] = [0, 0.25, 0.5, 0.75, 1].map(pick);
-		const ctrl = (a, m, b) => a.map((_, c) => 2 * m[c] - (a[c] + b[c]) / 2);
-		const bone = `fx${fxCount++}`;
-		k.bone(bone, [0, FX_OFF, 0]);
-		const off = (q) => rnd([q[0], q[1] + FX_OFF, q[2]]);
-		k.shape(bone, "slash", k.bez(off(p0), off(ctrl(p0, p1, p2)), off(p2), 0.006, R * 0.42), { group: bone });
-		k.shape(bone, "slash", k.bez(off(p2), off(ctrl(p2, p3, p4)), off(p4), R * 0.42, R), { group: bone });
-		return bone;
-	};
-	return { thick: make(TIP - 0.22, R, 0), thin: make(TIP - 0.08, R * 0.4, 0.3), to, fade };
-}
 const FEET = ["0L", "1L", "2L", "0R", "1R", "2R"];
 function bake(name, o, fn) {
-	const fx = o.fx ?? [];
-	delete o.fx;
 	const n = Math.round(o.duration * 60);
 	const keys = [];
 	let prev = null;
@@ -225,10 +196,6 @@ function bake(name, o, fn) {
 		pose.pincer = { rot: [0, 0, Math.round((c.pin?.[0] ?? 0) * 100) / 100] };
 		for (const s of FEET) ik[`leg${s}`] = { pos: rnd(c[`f${s}`]), w: 1 };
 		for (const [ch, v] of Object.entries(c)) if (ch.startsWith("r:")) pose[ch.slice(2)] = { rot: rnd(v) };
-		for (const a of fx) {
-			pose[a.thick] = { pos: [0, f === a.to ? -FX_OFF : 0, 0] };
-			pose[a.thin] = { pos: [0, f > a.to && f <= a.to + a.fade ? -FX_OFF : 0, 0] };
-		}
 		const tip = add(q.grip, app(q.W, [TIP, 0, 0]));
 		if (tip[1] < info.tipY) { info.tipY = tip[1]; info.tipT = t; }
 		info.reach = Math.max(info.reach, Math.abs(tip[0]));
@@ -305,12 +272,10 @@ const F = (n) => n / 60;
 		if (f > 24 && f < 78) c.body = c.body.map((v, i) => v + (i === 4 ? 0.006 * Math.sin(f * 2.4) : i === 2 ? 0.5 * Math.sin(f * 1.9) : 0));
 		return c;
 	};
-	bake("guard", { duration: F(110), loop: false, desc: "Raises the crusher claw as a shield, braces, takes a blow, returns",
-		hitstops: [{ t: F(44), dur: F(4), shake: 2, flash: 1 }],
-		bursts: [{ t: F(44), bone: "claw", pos: C(0.5, 0.05, 0.32), n: 10, dir: [0.3, 0.5, 1], speed: 2.6, spread: 0.8, gravity: 8, life: 0.3, size: 0.13, material: "spark", seed: 4 }] }, tremble);
+	bake("guard", { duration: F(110), loop: false, desc: "Raises the crusher claw as a shield, braces, takes a blow, returns" }, tremble);
 }
 
-// attack: long wind-up, two-frame overhead strike to +x, long hit stop, blade stuck, slow recovery
+// attack: long wind-up, two-frame overhead strike to +x, blade stuck, slow recovery
 {
 	const WIND = { body: [-4, -6, 20, -0.28, -0.14, 0], bl: [0.84, 112, 0], bw: [146, 0, 0], cl: [0.82, 8, 98], cw: [0, 0, 22], pin: [0], "r:eyeL": [0, 0, -20], "r:eyeR": [0, 0, -20], "r:antL1": [0, 0, -12], "r:antR1": [0, 0, -12] };
 	const HIT = { body: [4, 6, -13, 0.02, -0.22, 0.02], bl: [0.5, 45, 8], bw: [-38, 4, 0], cl: [0.8, 2, 30], cw: [0, 0, -22], pin: [24], "r:eyeL": [10, 0, -22], "r:eyeR": [10, 0, -22], "r:antL1": [10, 0, -14], "r:antR1": [10, 0, -14] };
@@ -334,15 +299,8 @@ const F = (n) => n / 60;
 		if (f > 52 && f < 70) c.bw = [c.bw[0] + 1.2 * Math.sin(f * 2.6), c.bw[1], c.bw[2]];
 		return c;
 	};
-	const HS = 12;
-	bake("attack", { duration: F(160), loop: false, fx: [slashArc(fn, 70, 72, 0.3, 3)], desc: "Heavy overhead strike with the bladed claw: long wind-up, two-frame strike, long hit stop, slow recovery",
-		hitstops: [{ t: F(72), dur: F(HS), shake: 3, flash: 1 }],
-		bursts: [
-			{ t: F(72), bone: "blade", pos: B(1.1, -0.05), n: 12, dir: [0.4, 1, 0.3], speed: 3.2, spread: 0.7, gravity: 9, life: 0.4, size: 0.14, material: "spark", seed: 3 },
-			{ t: F(72 + HS), bone: "blade", pos: B(1.0, -0.1), n: 18, dir: [0, 0.6, 0.2], speed: 1.8, spread: 0.95, gravity: 0.8, life: 0.7, size: 0.34, material: "dust", seed: 11, drag: 3.5 },
-			{ t: F(72 + HS), bone: "blade", pos: B(1.0, -0.1), n: 8, dir: [0.1, 1, 0.2], speed: 3.4, spread: 0.6, gravity: 9, life: 0.6, size: 0.12, material: "rock", seed: 7 },
-			{ t: F(122 + HS), bone: "blade", pos: B(1.1, -0.05), n: 6, dir: [-0.3, 1, 0.2], speed: 1.4, spread: 0.8, gravity: 2, life: 0.4, size: 0.2, material: "dust", seed: 21, drag: 3 },
-		] }, tense);
+	bake("attack", { duration: F(160), loop: false, desc: "Heavy overhead strike with the bladed claw: long wind-up, two-frame strike, the blade stays in the ground, slow recovery" }, tense);
+
 }
 
 export default k.asset;

@@ -124,7 +124,13 @@ impl Ctx {
         let pal: Vec<Rgb> = style.palette.iter().map(|h| parse_hex(h)).collect();
         let mut mats = Vec::new();
         let mut mat_idx = HashMap::new();
-        for (name, m) in &asset.materials {
+        // the model's materials first, so a put-together asset (fx::assemble) gives them the same ids as the model
+        // alone; the placed FX assets' after them
+        let placed = |n: &str| asset.fx_from.is_some() && crate::fx::placed_name(n);
+        let order = asset.materials.iter().filter(|(n, _)| !placed(n)).chain(asset.materials.iter().filter(|(n, _)| placed(n)));
+        let mut body_mats = 0;
+        for (name, m) in order {
+            body_mats += !placed(name) as usize;
             let kind = KINDS.iter().position(|k| *k == m.kind).unwrap_or(0) as u8;
             let mut base = parse_hex(&m.color);
             if style.saturation != 1.0 {
@@ -155,8 +161,9 @@ impl Ctx {
             mat_idx.insert(name.clone(), mats.len() as u16);
             mats.push(MatInfo { name: name.clone(), kind, ramp, base: bi, emission: m.emission, outline, round: m.round.unwrap_or(0.0), dither: m.dither, gloss: m.gloss.unwrap_or(1.0) });
         }
-        if mats.len() > 32 {
-            return Err(format!("{} materials; an asset can have at most 32 (the packed texture stores the id in 5 bits)", mats.len()));
+        // FX pixels are not in the packed texture (only in the FX color layers), so placed FX materials do not count
+        if body_mats > 32 {
+            return Err(format!("{body_mats} materials; an asset can have at most 32 (the packed texture stores the id in 5 bits)"));
         }
         let mut group_idx = HashMap::new();
         let mut part_idx = HashMap::new();
@@ -206,6 +213,10 @@ impl Ctx {
     }
 
     pub fn compile(&self, asset: &Asset, frame: &Frame) -> (Scene, Vec<Landmark>, M3) {
+        self.compile_pass(asset, frame, Pass::All)
+    }
+    /// The scene of one pass: the body (shapes, smear ghosts), the FX (trails, particles) or both.
+    pub fn compile_pass(&self, asset: &Asset, frame: &Frame, pass: Pass) -> (Scene, Vec<Landmark>, M3) {
         let st = &self.style;
         let res = st.res as f32;
         let px = self.px();
@@ -217,12 +228,22 @@ impl Ctx {
             let d = c.apply(frame.mats[0].apply(j) - j);
             cam.t = v3((d.x / px).round() * px - d.x, (d.y / px).round() * px - d.y, 0.0);
         }
-        cam.t = cam.t + v3(frame.shake[0] * px, frame.shake[1] * px, 0.0);
         let mut prims: Vec<CPrim> = Vec::new();
         let mut marks = Vec::new();
         let flip = M3::scale(v3(-1.0, 1.0, 1.0));
-        for (si, s) in asset.shapes.iter().enumerate() {
+        // shapes from `fx_from` on are placed FX assets' (fx::assemble): drawn in the FX pass, with the effects
+        let from = asset.fx_from.unwrap_or(asset.shapes.len()).min(asset.shapes.len());
+        let range = match pass {
+            Pass::All => 0..asset.shapes.len(),
+            Pass::Body => 0..from,
+            Pass::Fx => from..asset.shapes.len(),
+        };
+        for si in range {
+            let s = &asset.shapes[si];
             if res < s.lod[0] || res > s.lod[1] {
+                continue;
+            }
+            if !frame.off.is_empty() && frame.off[self.bone_idx[&s.bone]] {
                 continue;
             }
             let kind = &self.kinds[si];
@@ -362,7 +383,8 @@ impl Ctx {
             }
         }
         let fx_part = self.part_idx.len() as u16;
-        for (i, e) in frame.extras.iter().enumerate() {
+        let extras = if pass == Pass::Body { &[][..] } else { &frame.extras[..] };
+        for (i, e) in extras.iter().enumerate() {
             let Some(&mat) = self.mat_idx.get(&e.material) else { continue };
             let kind = match e.c {
                 Some(c) => Kind::Tri(e.a, e.b, c, e.ra.max(px * 0.3)),
@@ -374,6 +396,15 @@ impl Ctx {
         prims.sort_by_key(|p| p.group);
         (Scene { prims }, marks, nfix)
     }
+}
+
+/// What one render pass draws. A frame with FX (trails, particles) is drawn as two passes, body and FX, so the FX can
+/// be stored as layers of their own (`Layers::fx_front`, `fx_back`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pass {
+    All,
+    Body,
+    Fx,
 }
 
 /// One rendered frame: aligned channels of the same size.
@@ -399,6 +430,25 @@ pub struct Layers {
     pub motion: Vec<u8>,
     /// Ramp index per pixel (255 = empty); used by tests and metrics.
     pub index: Vec<u8>,
+    /// Frames with FX: the body alone (RGBA, sRGB; `baked` then holds body and FX together), and the FX pixels
+    /// nearer than the body or where there is no body (`fx_front`) and those behind it (`fx_back`). A game draws
+    /// back, body, front. Empty in a frame without FX. The other channels are the body's.
+    pub body: Vec<u8>,
+    pub fx_front: Vec<u8>,
+    pub fx_back: Vec<u8>,
+}
+impl Layers {
+    /// The body's colors: `body` in a frame with FX, else `baked`.
+    pub fn body(&self) -> &[u8] {
+        if self.body.is_empty() {
+            &self.baked
+        } else {
+            &self.body
+        }
+    }
+    pub fn has_fx(&self) -> bool {
+        !self.fx_front.is_empty()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -654,6 +704,38 @@ fn level_of(kind: u8, k: &KindParams, tone: f32, spec: f32, nz: f32, ry: f32, hi
 const BAYER: [f32; 16] = [0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0];
 
 pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stable>) -> Layers {
+    if frame.extras.is_empty() && !frame.fx {
+        return render_pass(ctx, asset, frame, stable, Pass::All);
+    }
+    let mut out = render_pass(ctx, asset, frame, stable, Pass::Body);
+    let fx = render_pass(ctx, asset, frame, None, Pass::Fx);
+    split_fx(&mut out, &fx);
+    out
+}
+
+/// Sorts the FX pass's pixels into front and back by depth against the body (larger depth = nearer) and puts body
+/// and FX together in `baked`: back where the body leaves the pixel empty, front over everything.
+fn split_fx(out: &mut Layers, fx: &Layers) {
+    let n = out.w * out.h;
+    out.body = out.baked.clone();
+    out.fx_front = vec![0; n * 4];
+    out.fx_back = vec![0; n * 4];
+    for i in 0..n {
+        let s = i * 4..i * 4 + 4;
+        if fx.baked[i * 4 + 3] == 0 {
+            continue;
+        }
+        let body_here = out.body[i * 4 + 3] > 0;
+        if !body_here || fx.depth[i] >= out.depth[i] {
+            out.fx_front[s.clone()].copy_from_slice(&fx.baked[s.clone()]);
+            out.baked[s.clone()].copy_from_slice(&fx.baked[s]);
+        } else {
+            out.fx_back[s].copy_from_slice(&fx.baked[i * 4..i * 4 + 4]);
+        }
+    }
+}
+
+fn render_pass(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stable>, pass: Pass) -> Layers {
     let st = &ctx.style;
     let res = st.res as usize;
     let px = ctx.px();
@@ -664,7 +746,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
             eprintln!("  {name}: {:.2} ms", t0.elapsed().as_secs_f64() * 1000.0);
         }
     };
-    let (scene, marks, nfix) = ctx.compile(asset, frame);
+    let (scene, marks, nfix) = ctx.compile_pass(asset, frame, pass);
     let (ox, oy) = (ctx.pivot[0] * res as f32, ctx.pivot[1] * res as f32);
     let ao_h = ctx.size * 0.02;
     let tiles = build_tiles(&scene, res, px, ox, oy, px * 2.5 + ao_h * 2.0);
@@ -1077,10 +1159,10 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
     lap("levels+clean");
     // colors
     let n = res * res;
-    let mut out = Layers { w: res, h: res, baked: vec![0; n * 4], albedo: vec![0; n * 4], normal: vec![0; n * 4], normal_geo: vec![0; n * 4], depth: vec![0; n], ao: vec![0; n], emission: vec![0; n * 4], material: vec![0; n * 4], motion: vec![0; n * 4], index: vec![255; n] };
+    let mut out = Layers { w: res, h: res, baked: vec![0; n * 4], albedo: vec![0; n * 4], normal: vec![0; n * 4], normal_geo: vec![0; n * 4], depth: vec![0; n], ao: vec![0; n], emission: vec![0; n * 4], material: vec![0; n * 4], motion: vec![0; n * 4], index: vec![255; n], body: vec![], fx_front: vec![], fx_back: vec![] };
     let idx_of = |q: &Px| -> usize {
         let m = &ctx.mats[q.mat as usize];
-        (m.base as i32 + q.level as i32 + frame.flash as i32).clamp(0, m.ramp.len() as i32 - 1) as usize
+        (m.base as i32 + q.level as i32).clamp(0, m.ramp.len() as i32 - 1) as usize
     };
     let put = |v: &mut Vec<u8>, i: usize, c: Rgb| {
         v[i * 4] = c[0];

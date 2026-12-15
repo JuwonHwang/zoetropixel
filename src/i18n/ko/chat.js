@@ -174,6 +174,7 @@ export default {
 	"Unshaded color sheet": "명암 없는 색 시트",
 	"Normal map": "노멀맵",
 	"This version has no unshaded color sheet or normal map. A new version renders both.": "이 버전에는 명암 없는 색 · 노멀맵이 없다. 새 버전을 만들면 함께 그린다.",
+	"This version has no layers of its trails and particles. A new version renders them.": "이 버전에는 궤적과 파티클 레이어가 없다. 새 버전을 만들면 함께 그린다.",
 	"Packed into a CanvasTexture with the normal map. The game's Light2D nodes light it.": "노멀맵을 넣은 CanvasTexture 로 묶는다. 게임의 Light2D 가 비춘다.",
 	"Used when the game engine's 2D lights light the sprite.": "게임 엔진의 2D 조명으로 비출 때 쓴다.",
 	"Open export window": "내보내기 창 열기",
