@@ -108,7 +108,7 @@ export function renderTitle() {
 export function renderStatus() {
 	const d = doc();
 	if (S.quit) return put($("#statusbar"));
-	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(null));
+	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(doc()));
 	if (!d) return put($("#statusbar"), h("span", {}, S.project ? S.project.dir : t("No project folder is open")), h("span", { className: "grow" }), engineButtons(null));
 	const v = curVer(d);
 	const m = v ? sheetOf(v.src) : null;
@@ -121,7 +121,8 @@ export function renderStatus() {
 		engineButtons(d),
 	);
 }
-// App-wide default engine (status bar). Per-doc override is in the chat's tool panel
+// Agent and image engine (status bar): what the open asset uses. The menu sets the app-wide default; an asset that
+// has its own setting (the tool panel) keeps it, and the button says so
 export function engineButtons(d) {
 	const pick =
 		(title, cur, names, set, off = {}) =>
@@ -130,10 +131,16 @@ export function engineButtons(d) {
 	const agents = withInstall(AGENT_LABEL);
 	const engines = withInstall(ENGINE_NAMES);
 	return [
-		h("button", { type: "button", className: "st-engine menu-btn", title: t("Default agent (whole app)"), onclick: pick("Agent", settings.agent, agents, (k) => (settings.agent = k)) }, t("Agent: {name}", { name: t(agents[settings.agent]) })),
-		h("button", { type: "button", className: "st-engine menu-btn", title: t("Default image engine (whole app)"), onclick: pick("Image", settings.engine, engines, (k) => (settings.engine = k), { local: "Not available yet" }) }, t("Image: {name}", { name: t(engines[settings.engine]) })),
+		engineButton(d?.engineOverride?.agent, settings.agent, agents, t("Default agent (whole app)"), "Agent: {name}", pick("Agent", settings.agent, agents, (k) => (settings.agent = k))),
+		engineButton(d?.engineOverride?.engine, settings.engine, engines, t("Default image engine (whole app)"), "Image: {name}", pick("Image", settings.engine, engines, (k) => (settings.engine = k), { local: "Not available yet" })),
 		mcpButton(),
 	];
+}
+// One engine button: the asset's own choice when it has one (marked), else the app default
+function engineButton(own, def, names, defTitle, label, onclick) {
+	const name = t(names[own ?? def]);
+	const title = own ? t("This asset uses {name} (its own setting). The app default is {def}: click to change the default.", { name, def: t(names[def]) }) : defTitle;
+	return h("button", { type: "button", className: "st-engine menu-btn", title, onclick }, own ? t("{label} · this asset", { label: t(label, { name }) }) : t(label, { name }));
 }
 // Address for connected agents (MCP). Click to copy the address and connect command
 function mcpButton() {
