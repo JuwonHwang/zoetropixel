@@ -17,7 +17,7 @@ import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } fr
 import { gameLight } from "./render-panel.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
-import { STAGE_IDS, STAGE_LABEL, initDrop, setStage } from "./nodes.js";
+import { STAGE_IDS, STAGE_LABEL, initDrop, setStage, stageOpen } from "./nodes.js";
 import { SIZES, askNewAsset, drawers, fitView, layoutStage, renderAll, renderApp, setSize, sizeOf, step, toggleExplorer, toggleTool, zoomBy } from "./view.js";
 import { studioKeydown, studioMenus } from "./studio.js";
 import { chatEl, chatHost, inspEl } from "./host.js";
@@ -205,6 +205,7 @@ export async function closeDoc(d) {
 export async function quit() {
 	closeMenu();
 	S.closingAll = true;
+	const open = S.docs.length;
 	for (const d of [...S.docs]) {
 		S.active = d.id;
 		// A redraw error (e.g. a broken image) must not leave the app unable to quit
@@ -216,7 +217,8 @@ export async function quit() {
 		const before = S.docs.length;
 		await closeDoc(d);
 		if (S.docs.length === before) {
-			S.closingAll = false; // cancelled
+			S.closingAll = false; // cancelled: the tabs closed before this one are read from their folders again
+			if (S.docs.length < open) refreshAssets();
 			return renderAll();
 		}
 	}
@@ -230,7 +232,7 @@ export function MENUS() {
 	return S.studio ? studioMenus(boardMenus(), stageItems(doc())) : boardMenus();
 }
 // View → the open asset's stages (keys 1–4 outside the studio)
-const stageItems = (d) => [[t("Overview"), "", showOverview, S.active == null], ...STAGE_IDS.map((s, i) => [t(STAGE_LABEL[s]), `${ALT}${i + 1}`, () => setStage(d, s), !d])];
+const stageItems = (d) => [[t("Overview"), "", showOverview, S.active == null], ...STAGE_IDS.map((s, i) => [t(STAGE_LABEL[s]), `${ALT}${i + 1}`, () => setStage(d, s), !stageOpen(d, s)])];
 function boardMenus() {
 	const d = doc();
 	return [

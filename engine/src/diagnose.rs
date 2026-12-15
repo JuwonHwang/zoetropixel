@@ -17,13 +17,20 @@ pub struct Diag {
     /// "model" | "clip:<name>" | "" (the job)
     pub section: String,
     pub message: String,
+    /// The values in the message, for showing it in another language (the app's finding templates by code).
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub args: serde_json::Value,
 }
 impl Diag {
     pub fn error(code: &str, section: &str, message: String) -> Diag {
-        Diag { level: "error".into(), code: code.into(), section: section.into(), message }
+        Diag { level: "error".into(), code: code.into(), section: section.into(), message, args: serde_json::Value::Null }
     }
     pub fn warning(code: &str, section: &str, message: String) -> Diag {
-        Diag { level: "warning".into(), code: code.into(), section: section.into(), message }
+        Diag { level: "warning".into(), code: code.into(), section: section.into(), message, args: serde_json::Value::Null }
+    }
+    pub fn with(mut self, args: serde_json::Value) -> Diag {
+        self.args = args;
+        self
     }
     pub fn is_error(&self) -> bool {
         self.level == "error"
@@ -66,6 +73,7 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
     let mut cut: Vec<String> = Vec::new();
     let mut tallest = 0usize;
     let mut empty = Vec::new();
+    let mut cut_at: Vec<serde_json::Value> = Vec::new();
     for &a in &s.angles {
         let st = Style::layered(asset, &s.style_for(a));
         let Ok(l) = crate::render_still(asset, &st) else { continue };
@@ -76,17 +84,18 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
         let e = edges(&l);
         if !e.is_empty() {
             cut.push(format!("{a}° ({})", e.join(", ")));
+            cut_at.push(json!({ "angle": a, "sides": e }));
         }
     }
     if !empty.is_empty() {
-        out.push(Diag::error("model.empty", "model", format!("nothing is drawn in the frame at {}: the shapes are outside the view box or too small", empty.join(", "))));
+        out.push(Diag::error("model.empty", "model", format!("nothing is drawn in the frame at {}: the shapes are outside the view box or too small", empty.join(", "))).with(json!({ "at": empty })));
         return;
     }
     if !cut.is_empty() {
-        out.push(Diag::warning("model.cut", "model", format!("the rest pose reaches the edge of the {res}×{res} px frame and is cut off at {}. Make view.size larger or move view.pivot.", cut.join("; "))));
+        out.push(Diag::warning("model.cut", "model", format!("the rest pose reaches the edge of the {res}×{res} px frame and is cut off at {}. Make view.size larger or move view.pivot.", cut.join("; "))).with(json!({ "res": res, "at": cut_at })));
     }
     if tallest * 100 < res * 45 {
-        out.push(Diag::warning("model.small", "model", format!("the figure is at most {tallest} px tall in the {res} px frame. Make view.size smaller so it fills more of the frame (the clips still need room).")));
+        out.push(Diag::warning("model.small", "model", format!("the figure is at most {tallest} px tall in the {res} px frame. Make view.size smaller so it fills more of the frame (the clips still need room).")).with(json!({ "tallest": tallest, "res": res })));
     }
     axis(asset, res, out);
     // the ground point: seen from the side, the lowest pixel of the rest pose sits on the pivot row
@@ -97,9 +106,9 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
             let gap = ground - 1 - low as i32;
             let tol = (res as i32 / 20).max(2);
             if gap > tol {
-                out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose ends {gap} px above the ground line (y = 0). The lowest point of the model should be at y = 0.")));
+                out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose ends {gap} px above the ground line (y = 0). The lowest point of the model should be at y = 0.")).with(json!({ "px": gap, "side": "above" })));
             } else if -gap > tol {
-                out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose reaches {} px below the ground line (y = 0).", -gap)));
+                out.push(Diag::warning("model.ground", "model", format!("seen from the side, the rest pose reaches {} px below the ground line (y = 0).", -gap)).with(json!({ "px": -gap, "side": "below" })));
             }
         }
     }
@@ -110,7 +119,7 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
 fn axis(asset: &Asset, res: usize, out: &mut Vec<Diag>) {
     let dx = (asset.view.pivot[0] - 0.5) * res as f32;
     if dx.abs() > 1.0 {
-        out.push(Diag::warning("model.axis", "model", format!("view.pivot x is {:.2}: the camera turns about the vertical axis through the origin, and that axis is {:.0} px {} of the frame's middle, so the figure sits to one side in every direction. Set view.pivot x to 0.5 and build the body around x = 0, z = 0.", asset.view.pivot[0], dx.abs(), if dx < 0.0 { "left" } else { "right" })));
+        out.push(Diag::warning("model.axis", "model", format!("view.pivot x is {:.2}: the camera turns about the vertical axis through the origin, and that axis is {:.0} px {} of the frame's middle, so the figure sits to one side in every direction. Set view.pivot x to 0.5 and build the body around x = 0, z = 0.", asset.view.pivot[0], dx.abs(), if dx < 0.0 { "left" } else { "right" })).with(json!({ "x": format!("{:.2}", asset.view.pivot[0]), "px": dx.abs().round(), "side": if dx < 0.0 { "left" } else { "right" } })));
     }
 }
 
@@ -133,6 +142,7 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
     let fps = s.clips.iter().find(|x| x.id == name).map(|x| x.out_fps()).unwrap_or(crate::project::DEFAULT_FPS);
     // frame edges, in every direction
     let mut cut: Vec<String> = Vec::new();
+    let mut cut_at: Vec<serde_json::Value> = Vec::new();
     let mut first: Option<Vec<Layers>> = None;
     for &a in &s.angles {
         let st = Style::layered(asset, &s.style_for(a));
@@ -140,21 +150,22 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
         let hit: Vec<usize> = fr.iter().enumerate().filter(|(_, l)| !edges(l).is_empty()).map(|(i, _)| i + 1).collect();
         if !hit.is_empty() {
             let sides: std::collections::BTreeSet<&str> = fr.iter().flat_map(|l| edges(l)).collect();
-            cut.push(format!("{a}°: frames {} ({})", ranges(&hit), sides.into_iter().collect::<Vec<_>>().join(", ")));
+            cut.push(format!("{a}°: frames {} ({})", ranges(&hit), sides.iter().copied().collect::<Vec<_>>().join(", ")));
+            cut_at.push(json!({ "angle": a, "frames": ranges(&hit), "sides": sides }));
         }
         if first.is_none() {
             first = Some(fr);
         }
     }
     if !cut.is_empty() {
-        out.push(Diag::warning("clip.cut", &sec, format!("clip {name}: the motion reaches the edge of the {res}×{res} px frame and is cut off there. {}. Keep the motion inside the frame (less travel, or a larger view.size).", cut.join("; "))));
+        out.push(Diag::warning("clip.cut", &sec, format!("clip {name}: the motion reaches the edge of the {res}×{res} px frame and is cut off there. {}. Keep the motion inside the frame (less travel, or a larger view.size).", cut.join("; "))).with(json!({ "clip": name, "res": res, "at": cut_at })));
     }
     // loop seam: the step from the last frame back to the first is no larger than the steps inside the clip
     if let Some(fr) = first.filter(|f| c.looped && f.len() >= 3) {
         let inner = (1..fr.len()).map(|i| diff(&fr[i - 1], &fr[i])).max().unwrap_or(0);
         let seam = diff(&fr[fr.len() - 1], &fr[0]);
         if seam > inner * 5 / 2 + res * res / 50 {
-            out.push(Diag::warning("clip.seam", &sec, format!("clip {name}: {seam} px change between the last frame and the first, against at most {inner} px between other neighboring frames. The loop does not close: the pose at the end must lead into the pose at 0 s.")));
+            out.push(Diag::warning("clip.seam", &sec, format!("clip {name}: {seam} px change between the last frame and the first, against at most {inner} px between other neighboring frames. The loop does not close: the pose at the end must lead into the pose at 0 s.")).with(json!({ "clip": name, "seam": seam, "inner": inner })));
         }
     }
     // ground: side view at the output frames
@@ -166,10 +177,10 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
         if let (Some(&min), Some(&max)) = (gaps.iter().min(), gaps.iter().max()) {
             if -min > tol {
                 let at: Vec<usize> = gaps.iter().enumerate().filter(|(_, g)| -**g > tol).map(|(i, _)| i + 1).collect();
-                out.push(Diag::warning("clip.sink", &sec, format!("clip {name}: seen from the side, the figure goes up to {} px below the ground line in frames {}.", -min, ranges(&at))));
+                out.push(Diag::warning("clip.sink", &sec, format!("clip {name}: seen from the side, the figure goes up to {} px below the ground line in frames {}.", -min, ranges(&at))).with(json!({ "clip": name, "px": -min, "frames": ranges(&at) })));
             }
             if min > tol {
-                out.push(Diag::warning("clip.float", &sec, format!("clip {name}: seen from the side, the figure never comes closer than {min} px to the ground line (highest: {max} px above it). Unless it is meant to hover, some frame should touch the ground.")));
+                out.push(Diag::warning("clip.float", &sec, format!("clip {name}: seen from the side, the figure never comes closer than {min} px to the ground line (highest: {max} px above it). Unless it is meant to hover, some frame should touch the ground.")).with(json!({ "clip": name, "min": min, "max": max })));
             }
         }
     }
@@ -233,17 +244,17 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
             }
             if let Some((d, t)) = worst {
                 let px = asset.view.size / res as f32;
-                out.push(Diag::error("clip.move", &sec, format!("clip {name}: the figure travels: bone {} is {d:.2} units ({:.0} px) from its place at {t:.2} s, more than the {tol:.2} units ({:.0}% of the frame) a pose may shift it. A clip stays in place: the game moves the sprite, also for a jump, a dash or a walk. Take the travel out of the `pos` of that bone and show the motion by the pose alone (crouch, stretch, tucked or reaching limbs, squash on landing).", asset.bones[main].name, d / px, MOVE_TOL * 100.0)));
+                out.push(Diag::error("clip.move", &sec, format!("clip {name}: the figure travels: bone {} is {d:.2} units ({:.0} px) from its place at {t:.2} s, more than the {tol:.2} units ({:.0}% of the frame) a pose may shift it. A clip stays in place: the game moves the sprite, also for a jump, a dash or a walk. Take the travel out of the `pos` of that bone and show the motion by the pose alone (crouch, stretch, tucked or reaching limbs, squash on landing).", asset.bones[main].name, d / px, MOVE_TOL * 100.0)).with(json!({ "clip": name, "bone": asset.bones[main].name, "d": format!("{d:.2}"), "px": (d / px).round(), "t": format!("{t:.2}"), "tol": format!("{tol:.2}"), "pct": (MOVE_TOL * 100.0).round() })));
             }
         }
         if !off.is_empty() {
-            out.push(Diag::warning("clip.joint", &sec, format!("clip {name}: these bones are moved away from their joint (units): {}. Move a limb with rotations; a `pos` on a child bone pulls it off the body.", off.iter().map(|(b, d)| format!("{b} {d:.2}")).collect::<Vec<_>>().join(", "))));
+            out.push(Diag::warning("clip.joint", &sec, format!("clip {name}: these bones are moved away from their joint (units): {}. Move a limb with rotations; a `pos` on a child bone pulls it off the body.", off.iter().map(|(b, d)| format!("{b} {d:.2}")).collect::<Vec<_>>().join(", "))).with(json!({ "clip": name, "bones": off.iter().map(|(b, d)| format!("{b} {d:.2}")).collect::<Vec<_>>().join(", ") })));
         }
         for k in &c.keys {
             for (b, pose) in &k.pose {
                 if let Some(sv) = pose.stretch {
                     if !(0.3..=3.0).contains(&sv) {
-                        out.push(Diag::warning("clip.stretch", &sec, format!("clip {name}: bone {b} has stretch {sv} at {} s (outside 0.3 to 3).", k.t)));
+                        out.push(Diag::warning("clip.stretch", &sec, format!("clip {name}: bone {b} has stretch {sv} at {} s (outside 0.3 to 3).", k.t)).with(json!({ "clip": name, "bone": b, "stretch": sv, "t": k.t })));
                     }
                 }
             }
@@ -262,7 +273,7 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
                 };
                 let d = (V3::from(target.pos) - root).len();
                 if d > reach * 1.04 {
-                    out.push(Diag::warning("clip.reach", &sec, format!("clip {name}: IK target of {chain} at {} s is {d:.2} units from the joint but the chain is {reach:.2} long: the limb is fully straight and does not reach.", k.t)));
+                    out.push(Diag::warning("clip.reach", &sec, format!("clip {name}: IK target of {chain} at {} s is {d:.2} units from the joint but the chain is {reach:.2} long: the limb is fully straight and does not reach.", k.t)).with(json!({ "clip": name, "chain": chain, "t": k.t, "d": format!("{d:.2}"), "reach": format!("{reach:.2}") })));
                 }
             }
         }

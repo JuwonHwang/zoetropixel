@@ -8,7 +8,7 @@ export const KINDS = ["matte", "cloth", "skin", "metal", "chitin", "wood", "ston
 export const EASES = ["linear", "hold", "in", "out", "inout", "in3", "out3", "inout3", "in5", "out5", "back", "backin", "elastic", "bounce", "smooth"];
 // Channels the viewer can show. "lit" is the runtime relighting of the same textures a game loads.
 export const CHANNELS = ["baked", "lit", "albedo", "normal", "normal_geo", "depth", "ao", "emission", "material", "motion"];
-export const CHANNEL_NAME = { baked: "Baked", lit: "Live light", albedo: "Albedo", normal: "Normal", normal_geo: "Geometric normal", depth: "Depth", ao: "AO", emission: "Emission", material: "Material ID", motion: "Motion" };
+export const CHANNEL_NAME = { baked: "Baked light", lit: "Live light", albedo: "Albedo", normal: "Normal", normal_geo: "Geometric normal", depth: "Depth", ao: "AO", emission: "Emission", material: "Material ID", motion: "Motion vectors" };
 export const WORKSPACES = [["model", "Model"], ["style", "Style"], ["anim", "Animate"], ["light", "Light setup"]];
 // Tabs of the first studio (kept for the MCP engine tool): tab → workspace
 export const LEGACY_TAB = { render: "style", light: "light", mats: "style", model: "model", anim: "anim" };

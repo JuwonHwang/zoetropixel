@@ -229,7 +229,6 @@ export default {
 	"Make sprites from candidate {n}": "후보 {n}로 스프라이트 만들기",
 	"Motions": "애니메이션",
 	"Other settings": "나머지 설정",
-	"Height {h}px (set in the 3D model stage)": "키 {h}px (3D 모델 단계에서 정했다)",
 	"3D model": "3D 모델",
 	"Draw more candidates": "후보 더 그리기",
 	"Start": "시작",

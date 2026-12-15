@@ -10,7 +10,7 @@ import { ibtn, icon, closePopup, splitter } from "./widgets.js";
 import { viewport, rebuildViewport, setActions as setViewActions, setZoom, zoomBy, setMouse, toggleGrid, setLayout, cycleChannel, setSpace, paintBar } from "./viewport.js";
 import { timeline, setTimelineActions, gotoKey, addKeyAtPlayhead, deleteKey, paintTimeline } from "./timeline.js";
 import { leftPanel, setLeftActions, revealSelection, expandTo } from "./left.js";
-import { inspector, setInspectorActions } from "./inspector.js";
+import { inspector, setInspectorActions, refreshFindings } from "./inspector.js";
 import * as ops from "./ops.js";
 import { loadProjectAsset, removeProjectAsset, flushProjectEdits } from "./project.js";
 import { syncNativeMenu } from "../native-menu.js";
@@ -197,7 +197,7 @@ function paintHeader() {
 		h("span", { className: "grow", "data-tauri-drag-region": "" }),
 		ibtn("undo", `${t("Undo")} (${MOD}Z)`, undo, { disabled: !canUndo() }),
 		ibtn("redo", `${t("Redo")} (⇧${MOD}Z)`, redo, { disabled: !canRedo() }),
-		a?.project ? h("button", { type: "button", disabled: !!a.rendering, onclick: () => renderProject(a) }, icon("sheet", 14), h("span", {}, t("Render sheet"))) : null,
+		a?.project ? h("button", { type: "button", disabled: !!a.rendering || !renderable, onclick: () => renderProject(a) }, icon("sheet", 14), h("span", {}, t("Render sheet"))) : null,
 		h("span", { className: "zs-sep" }),
 		ibtn("panelL", `${t("Lists")} (${MOD}1)`, () => togglePanel("left"), { on: ST.panel.leftOpen && !ST.focusMode }),
 		ibtn("panelB", `${t("Timeline tracks")} (T)`, () => togglePanel("bottom"), { on: bottomOpen() && !ST.focusMode }),
@@ -210,6 +210,13 @@ function paintHeader() {
 // The workspaces of the stage the studio shows (model: model, style, light; animation: animate)
 let stageWs = null;
 const shownWorkspaces = () => WORKSPACES.filter(([k]) => !stageWs || stageWs.includes(k));
+// Whether the board can draw a sheet now (no task running, every chosen motion made): the render button follows it
+let renderable = true;
+export function setRenderable(ok) {
+	if (ok === renderable) return;
+	renderable = ok;
+	bus.paint("header");
+}
 // The board hands over what the engine's check found in the asset it shows
 let findingsKey = "";
 export function setFindings(f) {
@@ -217,10 +224,16 @@ export function setFindings(f) {
 	if (key === findingsKey) return;
 	findingsKey = key;
 	ST.findings = f;
-	bus.paint("inspector");
+	if (!refreshFindings()) bus.paint("inspector");
 }
+// The model stage shows the rest pose in every view; the clip picked in the animation stage comes back there
+let animClip;
 export function setStageWorkspaces(list) {
+	const was = stageWs;
 	stageWs = list;
+	const motion = list.includes("anim");
+	if (!motion && (!was || was.includes("anim")) && ST.clip != null) (animClip = ST.clip), pickClip(null);
+	else if (motion && was && !was.includes("anim") && animClip != null && animClip !== ST.clip && cur()?.doc.clips?.[animClip]) pickClip(animClip);
 	if (!list.includes(ST.ws)) setWorkspace(list[0]);
 	else bus.paint("header");
 }

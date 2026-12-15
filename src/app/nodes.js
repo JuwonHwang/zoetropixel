@@ -36,13 +36,14 @@ export function validNode(d) {
 }
 const posed = (d, a) => !!d.model?.anims?.[a];
 // The part of the pipeline the running task is on: plan · cands · model · poses · draw
+// The part of the asset the running job works on now: plan · cands · model · poses · fix (an agent change that may
+// touch the model and the animations) · draw (the sheet). The job sets it as it goes; null while it prepares.
 export function jobPart(d) {
 	const j = d.job;
 	if (!j) return null;
-	if (j.kind === "build") return j.part ?? null;
-	if (j.kind === "plan" || j.part === "plan") return "plan";
+	if (j.part) return j.part;
+	if (j.kind === "plan") return "plan";
 	if (j.kind === "create") return "cands";
-	if (j.kind === "feedback") return "draw";
 	return null;
 }
 // Nodes that exist now. Prompt and style always; a result node from the moment its task starts
@@ -71,9 +72,15 @@ export function selectNode(d, id) {
 	if (a) d.view.anim = a;
 	renderAll();
 }
+// Stages that can be shown: the model and animation stages once there is a model (or while it is built), the sheet
+// once there is a version. The stage tabs, the View menu and the keys use the same rule.
+export function stageOpen(d, s) {
+	if (!d) return false;
+	return { image: true, model: !!d.voxel || jobPart(d) === "model", motion: !!d.voxel, sheet: !!d.voxel || d.versions.length > 0 }[s] ?? false;
+}
 // A stage tab: shows the stage and points requests at its node
 export function setStage(d, s) {
-	if (!d || !STAGE_IDS.includes(s)) return;
+	if (!d || !STAGE_IDS.includes(s) || !stageOpen(d, s)) return;
 	d.stage = s;
 	d.follow = false;
 	d.node = stageNode(d, s);
@@ -83,7 +90,7 @@ export function setStage(d, s) {
 // What a stage tab shows next to its name: done, working, or not reachable yet
 export function stageState(d, s) {
 	const part = jobPart(d);
-	const working = { image: part === "plan" || part === "cands", model: part === "model", motion: part === "poses", sheet: part === "draw" }[s];
+	const working = { image: part === "plan" || part === "cands", model: part === "model" || part === "fix", motion: part === "poses" || part === "fix", sheet: part === "draw" }[s];
 	if (working) return "working";
 	if (s === "image") return d.concept != null || d.voxel ? "done" : d.cands.length ? "open" : "none";
 	if (s === "model") return d.voxel ? "done" : "none";
@@ -99,7 +106,14 @@ export function promptCard(d) {
 	return h(
 		"div",
 		{ className: "req-card", "data-drop": "ref" },
-		h("div", { className: "req-head" }, h("b", {}, t("Prompt")), h("span", { className: "grow" }), editing && !d.created && !d.voxel && !d.brief.trim() ? h("button", { type: "button", className: "ghost small", onclick: () => (realSuggestBrief(d), renderAll()) }, t("Example")) : null),
+		h(
+			"div",
+			{ className: "req-head" },
+			h("b", {}, t("Prompt")),
+			h("span", { className: "grow" }),
+			editing && !d.created && !d.voxel && !d.brief.trim() ? h("button", { type: "button", className: "ghost small", onclick: () => (realSuggestBrief(d), renderAll()) }, t("Example")) : null,
+			editable && !editing ? h("button", { type: "button", className: "ghost small", onclick: () => editPrompt(d), "aria-label": t("Edit prompt") }, t("Edit prompt")) : null,
+		),
 		editing ? promptBox(d) : promptText(d, editable),
 		refStrip(d, editable),
 	);
@@ -153,13 +167,13 @@ function promptText(d, editable) {
 		at = b;
 	}
 	out.push(text.slice(at));
-	const edit = () => {
-		d._editPrompt = true;
-		d.node = "prompt";
-		renderAll();
-		requestAnimationFrame(() => d._gTa?.focus());
-	};
-	return h("p", { className: `req-text selectable${editable ? " editable" : ""}`, title: editable ? t("Click to edit") : undefined, onclick: editable ? edit : undefined }, ...out);
+	return h("p", { className: `req-text selectable${editable ? " editable" : ""}`, title: editable ? t("Click to edit") : undefined, onclick: editable ? () => editPrompt(d) : undefined }, ...out);
+}
+function editPrompt(d) {
+	d._editPrompt = true;
+	d.node = "prompt";
+	renderAll();
+	requestAnimationFrame(() => d._gTa?.focus());
 }
 function refStrip(d, editable) {
 	const refs = (d.refs ?? []).filter((k) => ASSETS.has(k));
@@ -211,7 +225,8 @@ export function initDrop() {
 			const list = paths;
 			(async () => {
 				if (to.kind === "ref") await addRefs(d, await Promise.all(list.map(fileUrl)));
-				else for (const f of list) await addOwnImage(d, await fileUrl(f));
+				// a model's own drawing is one image: of several dropped, the first
+				else for (const f of d.voxel ? list.slice(0, 1) : list) await addOwnImage(d, await fileUrl(f));
 			})();
 		})
 		.catch(() => {});
@@ -223,7 +238,7 @@ export function initDrop() {
 		if (!imgs.length) return;
 		e.preventDefault();
 		(async () => {
-			for (const f of imgs) await addOwnImage(d, await blobUrl(f));
+			for (const f of d.voxel ? imgs.slice(0, 1) : imgs) await addOwnImage(d, await blobUrl(f));
 		})();
 	});
 }

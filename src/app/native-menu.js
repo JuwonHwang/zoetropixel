@@ -69,7 +69,9 @@ async function build(menus, quit) {
 		// Cut · copy · paste in inputs need a system Edit menu for their shortcuts to work
 		if (m.edit) made.push(...(await Promise.all(["Undo", "Redo", "Separator", "Cut", "Copy", "Paste", "SelectAll"].map((x) => PredefinedMenuItem.new({ item: x })))), await sep());
 		if (items.at(-1)?.[0][0] === "-") items = items.slice(0, -1);
-		made.push(...(await Promise.all(items.map(([[label, key, , off], ii]) => (label === "-" ? sep() : MenuItem.new({ text: label, accelerator: accel(key), enabled: !off, action: () => press(mi, ii) }))))));
+		// a shortcut the menu does not take (single keys, ⌥ + digit: the window handles them so typing in fields keeps
+		// working) is written after the label so it can still be found here
+		made.push(...(await Promise.all(items.map(([[label, key, , off], ii]) => (label === "-" ? sep() : MenuItem.new({ text: key && !accel(key) ? `${label}  (${key})` : label, accelerator: accel(key), enabled: !off, action: () => press(mi, ii) }))))));
 		subs.push(await Submenu.new({ text: m.name, items: made }));
 	}
 	subs.splice(

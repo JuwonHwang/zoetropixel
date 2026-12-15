@@ -276,11 +276,16 @@ export async function saveAll({ force = false } = {}) {
 export async function closeAll() {
 	const { closeDoc } = await import("./main.js");
 	S.closingAll = true;
+	const open = S.docs.length;
 	try {
 		for (const d of [...S.docs]) {
 			const before = S.docs.length;
 			await closeDoc(d);
-			if (S.docs.length === before) return false;
+			if (S.docs.length === before) {
+				// kept in this project: the tabs closed before this one are read from their folders again
+				if (S.docs.length < open) queueMicrotask(refreshAssets);
+				return false;
+			}
 		}
 		S.active = null;
 		return true;

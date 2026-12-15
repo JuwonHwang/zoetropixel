@@ -97,6 +97,8 @@ async function runAux() {
 			try {
 				const { doc, style, clip } = make();
 				const out = await renderSet(doc, style, clip);
+				// the camera this picture was drawn with, for overlays that must match it while a newer one renders
+				out.shot = { angle: style.angle ?? styleNow("angle"), elev: style.elev ?? styleNow("elev"), projection: style.projection ?? styleNow("projection"), view: doc.view };
 				free(aux[name].out);
 				aux[name] = { sig, out, busy: false };
 			} catch (e) {
@@ -132,12 +134,13 @@ const modelOver = () => {
 // it turns; zoom and pan only frame the picture.
 // right / up: the screen directions in model space (as render.rs camera: rx(elev) · ry(-angle));
 // project(p): a model point as a fraction of the frame (x right, y down).
-export function modelCamera(doc) {
-	const v = doc.view ?? {};
+// shot: the camera a shown picture was drawn with (out.shot); without it, the camera as set now.
+export function modelCamera(doc, shot = null) {
+	const v = shot?.view ?? doc.view ?? {};
 	const size = v.size || 1, piv = v.pivot ?? [0.5, 0.9];
-	const R = Math.PI / 180, a = -(ST.modelCam.angle ?? styleNow("angle")) * R, el = (ST.modelCam.elev ?? styleNow("elev")) * R;
+	const R = Math.PI / 180, a = -(shot?.angle ?? ST.modelCam.angle ?? styleNow("angle")) * R, el = (shot?.elev ?? ST.modelCam.elev ?? styleNow("elev")) * R;
 	const ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
-	const oblique = styleNow("projection") === "oblique";
+	const oblique = (shot?.projection ?? styleNow("projection")) === "oblique";
 	const right = [ca, 0, sa];
 	const up = oblique ? [se * sa, 1, -se * ca] : [se * sa, ce, -se * ca];
 	const toward = [-ce * sa, se, ce * ca]; // toward the viewer

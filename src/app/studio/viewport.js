@@ -462,9 +462,10 @@ function drawAxes(p) {
 	const cv = p.axes;
 	const w = p.body.clientWidth, hgt = p.body.clientHeight, dpr = devicePixelRatio || 1;
 	const on = ST.overlay && a && layoutNow() !== "maps";
-	const cam = on ? modelCamera(a.doc) : null;
+	// the axes follow the picture on screen, which stays until the render of a new camera arrives
+	const cam = on ? modelCamera(a.doc, aux.model?.out?.shot) : null;
 	const fw = p.frame.offsetWidth, fl = p.frame.offsetLeft, ft = p.frame.offsetTop;
-	const key = on ? JSON.stringify([w, hgt, dpr, fw, fl, ft, cam.pivot, cam.right, cam.up]) : "off";
+	const key = on ? JSON.stringify([w, hgt, dpr, fw, fl, ft, cam.size, cam.pivot, cam.center, cam.right, cam.up]) : "off";
 	if (p.axesKey === key) return;
 	p.axesKey = key;
 	if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) (cv.width = Math.round(w * dpr)), (cv.height = Math.round(hgt * dpr));
