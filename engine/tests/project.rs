@@ -439,3 +439,22 @@ fn a_clip_that_travels_is_refused() {
     let r = stage(&mut e, job.id, "clip:jump", &fx("frog-full"));
     assert!(r.ok, "{:?}", r.errors);
 }
+#[test]
+fn findings_are_marked_old_when_what_they_checked_changes() {
+    let mut e = built();
+    let cur = |e: &Engine| (e.report_current("model"), e.report_current("clip:idle"), e.report_current("clip:jump"));
+    assert_eq!(cur(&e), (true, true, true));
+    // a clip's shown name and the palette do not change a check
+    e.settings.clips[0].name = "대기".into();
+    e.settings.palette = vec!["#000000".into()];
+    assert_eq!(cur(&e), (true, true, true));
+    // the frame rate of one clip: only that clip
+    e.settings.clips[0].fps = Some(8);
+    assert_eq!(cur(&e), (true, false, true));
+    // the frame size: every section
+    e.settings.height = 32;
+    assert_eq!(cur(&e), (false, false, false));
+    let s = e.summary();
+    assert_eq!(s["model"]["reported"], json!(true));
+    assert_eq!(s["model"]["current"], json!(false));
+}

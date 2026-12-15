@@ -565,14 +565,27 @@ async function toPng(url, max = 1024) {
 	return c.toDataURL("image/png");
 }
 const imageKey = (d, tag) => `${d.workId}:${tag}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-// The user's own image: one more candidate, marked as theirs and chosen at once
 // The user's own image: a candidate to start from, or, for a model made without one (in the studio), its original
-// drawing, which a fix by the agent then follows
-export const ownImageOk = (d) => !d.job && (!d.voxel || d.concept == null);
+// drawing, which a fix by the agent then follows. Such a drawing can be replaced or removed; a candidate the model
+// was built from cannot.
+const ownConcept = (d) => d.voxel && d.concept != null && (d.mine ?? []).includes(d.concept);
+export const ownImageOk = (d) => !d.job && (!d.voxel || d.concept == null || ownConcept(d));
+function dropCand(d, i) {
+	d.cands = d.cands.filter((x) => x !== i);
+	d.mine = (d.mine ?? []).filter((x) => x !== i);
+	const { [i]: _, ...keys } = d.candKeys ?? {};
+	d.candKeys = keys;
+	if (d.candSel === i) d.candSel = null;
+	if (d.concept === i) d.concept = null;
+}
 export async function addOwnImage(d, url) {
 	if (!ownImageOk(d)) return;
+	const png = await toPng(url);
+	// the conversion takes a moment: a task may have started meanwhile, or another image become the model's drawing
+	if (!ownImageOk(d)) return;
+	if (ownConcept(d)) dropCand(d, d.concept);
 	const key = imageKey(d, "m");
-	addAsset(key, await toPng(url));
+	addAsset(key, png);
 	const i = d.cands.length ? Math.max(...d.cands) + 1 : 0;
 	d.candKeys = { ...d.candKeys, [i]: key };
 	d.cands = [...d.cands, i];
@@ -584,12 +597,21 @@ export async function addOwnImage(d, url) {
 	touch(d);
 	renderAll();
 }
+export function removeOwnImage(d) {
+	if (d.job || !ownConcept(d)) return;
+	dropCand(d, d.concept);
+	touch(d);
+	renderAll();
+}
 // Reference images that go with the prompt
 export async function addRefs(d, urls) {
 	if (d.job) return;
 	for (const u of urls) {
+		const png = await toPng(u);
+		// a task started during the conversion reads the prompt as it was
+		if (d.job) break;
 		const key = imageKey(d, "r");
-		addAsset(key, await toPng(u));
+		addAsset(key, png);
 		d.refs = [...(d.refs ?? []), key];
 	}
 	touch(d);
@@ -616,7 +638,7 @@ export async function pickRefs(d) {
 }
 export async function pickOwnImage(d) {
 	if (!d || !ownImageOk(d)) return;
-	for (const p of await io.pickImages(t("My image"))) await addOwnImage(d, await fileUrl(p));
+	for (const p of await io.pickImages(t("Add my image"))) await addOwnImage(d, await fileUrl(p));
 }
 
 // ---------- Engine pipeline ----------
@@ -754,8 +776,9 @@ export function engineFix(d, text, marks) {
 }
 // A new sheet from the current asset and settings, without the agent: camera, size, directions, timing, palette,
 // or an asset edited in the studio. Returns false when a chosen motion does not exist yet (that needs engineBuild)
+export const renderReady = (d) => !d.job && !!d.eng?.has_asset && d.anims.every((a) => d.model?.anims?.[a]);
 export function engineRender(d, note = null) {
-	if (d.job || !d.eng?.has_asset || !d.anims.every((a) => d.model?.anims?.[a])) return false;
+	if (!renderReady(d)) return false;
 	const phase = d.phase;
 	realJob(d, "render", "sheet", async (x) => {
 		await proj.configure(d);

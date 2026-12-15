@@ -132,6 +132,7 @@ export type Host = {
 	drawCands(): void;
 	runPrompt(): void;
 	addOwnImage(): void;
+	removeOwnImage(): void;
 	addRefs(): void;
 	removeRef(key: string): void;
 	redo(what: RedoKind): void;

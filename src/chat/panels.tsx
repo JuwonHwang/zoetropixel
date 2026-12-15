@@ -388,7 +388,6 @@ const Sprite: FC = () => {
 	return (
 		<Dense.Provider value={true}>
 			<div className="flex flex-col">
-				<p className="text-muted-foreground mb-2 text-[12px]">{t("Height {h}px (set in the 3D model stage)", { h: d.height })}</p>
 				<ol className="flex flex-col">
 					{steps.map(([k, n], i) => {
 						const on = p.steps[k], open = !closed.includes(k);
@@ -958,15 +957,31 @@ const PromptFooter: FC = () => {
 	const { host, snap } = useHost();
 	const d = snap.doc;
 	const busy = !!snap.job;
-	// A model made without an image (in the studio) can still get its original drawing
-	if (d.voxel)
-		return d.concept === null ? (
-			<div className="sticky bottom-0 mt-auto flex gap-2 border-t border-[#2a2c33] bg-[#23252b] p-3">
-				<Secondary onClick={() => host.addOwnImage()} disabled={busy} className="flex-1">
-					{t("My image")}
-				</Secondary>
+	// A model made without an image (in the studio) can still get its original drawing, and the drawing added that way
+	// can be replaced or removed
+	if (d.voxel) {
+		const own = d.concept !== null && d.mine.includes(d.concept) ? d.cands.find((c) => c.i === d.concept) : null;
+		if (d.concept !== null && !own) return null;
+		return (
+			<div className="sticky bottom-0 mt-auto flex items-center gap-2 border-t border-[#2a2c33] bg-[#23252b] p-3">
+				{own ? (
+					<>
+						<img src={own.url} alt={t("My image")} title={t("My image")} className="size-9 shrink-0 rounded border border-[#3b3e47] object-cover [image-rendering:pixelated]" draggable={false} />
+						<Secondary onClick={() => host.addOwnImage()} disabled={busy} className="flex-1">
+							{t("Replace")}
+						</Secondary>
+						<Secondary onClick={() => host.removeOwnImage()} disabled={busy} className="flex-1">
+							{t("Remove")}
+						</Secondary>
+					</>
+				) : (
+					<Secondary onClick={() => host.addOwnImage()} disabled={busy} className="flex-1">
+						{t("Add my image")}
+					</Secondary>
+				)}
 			</div>
-		) : null;
+		);
+	}
 	return (
 		<div className="sticky bottom-0 mt-auto flex gap-2 border-t border-[#2a2c33] bg-[#23252b] p-3">
 			{d.plan ? (
@@ -975,7 +990,7 @@ const PromptFooter: FC = () => {
 				</Secondary>
 			) : (
 				<Secondary onClick={() => host.addOwnImage()} disabled={busy} className="flex-1">
-					{t("My image")}
+					{t("Add my image")}
 				</Secondary>
 			)}
 			{!d.plan ? (

@@ -195,7 +195,7 @@ export function section(id, title, body, o = {}) {
 	const kids = [body].flat(4).filter(Boolean);
 	if (!kids.length && !o.keepEmpty) return null;
 	const el = h("section", { className: `zs-sec${closed ? " closed" : ""}`, "data-sec": id });
-	const head = h("div", { className: "zs-sec-head" }, h("button", { type: "button", className: "tg", "aria-expanded": String(!closed), onclick: () => ((ST.sections[id] = !el.classList.contains("closed")), el.classList.toggle("closed"), head.firstChild.setAttribute("aria-expanded", String(!el.classList.contains("closed"))), savePrefs()) }, icon("chevDown", 12), h("span", {}, title), o.count !== undefined ? h("em", {}, String(o.count)) : null), o.actions ? h("span", { className: "acts" }, o.actions) : null);
+	const head = h("div", { className: "zs-sec-head" }, h("button", { type: "button", className: "tg", "aria-expanded": String(!closed), onclick: () => ((ST.sections[id] = !el.classList.contains("closed")), el.classList.toggle("closed"), head.firstChild.setAttribute("aria-expanded", String(!el.classList.contains("closed"))), savePrefs()) }, icon("chevDown", 12), h("span", {}, title), o.count !== undefined ? h("em", {}, String(o.count)) : null, o.tag ? h("span", { className: "tag" }, o.tag) : null), o.actions ? h("span", { className: "acts" }, o.actions) : null);
 	el.append(head, h("div", { className: "zs-sec-body" }, kids));
 	return el;
 }

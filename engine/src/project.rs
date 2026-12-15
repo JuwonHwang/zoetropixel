@@ -267,6 +267,10 @@ pub struct Engine {
     /// Findings of the last check per section.
     #[serde(default)]
     pub reports: BTreeMap<String, Vec<Diag>>,
+    /// What each report was computed from (see `report_basis`): a report whose basis differs from the current one
+    /// was checked before the latest change of the model, the clip or the sheet settings.
+    #[serde(default)]
+    pub report_basis: BTreeMap<String, String>,
     /// The job that is running, or the last one that ended (its stages show where a retry continues).
     #[serde(default)]
     pub job: Option<Job>,
@@ -607,6 +611,33 @@ impl Engine {
             "edited"
         }
     }
+    /// What the findings of a section depend on: the model, the clip (for a clip) and the sheet settings that the
+    /// checks draw with (size, view angle, directions, style, and the clip's own timing). None without an asset.
+    fn report_basis(&self, name: &str) -> Option<String> {
+        let a = self.asset.as_ref()?;
+        let st = &self.settings;
+        let view = json!({ "height": st.height, "angles": st.angles, "elev": st.elev, "style": st.style });
+        let (clip, spec) = match name.strip_prefix("clip:") {
+            Some(c) => (section(a, name), st.clips.iter().find(|x| x.id == c).and_then(|x| serde_json::to_value(x).ok()).map(|mut v| {
+                // the name and description shown in the app do not change a check
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("name");
+                    o.remove("desc");
+                }
+                v
+            })),
+            None => (Value::Null, None),
+        };
+        Some(hash(&json!({ "model": section(a, "model"), "clip": clip, "spec": spec, "view": view })))
+    }
+    /// The report of a section was computed from the current model, clip and settings. Reports from before the basis
+    /// was recorded count as current while their section is unchanged.
+    pub fn report_current(&self, name: &str) -> bool {
+        match self.report_basis.get(name) {
+            Some(b) => self.report_basis(name).as_ref() == Some(b),
+            None => self.section_state(name) == "checked",
+        }
+    }
     fn mark_checked(&mut self, name: &str) {
         let Some(a) = &self.asset else { return };
         let s = section(a, name);
@@ -820,15 +851,23 @@ impl Engine {
         if model_changed || self.checked.model.is_none() {
             self.mark_checked("model");
             self.reports.insert("model".into(), r.warnings.iter().filter(|d| d.section == "model").cloned().collect());
+            if let Some(b) = self.report_basis("model") {
+                self.report_basis.insert("model".into(), b);
+            }
         }
         for c in &clips {
             let name = format!("clip:{c}");
             self.mark_checked(&name);
             self.reports.insert(name.clone(), r.warnings.iter().filter(|d| d.section == name).cloned().collect());
+            if let Some(b) = self.report_basis(&name) {
+                self.report_basis.insert(name, b);
+            }
         }
         let live: BTreeSet<String> = self.asset.as_ref().map(clip_names).unwrap_or_default().into_iter().collect();
         self.checked.clips.retain(|k, _| live.contains(k));
         self.reports.retain(|k, _| k == "model" || k.strip_prefix("clip:").map(|c| live.contains(c)).unwrap_or(false));
+        let reports = &self.reports;
+        self.report_basis.retain(|k, _| reports.contains_key(k));
         let head = self.asset.clone();
         let warnings = r.warnings.clone();
         if let Some(j) = self.job.as_mut() {
@@ -952,7 +991,7 @@ impl Engine {
             .as_ref()
             .and_then(|a| a.get("clips"))
             .and_then(|c| c.as_object())
-            .map(|m| m.iter().map(|(n, c)| json!({ "id": n, "sec": clip_seconds(c), "loop": clip_loops(c), "desc": c.get("desc").cloned().unwrap_or(Value::Null), "state": self.section_state(&format!("clip:{n}")), "report": self.reports.get(&format!("clip:{n}")).cloned().unwrap_or_default() })).collect())
+            .map(|m| m.iter().map(|(n, c)| json!({ "id": n, "sec": clip_seconds(c), "loop": clip_loops(c), "desc": c.get("desc").cloned().unwrap_or(Value::Null), "state": self.section_state(&format!("clip:{n}")), "report": self.reports.get(&format!("clip:{n}")).cloned().unwrap_or_default(), "reported": self.reports.contains_key(&format!("clip:{n}")), "current": self.report_current(&format!("clip:{n}")) })).collect())
             .unwrap_or_default();
         let last = self.versions.last();
         // what differs from the newest version decides what a new version would need
@@ -966,7 +1005,7 @@ impl Engine {
             "schema": self.schema, "rev": self.rev, "has_asset": self.asset.is_some(),
             "head": self.asset.as_ref().map(hash),
             "name": self.asset.as_ref().and_then(|a| a.get("name")).cloned().unwrap_or(Value::Null),
-            "model": { "state": self.section_state("model"), "report": self.reports.get("model").cloned().unwrap_or_default() },
+            "model": { "state": self.section_state("model"), "report": self.reports.get("model").cloned().unwrap_or_default(), "reported": self.reports.contains_key("model"), "current": self.report_current("model") },
             "clips": clips, "request": self.request, "settings": self.settings,
             "versions": self.versions.iter().map(|v| json!({ "n": v.n, "at": v.at, "note": v.note, "sheet": v.sheet, "snapshot": v.snapshot, "settings": v.settings, "clips": v.clips })).collect::<Vec<_>>(),
             "pending": { "asset": asset_changed, "settings": settings_changed },

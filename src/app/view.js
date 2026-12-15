@@ -8,14 +8,14 @@ import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
 import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset } from "./files.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
-import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore } from "./flow.js";
+import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady } from "./flow.js";
 import { agentPanel, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openMenu, quit, save, toast } from "./main.js";
 import { IS_MAC, syncNativeMenu } from "./native-menu.js";
-import { STAGE_IDS, STAGE_LABEL, jobPart, promptCard, setStage, stageState } from "./nodes.js";
+import { STAGE_IDS, STAGE_LABEL, jobPart, promptCard, setStage, stageOpen, stageState } from "./nodes.js";
 import { dropVersion } from "./project.js";
 import { t } from "../i18n/i18n.js";
-import { BUILTIN, flushProjectEdits, projectAssetState, setFindings, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
+import { BUILTIN, flushProjectEdits, projectAssetState, setFindings, setRenderable, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
 export function renderAll() {
@@ -243,7 +243,7 @@ export const studioOn = (d) => !!d && S.active === d.id && isStudioStage(d) && !
 export function syncStudio() {
 	const d = doc();
 	const on = studioOn(d);
-	if (on) setStageWorkspaces(STUDIO_WS[d.stage]), setFindings(d.eng?.has_asset ? { model: d.eng.model, clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { state: c.state, report: c.report ?? [] }])) } : null);
+	if (on) setStageWorkspaces(STUDIO_WS[d.stage]), setRenderable(renderReady(d)), setFindings(d.eng?.has_asset ? { model: d.eng.model, clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { report: c.report ?? [], reported: !!c.reported, current: c.current !== false }])) } : null);
 	if (S.studio && !on) flushProjectEdits().catch(() => {});
 	S.studio = on;
 }
@@ -274,7 +274,6 @@ function placeInspector(d) {
 export function stageBar(d) {
 	if (!d) return h("nav", { className: "stage-bar", hidden: true });
 	const v = curVer(d);
-	const reach = { image: true, model: d.voxel || jobPart(d) === "model", motion: d.voxel, sheet: d.voxel || d.versions.length > 0 };
 	const info = { image: d.concept != null ? t("Reference image: candidate {n}", { n: d.concept + 1 }) : d.cands.length ? t("Candidates: {n}", { n: d.cands.length }) : "", model: "", motion: "", sheet: v ? `v${v.n} · ${sheetOf(v.src).w}×${sheetOf(v.src).h}` : "" }[d.stage];
 	const STATE = { done: "Done", working: "Working", open: "Waiting for a choice", none: "Not made yet" };
 	return h(
@@ -287,7 +286,7 @@ export function stageBar(d) {
 				const st = stageState(d, s);
 				return h(
 					"button",
-					{ type: "button", role: "tab", className: `stage-tab${d.stage === s ? " on" : ""}`, "aria-selected": String(d.stage === s), disabled: !reach[s], title: `${t(STAGE_LABEL[s])} · ${t(STATE[st])} (${ALT}${i + 1})`, onclick: () => setStage(d, s) },
+					{ type: "button", role: "tab", className: `stage-tab${d.stage === s ? " on" : ""}`, "aria-selected": String(d.stage === s), disabled: !stageOpen(d, s), title: `${t(STAGE_LABEL[s])} · ${t(STATE[st])} (${ALT}${i + 1})`, "aria-keyshortcuts": `Alt+${i + 1}`, onclick: () => setStage(d, s) },
 					h("i", { className: `st-dot ${st}`, "aria-hidden": "true" }),
 					t(STAGE_LABEL[s]),
 				);
@@ -739,16 +738,13 @@ export function side(d) {
 	return h("aside", { className: "side" }, splitter("side"), sideTabs(d), versionsPanel(d), agentPanel());
 }
 export function sideTabs(d) {
-	const spent = d.thread.reduce((s, m) => s + (m.cost ?? 0), 0);
 	const tab = (k, label, extra) =>
 		h("button", { type: "button", role: "tab", id: `side-tab-${k}`, className: "side-tab", "aria-selected": String(S.sideTab === k), "aria-controls": `side-panel-${k}`, onclick: () => ((S.sideTab = k), renderAll()) }, label, extra);
 	return h(
 		"div",
 		{ className: "side-tabs", role: "tablist", "aria-label": t("Right panel") },
 		tab("agent", t("Settings"), d.job ? h("i", { className: "tab-busy", "aria-label": t("Working") }) : null),
-		tab("ver", t("History"), h("span", { className: "count" }, String(d.versions.length))),
-		h("span", { className: "grow" }),
-		S.sideTab === "ver" && spent ? h("span", { className: "muted small mono", title: t("Usage spent on this file") }, `$${spent.toFixed(2)}`) : null,
+		tab("ver", t("History")),
 	);
 }
 
@@ -904,10 +900,12 @@ function talkRow(m) {
 }
 export function versionsPanel(d) {
 	const viewing = d.viewing ?? d.current;
+	const spent = d.thread.reduce((s, m) => s + (m.cost ?? 0), 0);
 	const items = [...d.versions.map((v) => ({ at: v.at, v })), ...d.thread.filter(isTalk).map((m) => ({ at: m.at, m }))].sort((a, b) => b.at - a.at);
 	return h(
 		"section",
 		{ className: "panel versions", role: "tabpanel", id: "side-panel-ver", "aria-labelledby": "side-tab-ver", hidden: S.sideTab !== "ver" },
+		h("div", { className: "ver-head muted small" }, h("span", {}, t("Versions: {n}", { n: d.versions.length })), h("span", { className: "grow" }), spent ? h("span", { className: "mono", title: t("Usage spent on this file") }, `$${spent.toFixed(2)}`) : null),
 		h(
 			"ol",
 			{ className: "ver-list" },

@@ -6,7 +6,7 @@ import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, dirLabel,
 import { curVer, prevVer, touch } from "./files.js";
 import { rerender } from "./render-panel.js";
 import { anglesChanged, framesKey, loopsKey, nextVer, specAnims, specOf, verLabel } from "./flow.js";
-import { AGENT_LABEL, isAuto, redoList, reachedPanels, redrawCands, askedPanel, effAgent, effEngine, exportDirs, openPanel, say, settings, startFeedback, startStepFeedback, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, pickRefs, engineBuild, engineRender } from "./flow.js";
+import { AGENT_LABEL, isAuto, redoList, reachedPanels, redrawCands, askedPanel, effAgent, effEngine, exportDirs, openPanel, say, settings, startFeedback, startStepFeedback, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, removeOwnImage, pickRefs, engineBuild, engineRender } from "./flow.js";
 import { renderAll, toggleTool } from "./view.js";
 import { nodeName, selectNode, setStage, validNode } from "./nodes.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
@@ -255,6 +255,7 @@ export const chatHost = {
 	drawCands: () => doc() && startCands(doc()),
 	runPrompt: () => doc() && runPromptAction(doc()),
 	addOwnImage: () => pickOwnImage(doc()),
+	removeOwnImage: () => doc() && removeOwnImage(doc()),
 	addRefs: () => pickRefs(doc()),
 	removeRef: (key) => doc() && removeRef(doc(), key),
 	openExport: () => doc() && openExport(doc()),

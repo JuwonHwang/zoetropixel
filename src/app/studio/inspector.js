@@ -6,6 +6,7 @@ import { invalidate, seek } from "./engine.js";
 import { num, slider, vec, seg, select, check, text, color, row, section, ibtn, icon, popup, empty, easeCurve, pointsEditor, contextMenu } from "./widgets.js";
 import { form, PRIM_NAME, PRIM_DEFAULT, PRIM_FIELDS, SHAPE_PLACE, SHAPE_COMBINE, SHAPE_DEFORM, SHAPE_PIXEL, PATTERN_FIELDS, REGION_FIELDS, REPEAT_FIELDS, MATERIAL_BASIC, MATERIAL_ADV, BONE_FIELDS, SPRING_FIELDS, IK_FIELDS, CLIP_FIELDS, EFFECTS, POSE_FIELDS, IKKEY_FIELDS } from "./schema.js";
 import * as ops from "./ops.js";
+import { findingText } from "./findings.js";
 import { selectKey, duplicateKey, canDuplicateKey, deleteKey, addKeyAtPlayhead } from "./timeline.js";
 
 let root = null, A = {};
@@ -72,18 +73,37 @@ function boneInspector(d, i) {
 		], { closed: !(b.lod_scale ?? []).length, keepEmpty: true }),
 	];
 }
-// What the engine's check found in the model or in one clip. A section edited since its check is shown dimmed
+// What the engine's check found in the model or in one clip (f: { report, reported, current }). A report computed
+// before the latest change of the model, the clip or the sheet settings is marked in the section head.
 function findings(id, f) {
-	const items = f?.report ?? [];
-	const stale = f?.state === "edited";
-	return section(id, t("Findings"), items.map((x) => h("div", { className: `zs-finding ${x.level}${stale ? " stale" : ""}`, title: stale ? t("Checked before the latest edits") : null }, icon("warn", 12), h("span", { className: "selectable" }, x.message))), { count: items.length });
+	if (!f) return null;
+	const items = f.report ?? [];
+	const list = items.map((x) => h("div", { className: `zs-finding ${x.level}` }, icon("warn", 12), h("span", { className: "selectable" }, findingText(x))));
+	return section(id, t("Findings"), items.length ? list : empty(f.reported ? t("No findings") : t("Not checked")), { count: f.reported ? items.length : undefined, keepEmpty: true, closed: items.length > 3, tag: f.reported && !f.current ? t("Before the latest change") : null });
+}
+// The findings section of the current view, built again when the findings change (see refreshFindings)
+const FINDINGS = {
+	"asset.findings": () => (cur()?.project ? findings("asset.findings", ST.findings?.model) : null),
+	"anim.findings": () => (cur()?.project && ST.clip ? findings("anim.findings", ST.findings?.clips[ST.clip]) : null),
+};
+// Replaces only the findings sections of the panel, so a field being edited keeps its focus and value. Returns false
+// when the panel must be painted whole (a findings section appears or goes away).
+export function refreshFindings() {
+	const box = root?.querySelector(".zs-ins");
+	if (!box) return true;
+	const want = ST.ws === "model" ? "asset.findings" : ST.ws === "anim" ? "anim.findings" : null;
+	const el = want ? box.querySelector(`[data-sec="${want}"]`) : null;
+	const fresh = want ? FINDINGS[want]() : null;
+	if (!el || !fresh) return !el && !fresh;
+	el.replaceWith(fresh);
+	return true;
 }
 function assetInspector(a) {
 	const d = a.doc;
 	const groups = [...new Set([...Object.keys(d.groups ?? {}), ...d.shapes.map((s) => s.group ?? "body")])].sort();
 	return [
 		title("box", d.name, a.builtin ? t("Built-in") : null),
-		a.project ? findings("asset.findings", ST.findings?.model) : null,
+		FINDINGS["asset.findings"](),
 		section("asset.info", t("Asset"), [
 			row(t("Name"), text(d.name, (v) => v.trim() && edit((dd) => (dd.name = v.trim()), { structural: true })), { hint: t("Name of the exported files") }),
 			row(t("Description"), text(d.desc ?? "", (v) => edit((dd) => (dd.desc = v), {}))),
@@ -229,7 +249,7 @@ function animInspector(a) {
 	const get = (dd) => dd.clips[ST.clip];
 	return [
 		title("clip", ST.clip, c.loop === false ? t("Once") : t("Loops"), [ibtn("copy", t("Duplicate"), () => A.pickClip(ops.duplicateClip(ST.clip))), ibtn("trash", t("Delete"), () => A.deleteClip(ST.clip))]),
-		a.project ? findings("anim.findings", ST.findings?.clips[ST.clip]) : null,
+		FINDINGS["anim.findings"](),
 		section("anim.clip", t("Clip"), [row(t("Name"), nameField(ST.clip, (v) => ops.renameClip(ST.clip, v))), form(get, CLIP_FIELDS, `clip.${ST.clip}`)]),
 		keySection(d, c),
 		Object.keys(EFFECTS).map((ek) => effectSection(d, c, ek)),
@@ -327,7 +347,11 @@ function body() {
 	const a = cur();
 	if (!a) return [empty(t("No asset selected"))];
 	const d = a.doc;
-	if (ST.ws === "model") return ST.sel.kind === "shape" && d.shapes[ST.sel.shape] ? shapeInspector(d, ST.sel.shape) : ST.sel.kind === "bone" && d.bones[ST.sel.bone] ? boneInspector(d, ST.sel.bone) : assetInspector(a);
+	if (ST.ws === "model") {
+		const part = ST.sel.kind === "shape" && d.shapes[ST.sel.shape] ? shapeInspector(d, ST.sel.shape) : ST.sel.kind === "bone" && d.bones[ST.sel.bone] ? boneInspector(d, ST.sel.bone) : null;
+		// the model's findings stay under the title while a shape or bone is open
+		return part ? [part[0], FINDINGS["asset.findings"](), ...part.slice(1)] : assetInspector(a);
+	}
 	if (ST.ws === "style") return ST.sel.mat && d.materials[ST.sel.mat] ? materialInspector(d, ST.sel.mat) : styleInspector(a);
 	if (ST.ws === "anim") return animInspector(a);
 	return lightInspector();

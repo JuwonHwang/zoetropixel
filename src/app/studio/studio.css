@@ -245,7 +245,7 @@
 .zs-finding { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere; }
 .zs-finding > svg { flex: none; margin-top: 2px; color: var(--text-3); }
 .zs-finding.error, .zs-finding.error > svg { color: var(--danger-text); }
-.zs-finding.stale { opacity: 0.55; }
+.zs-sec-head .tag { margin-left: 6px; padding: 0 5px; border-radius: 3px; background: var(--surface-3); color: var(--text-2); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
 .zs-stats { display: flex; gap: 12px; padding-top: 4px; color: var(--text-3); }
 .zs-stats b { color: var(--text); font: 600 12px var(--mono); margin-right: 4px; }
 .zs .zs-link-row { justify-content: flex-start; width: 100%; border-color: transparent; background: transparent; color: var(--text-2); padding: 0 4px; font-weight: 400; }
