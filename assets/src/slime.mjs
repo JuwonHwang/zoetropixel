@@ -1,5 +1,5 @@
 // Prince slime: teal jelly with a tilted gold crown, big eyes, two stubby pseudopods and a glowing core in its belly.
-import { createKit, r, m, rm, st } from "../../src/engine/kit.mjs";
+import { createKit, r, m, st } from "../../src/engine/kit.mjs";
 
 const k = createKit("slime", { desc: "Teal jelly slime with a tilted crown, big eyes, stubby pseudopods and a glowing pink core", size: 3.2, pivot: [0.5, 0.8], style: { angle: 325, elev: 14 } });
 
