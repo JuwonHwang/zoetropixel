@@ -15,6 +15,7 @@ import { IS_MAC, syncNativeMenu } from "./native-menu.js";
 import { STAGE_IDS, STAGE_LABEL, jobPart, promptCard, setStage, stageOpen, stageState } from "./nodes.js";
 import { dropVersion } from "./project.js";
 import { t } from "../i18n/i18n.js";
+import { dragItem } from "./dnd.js";
 import { BUILTIN, flushProjectEdits, projectAssetState, setFindings, setRenderable, setStageWorkspaces, studioScreen, titleContent, statusContent } from "./studio.js";
 // ---------- Drawing: whole app ----------
 export let drawers = []; // redrawn during playback
@@ -382,7 +383,7 @@ export function overview() {
 	const card = (x, d) =>
 		h(
 			"div",
-			{ className: "ov-item" },
+			{ className: "ov-item", ...(x ? dragItem(x.rel, x.name) : {}) },
 			h(
 				"button",
 				{ type: "button", className: `ov-card${d ? " open" : ""}`, title: x?.rel ?? d?.name, onclick: () => (d ? activate(d.id) : openAsset(x.rel)) },
@@ -404,13 +405,13 @@ export function overview() {
 	const group = (dir) => {
 		const list = assets.filter((x) => parent(x.rel) === dir);
 		const cards = [...(dir === "" ? fresh.map((d) => card(null, d)) : []), ...list.map((x) => card(x, S.docs.find((d) => d.rel === x.rel)))];
-		if (dir === "") return cards.length ? h("div", { className: "ov-grid" }, ...cards) : null;
+		if (dir === "") return cards.length ? h("div", { className: "ov-grid ov-top", "data-drop-dir": "" }, ...cards) : null;
 		return h(
 			"section",
-			{ className: "ov-folder", "aria-label": dir },
+			{ className: "ov-folder", "aria-label": dir, "data-drop-dir": dir },
 			h(
 				"header",
-				{ className: "ov-folder-head" },
+				{ className: "ov-folder-head", ...dragItem(dir, dir) },
 				icon("folder", 14),
 				h("b", {}, dir),
 				h("span", { className: "count" }, String(list.length)),
@@ -429,7 +430,7 @@ export function overview() {
 	const groups = ["", ...folders].map(group).filter(Boolean);
 	return h(
 		"section",
-		{ className: "overview", "aria-label": t("Project overview") },
+		{ className: "overview", "aria-label": t("Project overview"), "data-drop-dir": "" },
 		h(
 			"header",
 			{ className: "ov-head" },
@@ -821,14 +822,20 @@ export function explorer() {
 	}
 	// folders that keep no asset yet are listed too (not while searching)
 	if (!q) for (const f of S.project?.folders ?? []) if (!dirs.has(f)) dirs.set(f, []);
-	const order = [...dirs.keys()].sort((a, b) => a.localeCompare(b));
+	// by folder name, step by step, so a folder's own folders follow it ("deco", "deco/tree", "deco-old")
+	const byPath = (a, b) => {
+		const x = a.split("/"), y = b.split("/");
+		for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].localeCompare(y[i]);
+		return x.length - y.length;
+	};
+	const order = [...dirs.keys()].sort(byPath);
 	const fresh = S.docs.filter((d) => !d.path && (!q || fileName(d).toLowerCase().includes(q)));
 	const search = h("input", { id: "exp-search", type: "text", placeholder: t("Search assets"), value: S.expQuery, spellcheck: "false", "aria-label": t("Search assets"), oninput: (e) => ((S.expQuery = e.target.value), renderAll()), onkeydown: (e) => e.key === "Escape" && ((S.expQuery = ""), renderAll()) });
 	const row = (x, depth) => {
 		const d = S.docs.find((o) => o.rel === x.rel);
 		return h(
 			"li",
-			{ className: "tree-item" },
+			{ className: "tree-item", "data-drop-dir": x.rel.includes("/") ? x.rel.slice(0, x.rel.lastIndexOf("/")) : "", ...dragItem(x.rel, x.name) },
 			treeRow({ name: x.name, title: [x.rel, x.card?.brief].filter(Boolean).join("\n"), depth, doc: d, model: x.card?.model, versions: x.card?.versions, onclick: () => openAsset(x.rel) }),
 			h("button", { type: "button", className: "icon tree-del", title: t("Move to Trash"), "aria-label": t("Move {file} to Trash", { file: x.rel }), onclick: () => trashAsset(x.rel) }, icon("trash", 12)),
 		);
@@ -848,16 +855,20 @@ export function explorer() {
 		h("div", { className: "exp-search" }, icon("zoom", 12), search),
 		h(
 			"ul",
-			{ className: "tree", id: "left-body", role: "tree" },
+			{ className: "tree", id: "left-body", role: "tree", "data-drop-dir": "" },
 			h("li", { className: "tree-item" }, h("button", { type: "button", className: `tree-row${S.active == null ? " on" : ""}`, "aria-current": S.active == null ? "page" : null, onclick: showOverview }, icon("grid", 13), h("span", { className: "tree-name" }, t("Overview")), h("span", { className: "count" }, String(S.project?.assets.length ?? 0)))),
 			...fresh.map((d) => h("li", { className: "tree-item" }, treeRow({ name: fileName(d), title: t("Not saved yet"), depth: 0, doc: d, onclick: () => activate(d.id) }))),
 			...order.flatMap((dir) => {
 				const list = dirs.get(dir);
 				if (!dir) return list.map((x) => row(x, 0));
+				// a folder inside another is listed under it, one step in, and hidden while a folder above it is closed
+				const names = dir.split("/");
+				if (!q && names.slice(0, -1).some((_, i) => S.expClosed.has(names.slice(0, i + 1).join("/")))) return [];
+				const depth = q ? 0 : names.length - 1;
 				const closed = S.expClosed.has(dir) && !q;
 				return [
-					h("li", { className: "tree-item" }, h("button", { type: "button", className: "tree-row tree-dir", "aria-expanded": String(!closed), title: dir, onclick: () => (closed ? S.expClosed.delete(dir) : S.expClosed.add(dir), renderAll()) }, icon(closed ? "right" : "down", 11), icon("folder", 13), h("span", { className: "tree-name" }, dir), h("span", { className: "count" }, String(list.length)))),
-					...(closed ? [] : list.map((x) => row(x, 1))),
+					h("li", { className: "tree-item", "data-drop-dir": dir, ...dragItem(dir, dir) }, h("button", { type: "button", className: "tree-row tree-dir", style: `padding-left:${8 + depth * 14}px`, "aria-expanded": String(!closed), title: dir, onclick: () => (closed ? S.expClosed.delete(dir) : S.expClosed.add(dir), renderAll()) }, icon(closed ? "right" : "down", 11), icon("folder", 13), h("span", { className: "tree-name" }, q ? dir : names.at(-1)), h("span", { className: "count" }, String(list.length)))),
+					...(closed ? [] : list.map((x) => row(x, depth + 1))),
 				];
 			}),
 			!assets.length && !fresh.length ? h("li", { className: "muted small exp-empty" }, q ? t('No assets match "{q}".', { q: S.expQuery }) : t("This project has no assets yet.")) : null,
