@@ -8,6 +8,7 @@ import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
 import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, restoreUnsaved, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset, makeFolder, moveItem, trashFolder, cleanFolderName } from "./files.js";
 import { backupOf } from "./backup.js";
+import { pixelate } from "./pixelate.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
 import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady } from "./flow.js";
 import { agentPanel, animBase, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
@@ -733,7 +734,12 @@ export function imageStage(d, box, r) {
 	}
 	const sel = d.candSel ?? d.concept ?? d.cands[0];
 	const url = ASSETS.get(candKey(sel, d)).url;
-	const fitSize = Math.min(r.width - 64, r.height - 48);
+	// The pixel example beside the picture, at a whole-number zoom about half the stage's height
+	const spriteH = d.height || 32;
+	const px = pixelExample(url, spriteH, d.palette?.colors ?? []);
+	const pxZoom = Math.max(1, Math.floor(Math.min(256, (r.height - 48) / 2) / spriteH));
+	const pxSize = spriteH * pxZoom;
+	const fitSize = Math.min(r.width - 64 - pxSize - 24, r.height - 48);
 	const nat = NATURAL.get(url);
 	d._fit = nat ? fitSize / nat : 1;
 	const zoom = stageView(d).zoom;
@@ -758,7 +764,38 @@ export function imageStage(d, box, r) {
 		const py = Math.round(((e.clientY - rr.top) / rr.height) * 100);
 		addMark(d, { kind: "image", cand: sel, px, py, label: t("{name} · x {px}% · y {py}%", { name: sel === d.concept ? t("Reference image") : t("Candidate {n}", { n: sel + 1 }), px, py }) });
 	});
-	put(box, frame);
+	const example = h(
+		"figure",
+		{ className: "pixel-example", title: t("Reduced from the picture by fixed rules. The sprite itself is drawn from the 3D model.") },
+		px ? h("img", { src: px, alt: t("Pixel example"), draggable: "false", style: `width:${pxSize}px;height:${pxSize}px` }) : h("div", { className: "pixel-example-empty", style: `width:${pxSize}px;height:${pxSize}px` }),
+		h("figcaption", {}, t("Pixel example · {h}px", { h: spriteH })),
+	);
+	put(box, h("div", { className: "concept-row" }, frame, example));
+}
+// A rule-based pixel version of a picture at the sprite height and palette (pixelate.js), as a data URL. Made once
+// per picture, height and palette; null until it is ready (the stage is drawn again then)
+const PIXEL_EXAMPLES = new Map();
+function pixelExample(url, height, colors) {
+	const key = `${height}|${colors.join()}|${url}`;
+	if (PIXEL_EXAMPLES.has(key)) return PIXEL_EXAMPLES.get(key);
+	PIXEL_EXAMPLES.set(key, null);
+	if (PIXEL_EXAMPLES.size > 48) PIXEL_EXAMPLES.delete(PIXEL_EXAMPLES.keys().next().value);
+	const im = new Image();
+	im.onload = () => {
+		// Pictures are read at most 512 px on a side: enough for any sprite height, and quick
+		const k = Math.min(1, 512 / Math.max(im.naturalWidth, im.naturalHeight));
+		const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.naturalWidth * k)), height: Math.max(1, Math.round(im.naturalHeight * k)) });
+		const g = c.getContext("2d", { willReadFrequently: true });
+		g.drawImage(im, 0, 0, c.width, c.height);
+		const s = pixelate(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { height, colors });
+		if (!s) return;
+		const o = Object.assign(document.createElement("canvas"), { width: s.w, height: s.h });
+		o.getContext("2d").putImageData(new ImageData(s.data, s.w, s.h), 0, 0);
+		PIXEL_EXAMPLES.set(key, o.toDataURL("image/png"));
+		renderAll();
+	};
+	im.src = url;
+	return null;
 }
 
 // Canvas input: wheel (with Ctrl · Cmd · Alt) = zoom at cursor; middle button · Space + drag · hand tool = pan; zoom tool = click to zoom (Alt zooms out)
