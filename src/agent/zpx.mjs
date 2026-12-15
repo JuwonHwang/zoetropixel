@@ -26,15 +26,17 @@ if (!existsSync(asset)) {
 }
 mkdirSync(join(root, "preview"), { recursive: true });
 const out = (f) => join(root, "preview", f);
-// The view angle of the sheet (job.json settings.elev), so the form is judged as the sprite will be seen
-const elev = (() => {
+// The sheet's view angle and sprite drawing settings (job.json settings.elev and settings.style), so the figure is
+// judged as the sprite will be drawn
+const sheet = (() => {
 	try {
-		return JSON.parse(readFileSync(job, "utf8").replace(/^﻿/, "")).settings?.elev ?? null;
+		return JSON.parse(readFileSync(job, "utf8").replace(/^\uFEFF/, "")).settings ?? {};
 	} catch {
-		return null;
+		return {};
 	}
 })();
-const style = (o) => JSON.stringify({ ...(elev == null ? {} : { elev }), ...o });
+const elev = sheet.elev ?? null;
+const style = (o) => JSON.stringify({ ...(sheet.style && typeof sheet.style === "object" ? sheet.style : {}), ...(elev == null ? {} : { elev }), ...o });
 let args;
 let note = null;
 if (cmd === "validate") args = ["validate", asset, "--job", job, ...(existsSync(join(here, "base.zpa.json")) ? ["--base", join(here, "base.zpa.json")] : [])];

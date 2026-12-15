@@ -1017,7 +1017,7 @@ pub fn contract(e: &Engine, stage: &Stage, files: &Value, feedback: Option<&str>
     o.insert("task".into(), json!(task));
     o.insert("prompt".into(), json!(e.request.prompt));
     o.insert("files".into(), files.clone());
-    o.insert("settings".into(), json!({ "height": s.height, "frame": [s.height, s.height], "angles": s.angles, "elev": s.elev, "palette": s.palette, "engine_fps": crate::anim::FPS }));
+    o.insert("settings".into(), json!({ "height": s.height, "frame": [s.height, s.height], "angles": s.angles, "elev": s.elev, "palette": s.palette, "style": s.style, "engine_fps": crate::anim::FPS }));
     o.insert("clips".into(), json!(wanted));
     o.insert("scope".into(), json!({ "may_change": stage.scope, "note": "\"*\" = any part. Parts outside the scope must stay byte-for-byte as they are; the app refuses the result otherwise." }));
     if let Some(c) = stage.id.strip_prefix("clip:") {
@@ -1042,7 +1042,7 @@ pub fn settings_of_contract(job: &Value) -> RenderSettings {
         angles: s["angles"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64().map(|v| v as f32)).collect()).filter(|a: &Vec<f32>| !a.is_empty()).unwrap_or_else(|| RenderSettings::default().angles),
         elev: s["elev"].as_f64().unwrap_or(30.0) as f32,
         palette: s["palette"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-        style: json!({}),
+        style: if s["style"].is_object() { s["style"].clone() } else { json!({}) },
         clips,
     }
 }

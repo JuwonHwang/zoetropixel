@@ -86,6 +86,18 @@ export function openPanel(d, kind) {
 }
 // Settings used to make a step: if they differ from the current ones, show a redo button
 export const palKey = (d) => d.palette?.colors?.join() ?? "";
+// The sprite drawing settings of the sheet (outline, inner lines, tones), as compared between versions
+export const styleKey = (d) => JSON.stringify(Object.fromEntries(Object.entries(d.spriteStyle ?? {}).sort()));
+// Changes one sprite drawing setting (the studio's Sprite section); undefined goes back to the asset's own value.
+// It is a sheet setting: the next version uses it and the asset is not edited
+export function setSpriteStyle(d, k, v) {
+	const s = { ...(d.spriteStyle ?? {}) };
+	if (v === undefined) delete s[k];
+	else s[k] = v;
+	d.spriteStyle = s;
+	touch(d);
+	renderAll();
+}
 export const framesKey = (d) => JSON.stringify(d.frames ?? null);
 // Requested loop settings of the motions { id: true | false }
 export const loopsKey = (d) => JSON.stringify(d.loops && Object.keys(d.loops).length ? d.loops : null);
@@ -110,7 +122,7 @@ export const animsChanged = (d) => !!d.versions.length && [...d.anims].sort().jo
 export function enginePending(d) {
 	const spec = specOf(d);
 	if (!d.versions.length || !spec || !d.eng?.has_asset) return false;
-	return (spec.snap != null && d.eng.head != null && spec.snap !== d.eng.head) || spec.elev !== d.elev || spec.pal !== palKey(d) || spec.height !== d.height || (spec.frames ?? "null") !== framesKey(d) || (spec.loops ?? "null") !== loopsKey(d) || anglesChanged(d) || animsChanged(d);
+	return (spec.snap != null && d.eng.head != null && spec.snap !== d.eng.head) || spec.elev !== d.elev || spec.pal !== palKey(d) || (spec.sty ?? "{}") !== styleKey(d) || spec.height !== d.height || (spec.frames ?? "null") !== framesKey(d) || (spec.loops ?? "null") !== loopsKey(d) || anglesChanged(d) || animsChanged(d);
 }
 export function redoList(d) {
 	const out = [];
@@ -133,7 +145,7 @@ export const nextVer = (d) => Math.max(d.verSeq ?? 0, d.versions.at(-1)?.n ?? 0)
 export const verLabel = (v) => v.name || v.note;
 // n, snap: the version number and the asset snapshot come from Rust (project.rs), which keeps the same list
 export function addVersion(d, note, src, n = nextVer(d), snap = null) {
-	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, frames: framesKey(d), anims: [...d.anims], loops: loopsKey(d), snap };
+	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), sty: styleKey(d), height: d.height, frames: framesKey(d), anims: [...d.anims], loops: loopsKey(d), snap };
 	d.verSeq = n;
 	d.versions.push({ n, at: Date.now(), note, src, cost: null, maps: ASSETS.has(`${src}:nm`), spec });
 	d.current = n;
@@ -813,6 +825,7 @@ export async function engineRestore(d, n) {
 	d.dirs = s.angles.length;
 	d.elev = s.elev;
 	if ((d.palette?.colors ?? []).join() !== s.palette.join()) d.palette = s.palette.length ? { name: d.palette?.name ?? t("Planned palette"), colors: [...s.palette] } : null;
+	d.spriteStyle = s.style && typeof s.style === "object" ? { ...s.style } : {};
 	d.anims = s.clips.map((c) => c.id);
 	const per = {}, loops = {};
 	for (const c of s.clips) {

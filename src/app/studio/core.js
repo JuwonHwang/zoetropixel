@@ -212,7 +212,11 @@ export const STYLE_DEFAULT = { res: 64, angle: 0, elev: 15, projection: "ortho",
 // Value in effect: preview override, then the asset's own style, then the engine default
 // A project asset's sheet is drawn with the board's view angle and palette (engine project.rs style_for): the
 // preview starts from them too, so what the model stage shows is what the next sheet holds
-export const sheetStyle = () => (cur()?.project && ST.sheet ? { elev: ST.sheet.elev, ...(ST.sheet.palette?.length ? { palette: ST.sheet.palette } : {}) } : {});
+// How the sprite is drawn (outline, inner lines, tones) is a setting of the sheet, like its palette: on a project's
+// asset these are kept with the sheet settings, not in the asset, so changing them never edits the model
+export const SHEET_STYLE_KEYS = ["outline", "outline_color", "outline_dark", "inner_lines", "bands"];
+const onSheet = () => !!(cur()?.project && ST.sheet && ST.sheetStyleSet);
+export const sheetStyle = () => (cur()?.project && ST.sheet ? { elev: ST.sheet.elev, ...(ST.sheet.palette?.length ? { palette: ST.sheet.palette } : {}), ...(ST.sheet.style ?? {}) } : {});
 // The style the views render with: the preview overrides over the sheet's values (the asset's own come from the engine)
 export const viewStyle = () => ({ ...sheetStyle(), ...ST.style });
 export const styleNow = (k) => ST.style[k] ?? sheetStyle()[k] ?? cur()?.doc.style?.[k] ?? STYLE_DEFAULT[k];
@@ -229,6 +233,12 @@ export function setStyle(k, v, { key = `style.${k}` } = {}) {
 		return;
 	}
 	delete ST.style[k];
+	if (SHEET_STYLE_KEYS.includes(k) && onSheet()) {
+		ST.sheetStyleSet(k, v);
+		bus.render(30);
+		bus.paint("vpbar", "inspector", "status");
+		return;
+	}
 	edit((d) => {
 		d.style = { ...(d.style && typeof d.style === "object" ? d.style : {}) };
 		if (v === undefined) delete d.style[k];
@@ -240,9 +250,12 @@ export const overrides = () => Object.keys(ST.style).filter((k) => k !== "res");
 export function keepOverrides() {
 	const ks = overrides();
 	if (!ks.length) return;
-	const vals = Object.fromEntries(ks.map((k) => [k, ST.style[k]]));
+	const sheet = onSheet() ? ks.filter((k) => SHEET_STYLE_KEYS.includes(k)) : [];
+	for (const k of sheet) ST.sheetStyleSet(k, ST.style[k]);
+	const vals = Object.fromEntries(ks.filter((k) => !sheet.includes(k)).map((k) => [k, ST.style[k]]));
 	ST.style = { res: ST.style.res };
-	edit((d) => (d.style = { ...(d.style && typeof d.style === "object" ? d.style : {}), ...vals }), { structural: true });
+	if (Object.keys(vals).length) edit((d) => (d.style = { ...(d.style && typeof d.style === "object" ? d.style : {}), ...vals }), { structural: true });
+	else bus.render(30);
 	bus.paint("vpbar");
 }
 export function dropOverrides() {
