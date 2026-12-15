@@ -188,6 +188,81 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AssetEntry>) {
     }
 }
 
+// ---------- Folders that keep assets ----------
+/// The folders of a project that are not assets (folders such as monster/ or deco/ that keep assets, empty or not),
+/// as paths from the project folder, sorted. Hidden folders, build folders and folders inside an asset are left out.
+pub fn list_folders(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    walk_folders(root, root, 0, &mut out);
+    out.sort_by_key(|r| r.to_lowercase());
+    out
+}
+fn walk_folders(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        let n = ent.file_name().to_string_lossy().into_owned();
+        if n.starts_with('.') || SKIP.contains(&n.as_str()) || !ent.file_type().map(|t| t.is_dir()).unwrap_or(false) || p.join(ASSET_FILE).is_file() {
+            continue;
+        }
+        out.push(p.strip_prefix(root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default());
+        walk_folders(root, &p, depth + 1, out);
+    }
+}
+/// A path from the project folder ("monster/slime"): names joined by "/", none empty, hidden, "." or "..", and no
+/// folder on the way that is an asset (nothing is kept inside an asset).
+fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let names: Vec<&str> = rel.split('/').collect();
+    if rel.is_empty() || names.iter().any(|n| n.is_empty() || n.starts_with('.') || n.contains('\\') || n.contains(':')) || names.len() > MAX_DEPTH {
+        return Err(format!("not a folder path in the project: {rel:?}"));
+    }
+    let mut p = root.to_path_buf();
+    for (i, n) in names.iter().enumerate() {
+        p.push(n);
+        if i + 1 < names.len() && p.join(ASSET_FILE).is_file() {
+            return Err(format!("{} is an asset; folders are not kept inside an asset", names[..=i].join("/")));
+        }
+    }
+    Ok(p)
+}
+/// Makes a folder for assets (and the folders on its way).
+pub fn make_folder(root: &Path, rel: &str) -> Result<(), String> {
+    let p = inside(root, rel)?;
+    if p.join(ASSET_FILE).is_file() {
+        return Err(format!("{rel} is an asset"));
+    }
+    std::fs::create_dir_all(&p).map_err(|e| format!("{rel}: {e}"))
+}
+/// Moves or renames an asset or a folder of the project: `from` becomes `to` (both paths from the project folder;
+/// the folder `to` goes in must exist). An asset that gets another name keeps its engine asset file named after it.
+pub fn move_folder(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let src = inside(root, from)?;
+    let dst = inside(root, to)?;
+    if !src.is_dir() {
+        return Err(format!("{from} is not in the project"));
+    }
+    if to == from || to.starts_with(&format!("{from}/")) {
+        return Err(format!("{from} cannot go into itself"));
+    }
+    if dst.exists() {
+        return Err(format!("{to} already exists"));
+    }
+    if !dst.parent().map(Path::is_dir).unwrap_or(false) {
+        return Err(format!("the folder of {to} does not exist"));
+    }
+    let asset = src.join(ASSET_FILE).is_file();
+    let old_file = asset_file(&src);
+    std::fs::rename(&src, &dst).map_err(|e| format!("{from} → {to}: {e}"))?;
+    let moved = dst.join(old_file.file_name().unwrap_or_default());
+    if asset && moved.is_file() && moved != asset_file(&dst) {
+        std::fs::rename(&moved, asset_file(&dst)).map_err(|e| format!("{to}: {e}"))?;
+    }
+    Ok(())
+}
+
 // ---------- Asset ----------
 /// File of the engine asset in an asset folder: "<folder name>.zpa.json".
 pub fn asset_file(dir: &Path) -> PathBuf {

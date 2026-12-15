@@ -469,6 +469,8 @@ pub fn run() {
             project::project_close,
             project::project_folder_open,
             project::project_folder_list,
+            project::project_folder_make,
+            project::project_folder_move,
             project::project_folder_save,
             project::asset_open,
             project::asset_write,

@@ -275,7 +275,7 @@ Decide on 4 looks that each interpret the job.json description ("${d.brief}") di
 Put these in each prompt: single subject, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
 Draw exactly what the description says; do not add anything it does not mention.${refs.length ? `\nThe user attached reference images: ${refs.join(", ")}. Open them. Where the description refers to them, carry what it asks for into the prompts. The image engine also receives these images.` : ""}
 The sprite height is small at ${d.height}px. Have it drawn with big chunks and a clear silhouette that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
-Also write title.txt: a short title for this file (1 to 3 words) in the language of the description.
+Also write title.txt: a short title for the file in English: 1 to 3 lowercase words joined by hyphens (for example forest-slime); it names the asset folder.
 Do not make images. Write only prompts.json and title.txt, then reply with a single word: "Done".`;
 export const pickPrompt = (nums) => `Task: pick a candidate. Open all the candidate images ${nums.map((n) => `cands/cand-${n}.png`).join(", ")}, weigh the description · palette · how readable each is at a small height, choose one, and write {"suggest": number (one of ${nums.join(", ")}), "why": "one sentence on why you chose it, in the same language as your reply"} to pick.json. Reply in 2–3 sentences comparing the candidates, ending by asking the user to choose in the candidates panel.`;
 
@@ -336,7 +336,7 @@ export function realCands(d, feedback) {
 }
 
 // Motions that would suit this model, offered in the animation stage (none selected)
-const animsJsonRule = `Also write anims.json: a JSON array of 3 to 6 motions for a game sprite that suit this subject and its parts, [{"id": "lowercase_english_id", "name": "short name in the language of your reply", "desc": "one sentence on the motion, same language"}]. Do not add them to asset.zpa.json.`;
+const animsJsonRule = `Also write anims.json: a JSON array of 3 to 6 motions for a game sprite that suit this subject and its parts, [{"id": "lowercase_english_id", "name": "the same as id", "desc": "one sentence on the motion, in the language of your reply"}]. Do not add them to asset.zpa.json.`;
 async function readSuggest(d, dir) {
 	const list = await readJson(`${dir}/anims.json`).catch(() => null);
 	if (!Array.isArray(list)) return;
@@ -368,11 +368,13 @@ export function realSuggestBrief(d) {
 	renderAll();
 }
 // File-safe, short: the first words of the description
+// A file and folder name in English: lowercase words joined by hyphens, at most 32 characters. "" when the text has
+// no English letters or digits (a title written in another language does not name the file).
 export function tempTitle(text) {
-	const s = text.replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim();
-	if (s.length <= 24) return s || t("Untitled");
-	const cut = s.slice(0, 24);
-	return (cut.lastIndexOf(" ") > 8 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).trim();
+	const s = String(text ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+	if (s.length <= 32) return s;
+	const cut = s.slice(0, 32);
+	return (cut.lastIndexOf("-") > 8 ? cut.slice(0, cut.lastIndexOf("-")) : cut).replace(/-+$/, "");
 }
 export function setBrief(d, text) {
 	if (d.job) return;
@@ -386,7 +388,7 @@ export function startFromForm(d) {
 	say(d, { who: "user", text: d.brief, stage: "image" });
 	d.setupStep = null;
 	// A temporary title from the description until the file is saved (the agent gives a shorter one with the candidates)
-	if (!d.path) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
+	if (!d.path && tempTitle(d.brief)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
 	for (const k of ["palette", "view", "size"]) openPanel(d, k);
 	startCreate(d);
 }
@@ -431,12 +433,12 @@ export const planPrompt = (d, refs, own) => {
 	const set = Object.entries(d.src?.timing ?? {}).flatMap(([id, o]) => (d.anims.includes(id) ? Object.keys(o).map((k) => `${id} ${k}`) : []));
 	return `Task: plan. Read the description in job.json${refs.length ? ` and open the reference images ${refs.join(", ")} (the user attached them to the description)` : ""}${own.length ? ` and open the user's own drawing${own.length > 1 ? "s" : ""} ${own.join(", ")} (the sprite will be built from it)` : ""}. Decide the settings for a game sprite and write plan.json:
 {
- "title": "a short title for the file, 1 to 3 words, in the language of the description",
+ "title": "a short title for the file in English: 1 to 3 lowercase words joined by hyphens (for example forest-slime); it names the asset folder",
  "palette": {"builtin": "one id of: ${BUILTIN_PALETTES.map((p) => `${p.id} (${p.name}, ${p.colors.length} colors)`).join(", ")}"} or {"name": "short name", "colors": ["#rrggbb", ...]} (2 to 32 colors from dark to light, the outline color first),
  "view": camera angle in degrees from -90 to 90 (0 side view, 30 quarter view, 90 top-down),
  "height": sprite height in pixels, 8 to 128 (the frame is a square of this size),
  "directions": one of 1, 2, 4, 8, 16,
- "anims": [{"id": "lowercase_english_id (use idle, walk, run, attack, hit or down when the motion is one of those)", "name": "short name in the language of the description", "desc": "one sentence on the motion, same language", "sec": length of one pass in seconds (0.05 to 10) or null, "fps": frames per second (1 to 60) or null, "loop": true (the motion repeats) or false (it plays once and ends) or null}],
+ "anims": [{"id": "lowercase_english_id (use idle, walk, run, attack, hit or down when the motion is one of those)", "name": "the same as id", "desc": "one sentence on the motion, in the language of the description", "sec": length of one pass in seconds (0.05 to 10) or null, "fps": frames per second (1 to 60) or null, "loop": true (the motion repeats) or false (it plays once and ends) or null}],
  "quotes": ["phrases copied exactly from the description that decided the values above"]
 }
 Take every value the description states. Where it says nothing, choose what suits the subject and a game sprite. Leave anims empty for an object that does not move.${fixed.length ? `\nThe user set these by hand; leave them out of plan.json: ${fixed.join(", ")}.` : ""}${set.length ? `\nThe user set these motion values by hand; the app keeps them whatever plan.json says: ${set.join(", ")}.` : ""}
@@ -486,7 +488,7 @@ export function applyPlan(d, p) {
 	d.src = src;
 	d.spriteSet = true;
 	const title = String(p.title ?? "").trim();
-	if (title && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(title)), (d.autoName = d.name);
+	if (tempTitle(title) && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(title)), (d.autoName = d.name);
 	d.plan = { at: Date.now(), quotes: (Array.isArray(p.quotes) ? p.quotes : []).map((q) => String(q).trim()).filter((q) => q.length > 1 && d.brief.includes(q)).slice(0, 40) };
 }
 // Image files handed to the agent: reference images (refs/) and the user's own images (own/)
@@ -517,7 +519,7 @@ const hasInput = (d) => !!(d.brief.trim() || d.refs?.length || d.mine?.length);
 function firstWords(d) {
 	d.brief = d.brief.trim();
 	if (!d.plan && !d.created && d.brief) say(d, { who: "user", text: d.brief, stage: "image" });
-	if (d.brief && !d.plan && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
+	if (tempTitle(d.brief) && !d.plan && !d.path && (!d.autoName || d.name === d.autoName)) (d.name = tempTitle(d.brief)), (d.autoName = d.name);
 }
 export function realPlan(d) {
 	if (d.job || d.voxel || !hasInput(d)) return;

@@ -458,3 +458,33 @@ fn findings_are_marked_old_when_what_they_checked_changes() {
     assert_eq!(s["model"]["reported"], json!(true));
     assert_eq!(s["model"]["current"], json!(false));
 }
+
+#[test]
+fn folders_keep_assets_and_move_them() {
+    let root = temp("folders");
+    std::fs::create_dir_all(&root).unwrap();
+    folder::write_asset(&root.join("slime"), &json!({}), &json!({}), &built()).unwrap();
+    folder::make_folder(&root, "monster").unwrap();
+    folder::make_folder(&root, "deco/tree").unwrap();
+    std::fs::create_dir_all(root.join(".git/x")).unwrap();
+    assert_eq!(folder::list_folders(&root), vec!["deco", "deco/tree", "monster"]);
+    // an asset goes into a folder with its engine asset file
+    folder::move_folder(&root, "slime", "monster/slime").unwrap();
+    assert!(root.join("monster/slime/slime.zpa.json").is_file());
+    assert_eq!(folder::list_assets(&root).iter().map(|a| a.rel.as_str()).collect::<Vec<_>>(), ["monster/slime"]);
+    // a new name renames the engine asset file too
+    folder::move_folder(&root, "monster/slime", "monster/blob").unwrap();
+    assert!(root.join("monster/blob/blob.zpa.json").is_file());
+    // a folder moves with what it keeps, and is renamed the same way
+    folder::move_folder(&root, "monster", "deco/monster").unwrap();
+    assert!(root.join("deco/monster/blob/pipeline.json").is_file());
+    folder::move_folder(&root, "deco/monster", "deco/monsters").unwrap();
+    // refused: into itself, onto a taken name, into an asset, out of the project, into a missing folder
+    assert!(folder::move_folder(&root, "deco", "deco/tree/deco").is_err());
+    assert!(folder::move_folder(&root, "deco/tree", "deco/monsters").is_err());
+    assert!(folder::move_folder(&root, "deco/tree", "deco/monsters/blob/tree").is_err());
+    assert!(folder::move_folder(&root, "deco/tree", "../tree").is_err());
+    assert!(folder::move_folder(&root, "deco/tree", "nowhere/tree").is_err());
+    assert!(folder::make_folder(&root, "deco/monsters/blob/x").is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

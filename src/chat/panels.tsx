@@ -210,14 +210,16 @@ const AddAnim: FC<{ disabled?: boolean }> = ({ disabled }) => {
 	const { host } = useHost();
 	const [name, setName] = useState("");
 	const [desc, setDesc] = useState("");
-	const add = () => name.trim() && (host.addAnim(name, desc), setName(""), setDesc(""));
+	// the name is the motion's id: lowercase English letters, digits and _
+	const id = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+	const add = () => id && (host.addAnim(id, desc), setName(""), setDesc(""));
 	const enter = (e: React.KeyboardEvent) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), add());
 	const box = "border-input bg-well placeholder:text-muted-foreground/70 focus:border-primary/70 h-8 min-w-0 rounded-md border px-2.5 text-[13px] outline-none";
 	return (
 		<div className="flex items-center gap-1.5">
-			<input value={name} disabled={disabled} onChange={(e) => setName(e.target.value)} onKeyDown={enter} placeholder={t("New motion")} aria-label={t("New motion name")} className={cn(box, "w-28 shrink-0")} />
+			<input value={name} disabled={disabled} onChange={(e) => setName(e.target.value)} onKeyDown={enter} placeholder={t("Name in English")} aria-label={t("New motion name")} aria-invalid={!!name.trim() && !id} className={cn(box, "w-28 shrink-0")} />
 			<input value={desc} disabled={disabled} onChange={(e) => setDesc(e.target.value)} onKeyDown={enter} placeholder={t("What it does (optional)")} aria-label={t("What the motion does")} className={cn(box, "flex-1")} />
-			<button type="button" onClick={add} disabled={disabled || !name.trim()} className="border-input bg-well flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-[13px] font-medium enabled:hover:bg-white/6 disabled:opacity-40">
+			<button type="button" onClick={add} disabled={disabled || !id} className="border-input bg-well flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-[13px] font-medium enabled:hover:bg-white/6 disabled:opacity-40">
 				<PlusIcon className="size-3.5" />
 				{t("Add")}
 			</button>
@@ -281,9 +283,9 @@ const FramesField: FC = () => {
 		<div className="flex flex-col gap-1 text-[12.5px]">
 			<div className="text-muted-foreground flex items-center gap-1.5 text-[11.5px]">
 				<span className="min-w-0 flex-1" />
-				<span className="w-14 px-1.5 text-right">{t("Time (s)")}</span>
-				<span className="w-14 px-1.5 text-right">FPS</span>
-				<span className="w-14 px-1.5 text-right">{t("Frames")}</span>
+				<span className="w-14 pr-1.5 text-right whitespace-nowrap">{t("Time (s)")}</span>
+				<span className="w-14 pr-1.5 text-right whitespace-nowrap">FPS</span>
+				<span className="w-14 pr-1.5 text-right whitespace-nowrap">{t("Frames")}</span>
 			</div>
 			<div className="flex items-center gap-1.5">
 				<span className="text-muted-foreground min-w-0 flex-1 truncate">{t("All motions")}</span>
