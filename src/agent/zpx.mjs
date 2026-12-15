@@ -131,7 +131,45 @@ function compare(angle) {
 		console.log("Where the outlines differ most (height from the top of the figure; reach from the figure's centre line, in figure heights; screen left/right):");
 		for (const d of diff) console.log(`  ${d.band} ${d.side}: concept ${d.c.toFixed(2)}, model ${d.m.toFixed(2)} (${d.c > d.m ? "the model is short of the concept" : "the model sticks out further"}). What part of the concept is there, and does the model have it?`);
 	} else console.log("The outlines reach about as far on both sides at every height.");
+	const tone = tones(A, B, H);
+	if (tone.length) {
+		console.log("Where the colors differ most (mean color of the figure at that height, concept vs model):");
+		for (const t of tone) console.log(`  ${t.band}: concept ${t.c} (lightness ${t.lc}), model ${t.m} (lightness ${t.lm}): the model is ${t.lm < t.lc ? "darker" : "lighter"}${t.hue ? " and of another hue" : ""}. Which material is there, and is its color the concept's?`);
+	} else console.log("The colors match the concept at every height.");
 	return 0;
+}
+// Per tenth of the height: the mean color of each figure's pixels; the bands whose lightness differs by more than
+// 0.1 (of 1) or whose hue is clearly another, largest first
+function tones(A, B, H) {
+	const lin = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+	const mean = (c) => {
+		const out = [];
+		for (let k = 0; k < 10; k++) {
+			const acc = [0, 0, 0];
+			let n = 0;
+			for (let y = Math.floor((k * H) / 10); y < Math.floor(((k + 1) * H) / 10); y++)
+				for (let x = 0; x < c.w; x++) {
+					const i = (y * c.w + x) * 4;
+					if (c.d[i + 3] < 128) continue;
+					for (let j = 0; j < 3; j++) acc[j] += lin(c.d[i + j]);
+					n++;
+				}
+			out.push(n ? acc.map((v) => v / n) : null);
+		}
+		return out;
+	};
+	const lab = ([r, g, b]) => {
+		const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+		return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+	};
+	const hex = (c) => "#" + c.map((v) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0")).join("");
+	const a = mean(A), b = mean(B), out = [];
+	for (let k = 0; k < 10; k++) {
+		if (!a[k] || !b[k]) continue;
+		const p = lab(a[k]), q = lab(b[k]), dl = Math.abs(p[0] - q[0]), dc = Math.hypot(p[1] - q[1], p[2] - q[2]);
+		if (dl > 0.1 || dc > 0.06) out.push({ band: `${k * 10}-${k * 10 + 10}%`, c: hex(a[k]), m: hex(b[k]), lc: p[0].toFixed(2), lm: q[0].toFixed(2), hue: dc > 0.06, d: dl + dc });
+	}
+	return out.sort((x, y) => y.d - x.d).slice(0, 4);
 }
 // Per tenth of the height: how far each silhouette reaches left and right of its centre line, at the same height; the bands where they differ by more than 6 % of the height, largest first
 function reach(A, B, H) {
