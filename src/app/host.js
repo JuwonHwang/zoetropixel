@@ -405,7 +405,7 @@ export function docVM(d) {
 		exMaps = !!ev.maps;
 		const nd = exportDirs(d).length;
 		const frames = e.anims.length ? e.anims.reduce((s, a) => s + animLen(ev.src, a) * nd, 0) : nd;
-		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }, ev).map((f) => f.split("/").pop());
+		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }).map((f) => f.split("/").pop());
 		summary = `${files.join(" + ")} · ${sheetOf(ev.src).w}×${sheetOf(ev.src).h} · ${t("{n} frames", { n: frames })}`;
 	}
 	const node = validNode(d);

@@ -485,23 +485,3 @@ fn folders_keep_assets_and_move_them() {
     assert!(folder::make_folder(&root, "deco/monsters/blob/x").is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
-
-#[test]
-fn a_task_does_not_add_particles_or_trails() {
-    use zpx_engine::project::new_fx;
-    let burst = json!({ "t": 0.1, "n": 4, "material": "spark" });
-    let trail = json!({ "bone": "arm", "a": [0, 0, 0], "b": [0, 1, 0], "from": 0, "to": 0.2, "material": "spark" });
-    let base = json!({ "clips": { "fire": { "bursts": [burst] } } });
-    // kept or removed: taken
-    assert!(new_fx(Some(&base), &base).is_empty());
-    assert!(new_fx(Some(&base), &json!({ "clips": { "fire": { "bursts": [] } } })).is_empty());
-    // added to a clip, changed, or in a new clip: refused, per clip
-    let more = json!({ "clips": { "fire": { "bursts": [burst, { "t": 0.3, "n": 2, "material": "dust" }] } } });
-    assert_eq!(new_fx(Some(&base), &more).iter().map(|d| d.code.as_str()).collect::<Vec<_>>(), ["job.fx"]);
-    assert_eq!(new_fx(Some(&base), &json!({ "clips": { "fire": { "bursts": [{ "t": 0.2, "n": 4, "material": "spark" }] } } })).len(), 1);
-    let new_clip = json!({ "clips": { "fire": { "bursts": [burst] }, "swing": { "trails": [trail] } } });
-    let d = new_fx(Some(&base), &new_clip);
-    assert_eq!((d.len(), d[0].section.as_str()), (1, "clip:swing"));
-    // a new model has nothing to keep
-    assert_eq!(new_fx(None, &base).len(), 1);
-}

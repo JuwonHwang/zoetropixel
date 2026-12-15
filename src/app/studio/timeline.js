@@ -5,7 +5,7 @@ import { t } from "../../i18n/i18n.js";
 import { ST, bus, cur, curClip, edit, bottomOpen, savePrefs, EASES, fmt } from "./core.js";
 import { seek, setPlaying, invalidate } from "./engine.js";
 import { ibtn, icon, seg, select, contextMenu, popup } from "./widgets.js";
-import { EFFECTS, effectsFor } from "./schema.js";
+import { EFFECTS } from "./schema.js";
 
 let root = null, actions = {};
 export const setTimelineActions = (a) => (actions = a); // { pickClip, toggleBottom }
@@ -143,8 +143,7 @@ function paintTimeline() {
 		for (const b of bones) rows.push({ id: `b:${b}`, bone: b, label: b, keys: c.keys.map((k, i) => (k.pose?.[b] ? { i, t: k.t } : null)).filter(Boolean) });
 		for (const k of iks) rows.push({ id: `ik:${k}`, ik: k, label: `IK · ${k}`, keys: c.keys.map((kk, i) => (kk.ik?.[k] ? { i, t: kk.t } : null)).filter(Boolean) });
 	}
-	for (const ek of effectsFor(a.doc)) {
-		const def = EFFECTS[ek];
+	for (const [ek, def] of Object.entries(EFFECTS)) {
 		if (!def.span || !c[ek]?.length) continue;
 		rows.push({ id: `fx:${ek}`, label: t(def.name), fx: ek, spans: c[ek].map((x, i) => ({ i, span: def.span(x), title: def.title(x) })) });
 	}

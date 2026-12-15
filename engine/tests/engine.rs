@@ -186,38 +186,3 @@ fn bad_documents_are_rejected_with_a_message() {
     let e = zpx_engine::preview::check(&v.to_string()).unwrap_err();
     assert!(e.contains("no_such_material"), "{e}");
 }
-
-// Trails and particles are drawn as a pass of their own and kept apart from the body: each FX pixel is in front of
-// the body or behind it, never both; back pixels lie on the body; `baked` is back, body and front put together; the
-// other channels are the body's.
-#[test]
-fn fx_are_layers_apart_from_the_body() {
-    let mut a = load_asset(include_str!("../../assets/wisp.zpa.json")).unwrap();
-    // particles leaving the core in every direction, so some pass in front of the wisp and some behind it
-    let cast = a.clips.get_mut("cast").unwrap();
-    cast.bursts = serde_json::from_value(json!([{ "t": 0.3, "pos": [0, 1.3, 0], "n": 40, "dir": [0, 0, 0], "speed": 2.0, "spread": 1, "life": 0.6, "size": 0.1, "material": "core", "seed": 3 }])).unwrap();
-    cast.trails = serde_json::from_value(json!([{ "bone": "core", "a": [0, 1.2, 0], "b": [0, 1.4, 0], "from": 0.2, "to": 0.5, "life": 0.14, "material": "core", "width": 0.07 }])).unwrap();
-    let st = style(&a, json!({ "res": 64 }));
-    let c = render_clip(&a, "cast", &st).unwrap();
-    let with_fx: Vec<&Layers> = c.frames.iter().filter(|l| l.has_fx()).collect();
-    assert!(!with_fx.is_empty(), "cast has trails and particles, so some frames have FX");
-    let (mut front, mut back) = (0, 0);
-    for l in &with_fx {
-        let body = l.body();
-        for i in 0..l.w * l.h {
-            let (f, b, s) = (l.fx_front[i * 4 + 3] > 0, l.fx_back[i * 4 + 3] > 0, body[i * 4 + 3] > 0);
-            assert!(!(f && b), "pixel {i} is in both FX layers");
-            if b {
-                assert!(s, "an FX pixel behind the body lies where there is no body ({i})");
-            }
-            let want = if f { &l.fx_front[i * 4..i * 4 + 4] } else if s { &body[i * 4..i * 4 + 4] } else { &l.fx_back[i * 4..i * 4 + 4] };
-            assert_eq!(&l.baked[i * 4..i * 4 + 4], want, "baked at {i}");
-            assert_eq!(l.albedo[i * 4 + 3] > 0, s, "albedo follows the body at {i}");
-            (front, back) = (front + f as usize, back + b as usize);
-        }
-    }
-    assert!(front > 0 && back > 0, "cast sends FX both in front of and behind the wisp ({front} front, {back} back)");
-    for l in c.frames.iter().filter(|l| !l.has_fx()) {
-        assert!(l.body.is_empty() && l.fx_back.is_empty(), "a frame without FX keeps one image");
-    }
-}

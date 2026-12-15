@@ -211,24 +211,3 @@ fn palette_sample_is_the_figure_cropped_and_drawn_with_the_palette() {
     assert_eq!(a, zpx_engine::preview::palette_sample(&fig, &[], Some(7)).unwrap());
     assert_ne!(a, zpx_engine::preview::palette_sample(&fig, &[], None).unwrap());
 }
-
-#[test]
-fn a_lit_export_of_a_version_with_fx_writes_the_fx_layers() {
-    let s = sheet();
-    let req = |kind: &str| -> gx::Request {
-        serde_json::from_value(json!({ "meta": { "w": 2, "h": 1, "frames": 4, "ms": [100, 120, 100, 80], "tags": [{ "name": "idle_s", "from": 0, "to": 1 }] }, "anims": ["idle"], "dirs": ["s"], "kind": kind, "main": "/out/hero.png", "albedo": "/out/hero_albedo.png", "normal": "/out/hero_n.png", "fx": "/out/hero_fx.png", "fx_back": "/out/hero_fx-back.png" })).unwrap()
-    };
-    let px = s.rgba.clone();
-    let run = |r: &gx::Request, fx: bool| gx::export_fx(r, px.clone(), Some(px.clone()), Some(px.clone()), fx.then(|| (px.clone(), px.clone())));
-    let godot = run(&req("godot"), true).unwrap();
-    let paths: Vec<&str> = godot.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(paths, ["/out/hero_albedo.png", "/out/hero_n.png", "/out/hero_fx.png", "/out/hero_fx-back.png", "/out/hero.png", "/out/hero.tres", "/out/hero_fx.tres", "/out/hero_fx-back.tres"]);
-    // the FX SpriteFrames use their own strip, with the body's animations and no normal map
-    let fx_tres = String::from_utf8(godot[6].1.clone()).unwrap();
-    assert!(fx_tres.contains("path=\"hero_fx.png\"") && fx_tres.contains("&\"idle_s\"") && !fx_tres.contains("normal_texture"));
-    let png = run(&req("png"), true).unwrap();
-    let j: Value = serde_json::from_slice(&png.iter().find(|(p, _)| p.ends_with(".json")).unwrap().1).unwrap();
-    assert_eq!((j["fx"].as_str(), j["fxBack"].as_str()), (Some("hero_fx.png"), Some("hero_fx-back.png")));
-    // asked for FX layers the version does not have
-    assert_eq!(run(&req("png"), false).unwrap_err(), gx::NO_FX);
-}

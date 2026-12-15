@@ -6,7 +6,7 @@
 use crate::export::{self, png_bytes, ramp_lut, ClipMeta, Sheet};
 use crate::render::{Ctx, Layers, KINDS};
 use crate::spec::{Asset, Style};
-use crate::{anim, color::to_hex, render_still};
+use crate::{anim, color::to_hex, render_clip, render_still};
 use rayon::prelude::*;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -17,22 +17,13 @@ fn gray(v: &[u8], alpha: &[u8]) -> Vec<u8> {
 }
 
 pub fn blob(asset_json: &str, style: &Value, clip: Option<&str>) -> Result<Vec<u8>, String> {
-    blob_fx(asset_json, style, clip, |_| Default::default())
-}
-/// The same, with the FX assets the clip places: `lib` gets the model and returns them with the errors of the ones
-/// that cannot be read (folder::fx_lib). The meta's `fx_problems` names placements that are not drawn.
-pub fn blob_fx(asset_json: &str, style: &Value, clip: Option<&str>, lib: impl FnOnce(&Asset) -> (crate::fx::Lib, Vec<String>)) -> Result<Vec<u8>, String> {
     let asset = crate::load_asset(asset_json)?;
-    let (lib, mut fx_problems) = lib(&asset);
-    if let Some(c) = clip.and_then(|c| asset.clips.get(c)) {
-        fx_problems.extend(crate::fx::assemble(&asset, c, &lib).missing);
-    }
     let st = Style::layered(&asset, style);
     let ctx = Ctx::new(&asset, &st)?;
     let t0 = Instant::now();
     let (frames, held, info): (Vec<Layers>, Vec<bool>, Value) = match clip {
         Some(c) if asset.clips.contains_key(c) => {
-            let out = crate::render_clip_fx(&asset, c, &st, &lib)?;
+            let out = render_clip(&asset, c, &st)?;
             let cl = &asset.clips[c];
             (out.frames, out.held, json!({ "name": c, "loop": cl.looped, "duration": cl.duration }))
         }
@@ -46,7 +37,7 @@ pub fn blob_fx(asset_json: &str, style: &Value, clip: Option<&str>, lib: impl Fn
         let v: Vec<Vec<u8>> = frames.iter().map(f).collect();
         png_bytes(w, h, &sh.pack(&v.iter().map(|x| x.as_slice()).collect::<Vec<_>>(), 4))
     };
-    let mut jobs: Vec<(&str, Box<dyn Fn(&Layers) -> Vec<u8> + Sync>)> = vec![
+    let jobs: Vec<(&str, Box<dyn Fn(&Layers) -> Vec<u8> + Sync>)> = vec![
         ("baked", Box::new(|l: &Layers| l.baked.clone())),
         ("albedo", Box::new(|l: &Layers| l.albedo.clone())),
         ("normal", Box::new(|l: &Layers| l.normal.clone())),
@@ -58,13 +49,6 @@ pub fn blob_fx(asset_json: &str, style: &Value, clip: Option<&str>, lib: impl Fn
         ("depth", Box::new(|l: &Layers| gray(&export::depth8(l), &l.material))),
         ("motion", Box::new(|l: &Layers| l.motion.clone())),
     ];
-    // trails and particles apart from the body, for runtime lighting (which lights the body maps only)
-    if frames.iter().any(Layers::has_fx) {
-        let blank = vec![0u8; res * res * 4];
-        let b2 = blank.clone();
-        jobs.push(("fx", Box::new(move |l: &Layers| if l.has_fx() { l.fx_front.clone() } else { blank.clone() })));
-        jobs.push(("fx_back", Box::new(move |l: &Layers| if l.has_fx() { l.fx_back.clone() } else { b2.clone() })));
-    }
     let mut pngs: Vec<(String, Vec<u8>)> = jobs.par_iter().map(|(n, f)| (n.to_string(), pack(f.as_ref()))).collect();
     let (lw, lh, lut) = ramp_lut(&ctx);
     pngs.push(("ramps".into(), png_bytes(lw, lh, &lut)));
@@ -81,7 +65,6 @@ pub fn blob_fx(asset_json: &str, style: &Value, clip: Option<&str>, lib: impl Fn
         "materials": ctx.mats.iter().enumerate().map(|(i, m)| json!({ "id": i, "name": m.name, "kind": KINDS[m.kind as usize], "ramp": m.ramp.iter().map(|c| to_hex(*c)).collect::<Vec<_>>(), "base": m.base, "outline": to_hex(m.outline) })).collect::<Vec<_>>(),
         "style": serde_json::to_value(&st).unwrap(),
         "conventions": export::conventions(&ctx),
-        "fx_problems": fx_problems,
     });
     let mj = serde_json::to_vec(&meta).unwrap();
     let mut out = Vec::with_capacity(4 + mj.len() + off);
@@ -108,7 +91,7 @@ pub fn check(asset_json: &str) -> Result<Value, String> {
 }
 
 /// Every clip (or the named ones) with all channels, meta, GIF previews, the asset document and the reference shader.
-pub fn export_all(asset: &Asset, lib: &crate::fx::Lib, st: &Style, dir: &Path, base: &str, only: Option<&[String]>, single_frames: bool, gif_scale: usize, bg: Option<[u8; 3]>) -> Result<Value, String> {
+pub fn export_all(asset: &Asset, st: &Style, dir: &Path, base: &str, only: Option<&[String]>, single_frames: bool, gif_scale: usize, bg: Option<[u8; 3]>) -> Result<Value, String> {
     let res = st.res as usize;
     let ctx = Ctx::new(asset, st)?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -118,7 +101,7 @@ pub fn export_all(asset: &Asset, lib: &crate::fx::Lib, st: &Style, dir: &Path, b
         if only.map(|o| !o.contains(name)).unwrap_or(false) {
             continue;
         }
-        let c = crate::render_clip_fx(asset, name, st, lib)?;
+        let c = render_clip(asset, name, st)?;
         let fr: Vec<&[u8]> = c.frames.iter().map(|l| l.baked.as_slice()).collect();
         export::write_gif(&dir.join(format!("{base}_{name}.gif")), &fr, res, res, gif_scale, bg)?;
         if single_frames {

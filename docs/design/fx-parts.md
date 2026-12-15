@@ -10,7 +10,14 @@ Two changes to what an asset is. Branch: `fx-parts`.
    names slots and the parts they hold; parts are shared by every model whose skeleton has the bones they use. A
    sheet is drawn for each combination the user picks; the game chooses a sheet, nothing is composed at run time.
 
-FX come first: they settle what stays in a model document, and parts build on that. Before either, the agent
+**Outcome of the FX part (2026-12-15): FX are not part of the app.** Steps 0 to 2 were built (FX assets placed
+on model clips, drawn as layers apart from the body, stored and exported), then removed again by the user's
+decision: the app makes the figure and its motion; effects and hit stops are the game's. The engine has no
+particles, trails, FX placements, FX layers or hit stops any more; a model's clips hold keys, `osc`, `on` and
+`smears`. Fields of those kinds left in saved documents are ignored. The sections below record the design and
+what was measured, for the parts that build on it (commit `d128b24` holds the FX implementation).
+
+FX came first: they settle what stays in a model document, and parts build on that. Before either, the agent
 stops making effects (step 0): effects made inside a model cannot be told apart from the body afterwards (mech's
 muzzle flash is a shape like any other), so they are left out from the start and added as FX when needed.
 
@@ -191,13 +198,19 @@ light the sprite keeps working unchanged; the body is the unshaded color sheet a
   model: they are earlier poses of the body itself.
 - The bundled examples have no particles, trails, hit stops or effect shapes any more: mech's muzzle flash and
   charge glow, swordsman's and crustacean's slash arcs, wisp's rings, and the materials only they used.
-- Documents already saved are not migrated by the app: the engine ignores a `hitstops` field, and particles and
-  trails left in a model still draw. They were removed by hand from the documents there were.
-- Whether the app keeps FX assets at all is open: the user is considering leaving FX out of the app.
+- Documents already saved are not migrated by the app. They were cleaned by hand where there were any.
 
-Left:
+### FX removed
 
-- The FX asset's own request stage (an agent task) is step 3, if FX stay in the app.
+FX are left out of the app altogether (step 3 is dropped):
+
+- Engine: no `Trail`, `Burst` or `FxUse`, no `Asset.kind`, no `fx` module, one render pass and no FX layers in
+  `Layers`, `Sheet`, the preview blob or exports; the CLI has no `--fx-dir`. `project::new_fx` (`job.fx`) is gone
+  with them. Saved `bursts`, `trails`, `fx` and `kind` fields are ignored.
+- App: no FX assets, no "Placed FX", no particle or trail sections, no `:fx` / `:fxb` sheet images, no FX files in
+  exports.
+- The agent: the authoring guide has no effect blocks any more (and the app no longer cuts them out); the model
+  holds no effect shapes, and replies say the game adds the effect.
 
 ## Parts
 

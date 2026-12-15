@@ -42,7 +42,7 @@ export function createKit(name, opt = {}) {
 			A.ik.push({ name, upper, lower, ...(pole ? { pole } : {}), ...(end ? { end } : {}) });
 			return k;
 		},
-		// clip(name, { duration, loop, on, desc, osc, smears, trails, bursts }, [key(t, pose, { ease, ik }), ...])
+		// clip(name, { duration, loop, on, desc, osc, smears }, [key(t, pose, { ease, ik }), ...])
 		clip(name, o, keys) {
 			A.clips[name] = { loop: true, ...o, keys };
 			return k;

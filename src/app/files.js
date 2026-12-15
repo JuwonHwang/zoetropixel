@@ -79,8 +79,8 @@ const absDir = (rel) => `${S.project.dir}/${rel}`;
 // ---------- Images ----------
 // Image key → file in the asset folder. Sheets go with their version; everything else (references, candidates,
 // own images) to refs/
-const SHEET = /:v(\d+)(:alb|:nm|:fx|:fxb)?$/;
-const LAYER_FILE = { ":alb": ".albedo", ":nm": ".normal", ":fx": ".fx", ":fxb": ".fx-back" };
+const SHEET = /:v(\d+)(:alb|:nm)?$/;
+const LAYER_FILE = { ":alb": ".albedo", ":nm": ".normal" };
 export function imageFile(key, url) {
 	const m = SHEET.exec(key);
 	if (m) return `versions/v${m[1]}/sheet${LAYER_FILE[m[2]] ?? ""}.png`;
@@ -95,9 +95,9 @@ export function urlBytes(url) {
 	return out;
 }
 const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
-// An image's entry in the image list of pipeline.json. The albedo, normal and FX layer sheets have the layout of the
+// An image's entry in the image list of pipeline.json. The albedo and normal sheets have the layout of the
 // color sheet: their meta is not repeated
-const LAYER = /:(alb|nm|fx|fxb)$/;
+const LAYER = /:(alb|nm)$/;
 export function imageEntry(key, file) {
 	const a = ASSETS.get(key);
 	const base = LAYER.test(key) ? ASSETS.get(key.replace(LAYER, ""))?.meta : null;

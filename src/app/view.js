@@ -251,8 +251,6 @@ function sheetInfo(d) {
 	return {
 		timing: { all: f.fps, busy: !!d.job, rows: ids.map((a) => ({ id: a, own: f.per[a]?.fps ?? null, ...timingOf(f, base, a) })) },
 		sheet: { height: d.height, elev: d.elev, view: `${t(VIEW_NAME[presetOf(d).k])} ${d.elev}°`, palette: [...(d.palette?.colors ?? [])], paletteName: d.palette ? t(d.palette.name) : null },
-		// the project's FX assets, which clips place; `modified` makes a saved change to one draw again
-		project: { dir: S.project?.dir ?? null, fx: (S.project?.assets ?? []).filter((a) => a.card?.kind === "fx" && a.rel !== d.rel).map((a) => ({ rel: a.rel, name: a.name, clips: a.card.clips ?? {}, modified: a.modified })) },
 	};
 }
 // S.studio follows what is shown: the studio's keys, menus, title bar and status line are on while it is
@@ -493,7 +491,6 @@ export async function askNewAsset(into = "") {
 		{ "aria-label": t("Start from") },
 		h("option", { value: "" }, t("A request to the agent")),
 		h("option", { value: "blank" }, t("A blank model (by hand)")),
-		h("option", { value: "fx" }, t("A blank FX (by hand)")),
 		...BUILTIN.map((b) => h("option", { value: b.id }, t("Example: {name}", { name: b.doc.name }))),
 	);
 	const row = (label, el) => h("label", { className: "na-row" }, h("span", {}, label), el);
@@ -505,19 +502,10 @@ export async function askNewAsset(into = "") {
 	});
 	if (!ok) return;
 	const clean = (s) => s.replace(/\\/g, "/").split("/").map((p) => p.trim()).filter((p) => p && p !== "." && p !== "..").join("/");
-	const model = from.value === "blank" ? BLANK_MODEL(name.value.trim() || "asset") : from.value === "fx" ? BLANK_FX(name.value.trim() || "fx") : (BUILTIN.find((b) => b.id === from.value)?.doc ?? null);
+	const model = from.value === "blank" ? BLANK_MODEL(name.value.trim() || "asset") : (BUILTIN.find((b) => b.id === from.value)?.doc ?? null);
 	await newDoc({ name: name.value.trim(), dir: clean(dir.value), model });
 }
 export const BLANK_MODEL = (name) => ({ name, desc: "", view: { size: 2, pivot: [0.5, 0.9] }, bones: [{ name: "root", pos: [0, 0.5, 0] }], materials: { base: { kind: "matte", color: "#8aa0c8" } }, groups: { body: { blend: 0.05 } }, shapes: [{ name: "body", bone: "root", group: "body", material: "base", prim: { type: "sphere", r: 0.5 }, pos: [0, 0.5, 0] }], springs: [], ik: [], clips: {} });
-// An FX asset that model clips place (engine kind "fx"): a flash on one bone at the origin, pointing along +z, with
-// sparks, playing once
-export const BLANK_FX = (name) => ({
-	name, kind: "fx", desc: "", view: { size: 1, pivot: [0.5, 0.5] }, bones: [{ name: "root", pos: [0, 0, 0] }],
-	materials: { flash: { kind: "energy", color: "#ffcf5a", emission: 1 } }, groups: { flash: { blend: 0.04 } },
-	shapes: [{ name: "flash", bone: "root", group: "flash", material: "flash", prim: { type: "cone", h: 0.4, r1: 0.16, r2: 0, round: 0 }, pos: [0, 0, 0.2], rot: [90, 0, 0] }],
-	springs: [], ik: [],
-	clips: { play: { duration: 0.3, loop: false, keys: [{ t: 0, pose: { root: { scale: [0.4, 0.4, 0.4] } } }, { t: 0.04, ease: "out", pose: { root: { scale: [1, 1, 1.4] } } }, { t: 0.25, pose: { root: { scale: [0.01, 0.01, 0.01] } } }], bursts: [{ t: 0, bone: "root", pos: [0, 0, 0.1], n: 12, dir: [0, 0, 1], speed: 3, spread: 0.5, gravity: 0, drag: 8, life: 0.25, size: 0.1, material: "flash", seed: 1 }] } },
-});
 
 // Zoom and pan are kept per stage: an image candidate is about 1000 source px wide and a sprite about 40,
 // so one zoom value does not suit both. zoom 0 = fit to the board

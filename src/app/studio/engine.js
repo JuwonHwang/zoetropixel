@@ -15,7 +15,7 @@ function renderer() {
 
 // One engine render: every channel of a clip (or the rest pose) as textures
 async function renderSet(doc, style, clip) {
-	const buf = new Uint8Array(await invoke("engine_render", { asset: JSON.stringify(doc), style, clip, project: ST.project?.dir ?? null }));
+	const buf = new Uint8Array(await invoke("engine_render", { asset: JSON.stringify(doc), style, clip }));
 	const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0, true);
 	const meta = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + n)));
 	const data = buf.subarray(4 + n);
@@ -286,13 +286,7 @@ export function drawFrame(cv, out, frame, channel, now) {
 	if (cv.width !== res || cv.height !== res) (cv.width = res), (cv.height = res);
 	const f = Math.min(frame, out.meta.frames - 1);
 	r.begin(res, res, [0, 0, 0, 0]);
-	// runtime lighting lights the body; trails and particles are drawn as they are, behind and in front of it
-	if (channel === "lit") {
-		const fx = out.set.tex.fx;
-		if (fx) r.drawTex(out.set, "fx_back", f, 0, 0);
-		r.draw(out.set, f, 0, 0, { lights: activeLights(res, now), env: env() });
-		if (fx) r.drawTex(out.set, "fx", f, 0, 0);
-	}
+	if (channel === "lit") r.draw(out.set, f, 0, 0, { lights: activeLights(res, now), env: env() });
 	else if (channel in MODES) r.draw(out.set, f, 0, 0, { mode: MODES[channel] });
 	else r.drawTex(out.set, channel, f, 0, 0);
 	r.present(res, res);

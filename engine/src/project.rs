@@ -391,26 +391,6 @@ pub fn changed_sections(a: Option<&Value>, b: Option<&Value>) -> Vec<String> {
 pub fn in_scope(scope: &[String], s: &str) -> bool {
     scope.iter().any(|x| x == "*" || x == s)
 }
-/// Particles (`bursts`) and `trails` are not made by an agent task: effects are added to a sprite separately
-/// (docs/design/fx-parts.md). A task may keep or remove the ones the asset had when it began, not add or change any.
-pub fn new_fx(base: Option<&Value>, candidate: &Value) -> Vec<Diag> {
-    let mut out = Vec::new();
-    let Some(clips) = candidate.get("clips").and_then(Value::as_object) else { return out };
-    for (id, clip) in clips {
-        let was = base.and_then(|b| b.get("clips")).and_then(|m| m.get(id));
-        let added: Vec<&str> = ["bursts", "trails"]
-            .into_iter()
-            .filter(|k| {
-                let before = was.and_then(|c| c.get(*k)).and_then(Value::as_array);
-                clip.get(*k).and_then(Value::as_array).is_some_and(|now| now.iter().any(|x| !before.is_some_and(|b| b.contains(x))))
-            })
-            .collect();
-        if !added.is_empty() {
-            out.push(Diag::error("job.fx", &format!("clip:{id}"), format!("clip {id}: this task added or changed {}. Particles and trails are not made in a task; effects are added to the sprite separately. Take them out.", added.join(" and "))));
-        }
-    }
-    out
-}
 
 // ---------- Clip timing ----------
 /// Length of a clip in seconds.
@@ -453,7 +433,7 @@ pub fn retime_clip(clip: &mut Value, sec: Option<f32>, looped: Option<bool>) -> 
         }
     };
     scale(clip, &["duration"]);
-    for (list, keys) in [("keys", &["t"][..]), ("smears", &["from", "to", "span"][..]), ("trails", &["from", "to"][..]), ("bursts", &["t", "span"][..])] {
+    for (list, keys) in [("keys", &["t"][..]), ("smears", &["from", "to", "span"][..])] {
         if let Some(a) = clip.get_mut(list).and_then(|x| x.as_array_mut()) {
             for o in a {
                 scale(o, keys);
@@ -522,13 +502,6 @@ pub fn structure(asset: &Value) -> Result<Asset, Vec<Diag>> {
             for g in k.ik.keys() {
                 if !a.ik.iter().any(|x| &x.name == g) {
                     out.push(Diag::error("clip.ik", &sec, format!("clip {name}: IK chain {g} does not exist")));
-                }
-            }
-        }
-        for (what, mats) in [("trail", c.trails.iter().map(|t| &t.material).collect::<Vec<_>>()), ("burst", c.bursts.iter().map(|b| &b.material).collect())] {
-            for m in mats {
-                if !a.materials.contains_key(m) {
-                    out.push(Diag::error("clip.material", &sec, format!("clip {name}: {what} material {m} does not exist")));
                 }
             }
         }
@@ -804,10 +777,6 @@ impl Engine {
         let outside: Vec<&String> = changed.iter().filter(|s| !in_scope(&scope, s)).collect();
         if !outside.is_empty() {
             r.errors.push(Diag::error("job.scope", "", format!("this task may change only {}; it also changed {}. Put those parts back as they were.", scope.join(", "), outside.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))));
-            return r;
-        }
-        r.errors = new_fx(base.as_ref(), candidate);
-        if !r.errors.is_empty() {
             return r;
         }
         // what the stage is for

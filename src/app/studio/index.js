@@ -239,13 +239,11 @@ export function setSheetInfo(x, set, go) {
 	const key = JSON.stringify(x);
 	if (key === sheetKey) return;
 	sheetKey = key;
-	const was = JSON.stringify(ST.sheet), wasProject = JSON.stringify(ST.project);
+	const was = JSON.stringify(ST.sheet);
 	ST.timing = x.timing;
 	ST.sheet = x.sheet;
-	ST.project = x.project;
 	bus.paint("inspector", "timeline");
 	if (JSON.stringify(ST.sheet) !== was) bus.paint("vpbar"), schedule();
-	else if (JSON.stringify(ST.project) !== wasProject) schedule();
 }
 // The model stage shows the rest pose in every view; the clip picked in the animation stage comes back there
 let animClip;

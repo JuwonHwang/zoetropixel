@@ -87,7 +87,7 @@ export const candKey = (i, d) => d?.candKeys?.[i] ?? `cand-${i + 1}`;
 export const sheetOf = (src) => ASSETS.get(src).meta;
 // Image keys a doc uses
 export function assetKeys(d) {
-	const keys = new Set(d.versions.flatMap((v) => [v.src, ...(v.maps ? [`${v.src}:alb`, `${v.src}:nm`] : []), ...(v.fx ? [`${v.src}:fx`, `${v.src}:fxb`] : [])]));
+	const keys = new Set(d.versions.flatMap((v) => [v.src, ...(v.maps ? [`${v.src}:alb`, `${v.src}:nm`] : [])]));
 	for (const i of d.cands) keys.add(candKey(i, d));
 	for (const k of d.refs ?? []) keys.add(k);
 	return [...keys];
