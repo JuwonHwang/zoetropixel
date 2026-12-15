@@ -30,13 +30,14 @@ The user can also edit the same asset by hand in the app. So `asset.zpa.json` as
  "task": "model" | "clip:<id>" | "fix",
  "prompt": "what the user typed",
  "files": { "concept": "concept.png", "refs": [...], "own": [...] },
- "settings": { "height": px (the frame is height × height), "angles": [directions in degrees], "elev": camera angle (0 side view, 30 quarter view, 90 top-down), "palette": ["#rrggbb", ...] (empty = free), "engine_fps": 60 },
+ "settings": { "height": px (the frame is height × height), "angles": [directions in degrees], "elev": camera angle (0 side view, 30 quarter view, 90 top-down), "palette": ["#rrggbb", ...] (empty = free), "style": { how the user wants the sprite drawn: outline, outline_color, outline_dark, inner_lines, bands }, "engine_fps": 60 },
  "clips": [{ "id", "name", "desc", "sec": seconds or null, "fps": output frames per second, "loop": true | false | null, "exists": bool, "state" }],
  "clip": the one clip of a clip task,
  "scope": { "may_change": ["*"] | ["model"] | ["clip:<id>", ...] },
  "feedback": "the user's words" (fix tasks), "marks": [...]
 }
 ```
+- `settings.style` belongs to the sheet, not to the asset: the tools draw your previews with it and the sheet uses it. Do not copy it into the asset's `style`, and do not work around it (an outline the user turned off stays off).
 - Directions: 0 = the character faces the camera, 90 = it faces screen left, 180 = away, 270 = screen right.
 - `scope.may_change` lists the parts you may change. "model" = everything except `clips`; "clip:<id>" = that one clip; "*" = anything. Every other part must stay exactly as it is in `asset.zpa.json`, or the app refuses the result.
 - A clip's `sec` is its playing time, its `duration`. When `sec` is given, the clip must have exactly that length. When `loop` is given, the clip's `loop` must have that value. Where they are null, choose what suits the motion.

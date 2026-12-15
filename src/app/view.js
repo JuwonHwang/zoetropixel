@@ -10,7 +10,7 @@ import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, restoreUnsa
 import { backupOf } from "./backup.js";
 import { pixelate } from "./pixelate.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
-import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady } from "./flow.js";
+import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady, setSpriteStyle } from "./flow.js";
 import { agentPanel, animBase, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
 import { timingOf } from "./timing.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openMenu, quit, save, toast } from "./main.js";
@@ -258,7 +258,7 @@ function sheetInfo(d) {
 	const ids = [...new Set([...d.anims, ...Object.keys(base)])];
 	return {
 		timing: { all: f.fps, busy: !!d.job, rows: ids.map((a) => ({ id: a, own: f.per[a]?.fps ?? null, ...timingOf(f, base, a) })) },
-		sheet: { height: d.height, elev: d.elev, view: `${t(VIEW_NAME[presetOf(d).k])} ${d.elev}°`, palette: [...(d.palette?.colors ?? [])], paletteName: d.palette ? t(d.palette.name) : null },
+		sheet: { height: d.height, elev: d.elev, view: `${t(VIEW_NAME[presetOf(d).k])} ${d.elev}°`, palette: [...(d.palette?.colors ?? [])], paletteName: d.palette ? t(d.palette.name) : null, style: { ...(d.spriteStyle ?? {}) } },
 	};
 }
 // S.studio follows what is shown: the studio's keys, menus, title bar and status line are on while it is
@@ -266,7 +266,7 @@ export function syncStudio() {
 	const d = doc();
 	const on = studioOn(d);
 	if (on) setStageWorkspaces(STUDIO_WS[d.stage]), setRenderable(renderReady(d)), setFindings(d.eng?.has_asset ? { model: d.eng.model, clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { report: c.report ?? [], reported: !!c.reported, current: c.current !== false }])) } : null);
-	if (on) setSheetInfo(sheetInfo(d), chatHost.setTiming, (s) => setStage(d, s));
+	if (on) setSheetInfo(sheetInfo(d), chatHost.setTiming, (s) => setStage(d, s), (k, v) => setSpriteStyle(d, k, v));
 	if (S.studio && !on) flushProjectEdits().catch(() => {});
 	S.studio = on;
 }
