@@ -233,9 +233,10 @@ export function setFindings(f) {
 // count) with the function that changes them, so the model and animation stages set them as the sheet stage does,
 // and its size, view angle and palette, which the views start from (core.js sheetStyle) and the model stage shows
 let sheetKey = "";
-export function setSheetInfo(x, set, go) {
+export function setSheetInfo(x, set, go, styleSet = null) {
 	ST.timingSet = set;
 	ST.goStage = go;
+	ST.sheetStyleSet = styleSet;
 	const key = JSON.stringify(x);
 	if (key === sheetKey) return;
 	sheetKey = key;

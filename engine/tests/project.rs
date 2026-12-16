@@ -164,6 +164,34 @@ fn cancel_keeps_finished_stages_and_versions() {
 }
 
 #[test]
+fn clip_result_keeps_concurrent_appearance_edits_but_rejects_view_changes() {
+    for view_changed in [false, true] {
+        let mut e = built();
+        let job = e.start(&Ask::Fix { scope: Some(vec!["clip:jump".into()]) }).unwrap();
+        let base = e.begin(job.id, "fix").unwrap().unwrap();
+        let mut studio = base.clone();
+        studio["style"]["contrast"] = json!(1.2);
+        let mat = studio["materials"].as_object().unwrap().keys().next().unwrap().clone();
+        studio["materials"][&mat]["color"] = json!("#44aa33");
+        if view_changed {
+            studio["view"]["size"] = json!(9.5);
+        }
+        e.edit(&studio, Some(&base)).unwrap();
+        let candidate = fx("frog-heavy");
+        let r = e.submit(job.id, "fix", &candidate);
+        assert_eq!(r.ok, !view_changed, "{:?}", r.errors);
+        let head = e.asset.as_ref().unwrap();
+        assert_eq!(head["style"], studio["style"]);
+        assert_eq!(head["materials"], studio["materials"]);
+        if view_changed {
+            assert_eq!(r.stale, ["model"]);
+        } else {
+            assert_eq!(head["clips"], candidate["clips"]);
+        }
+    }
+}
+
+#[test]
 fn a_late_stage_does_not_overwrite_a_newer_studio_edit() {
     let mut e = built();
     let job = e.start(&Ask::Fix { scope: Some(vec!["clip:jump".into()]) }).unwrap();
