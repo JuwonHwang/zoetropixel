@@ -799,7 +799,18 @@ impl Engine {
             let moved = changed_sections(base.as_ref(), Some(head));
             r.stale = changed.iter().filter(|s| moved.contains(s)).cloned().collect();
             if r.stale.is_empty() && moved.iter().any(|s| s == "model") && !changed.is_empty() {
-                r.stale.push("model".into());
+                // Clip-only results are merged onto the current model. Appearance edits don't change the rig.
+                let motion_model = |asset: &Value| {
+                    let mut model = section(asset, "model");
+                    if let Some(fields) = model.as_object_mut() {
+                        fields.remove("style");
+                        fields.remove("materials");
+                    }
+                    model
+                };
+                if base.as_ref().map(&motion_model) != Some(motion_model(head)) {
+                    r.stale.push("model".into());
+                }
             }
         }
         if !r.stale.is_empty() {

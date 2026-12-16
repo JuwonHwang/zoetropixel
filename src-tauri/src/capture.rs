@@ -1,5 +1,5 @@
 // Window capture: a PNG of what the webview shows right now, so an outside agent can check the layout (MCP "window" tool).
-// macOS: WKWebView takeSnapshot, which needs no screen-recording permission. Other systems: not implemented yet.
+// Both platforms capture the webview directly, including when the window is hidden.
 use tauri::{ipc::Response, WebviewWindow};
 
 #[tauri::command]
@@ -8,10 +8,75 @@ pub async fn capture_window(window: WebviewWindow) -> Result<Response, String> {
     {
         mac::snapshot(&window).await.map(Response::new)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        win::snapshot(&window).await.map(Response::new)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = window;
-        Err("window capture is implemented only on macOS".into())
+        Err("window capture requires macOS or Windows".into())
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::{sync::mpsc, time::Duration};
+    use webview2_com::{
+        CapturePreviewCompletedHandler,
+        Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    };
+    use windows::Win32::{
+        System::Com::{IStream, STREAM_SEEK_END, STREAM_SEEK_SET},
+        UI::Shell::SHCreateMemStream,
+    };
+
+    fn read_png(stream: &IStream) -> Result<Vec<u8>, String> {
+        let mut size = 0;
+        let mut read = 0;
+        unsafe {
+            stream
+                .Seek(0, STREAM_SEEK_END, Some(&mut size))
+                .map_err(|e| e.to_string())?;
+            let len = u32::try_from(size).map_err(|_| "capture too large")?;
+            stream.Seek(0, STREAM_SEEK_SET, None).map_err(|e| e.to_string())?;
+            let mut bytes = vec![0u8; len as usize];
+            stream
+                .Read(bytes.as_mut_ptr().cast(), len, Some(&mut read))
+                .ok()
+                .map_err(|e| e.to_string())?;
+            if read != len || len == 0 {
+                return Err("incomplete WebView2 capture".into());
+            }
+            Ok(bytes)
+        }
+    }
+
+    pub async fn snapshot(window: &tauri::WebviewWindow) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::channel();
+        window
+            .with_webview(move |wv| unsafe {
+                let Some(stream) = SHCreateMemStream(None) else {
+                    let _ = tx.send(Err("cannot allocate capture stream".into()));
+                    return;
+                };
+                let output = stream.clone();
+                let done = tx.clone();
+                let handler = CapturePreviewCompletedHandler::create(Box::new(move |status| {
+                    let _ = done.send(status.map_err(|e| e.to_string()).and_then(|_| read_png(&output)));
+                    Ok(())
+                }));
+                if let Err(e) = wv.controller().CoreWebView2().and_then(|view| {
+                    view.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler)
+                }) {
+                    let _ = tx.send(Err(e.to_string()));
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?
     }
 }
 

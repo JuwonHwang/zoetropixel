@@ -4937,6 +4937,8 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "trash",
+ "webview2-com",
+ "windows",
  "zpx_engine",
 ]
 

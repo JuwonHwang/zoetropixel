@@ -8,5 +8,5 @@ fn studio_fields_file_is_current() {
         std::fs::write(path, &now).unwrap();
     }
     let file = std::fs::read_to_string(path).unwrap_or_default();
-    assert!(file == now, "src/app/studio/engine-fields.json is out of date: run ZPX_WRITE_FIELDS=1 cargo test --test field_defaults");
+    assert!(file.replace("\r\n", "\n") == now, "src/app/studio/engine-fields.json is out of date: run ZPX_WRITE_FIELDS=1 cargo test --test field_defaults");
 }
