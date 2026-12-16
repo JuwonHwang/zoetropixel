@@ -7,9 +7,13 @@ import ASSET_MJS from "../agent/asset.mjs?raw";
 import ZPX_MJS from "../agent/zpx.mjs?raw";
 import KIT_MJS from "../engine/kit.mjs?raw";
 import AUTHORING_MD from "../../docs/engine/authoring.md?raw";
+import { workFiles } from "../agent/workfolder.mjs";
+import { watchLive } from "./live.js";
+// The hand-made example assets, for the agent to read in examples/
+const EXAMPLES = Object.fromEntries(Object.entries(import.meta.glob("../../assets/src/*.mjs", { query: "?raw", import: "default", eager: true })).map(([p, text]) => [p.split("/").pop(), text]));
 import * as proj from "./project.js";
 import { ASSETS, animDesc, animLabel, S, dirKeyOf, slotOf, addAsset, verAnims, candKey, palCopy, BUILTIN_PALETTES, sidePair } from "./state.js";
-import { activate, evenAngles, fileName, touch } from "./files.js";
+import { activate, evenAngles, fileName, saveDoc, touch } from "./files.js";
 import { planTiming } from "./timing.js";
 import { renderAll } from "./view.js";
 import { toast } from "./main.js";
@@ -82,6 +86,18 @@ export function openPanel(d, kind) {
 }
 // Settings used to make a step: if they differ from the current ones, show a redo button
 export const palKey = (d) => d.palette?.colors?.join() ?? "";
+// The sprite drawing settings of the sheet (outline, inner lines, tones), as compared between versions
+export const styleKey = (d) => JSON.stringify(Object.fromEntries(Object.entries(d.spriteStyle ?? {}).sort()));
+// Changes one sprite drawing setting (the studio's Sprite section); undefined goes back to the asset's own value.
+// It is a sheet setting: the next version uses it and the asset is not edited
+export function setSpriteStyle(d, k, v) {
+	const s = { ...(d.spriteStyle ?? {}) };
+	if (v === undefined) delete s[k];
+	else s[k] = v;
+	d.spriteStyle = s;
+	touch(d);
+	renderAll();
+}
 export const framesKey = (d) => JSON.stringify(d.frames ?? null);
 // Requested loop settings of the motions { id: true | false }
 export const loopsKey = (d) => JSON.stringify(d.loops && Object.keys(d.loops).length ? d.loops : null);
@@ -106,7 +122,7 @@ export const animsChanged = (d) => !!d.versions.length && [...d.anims].sort().jo
 export function enginePending(d) {
 	const spec = specOf(d);
 	if (!d.versions.length || !spec || !d.eng?.has_asset) return false;
-	return (spec.snap != null && d.eng.head != null && spec.snap !== d.eng.head) || spec.elev !== d.elev || spec.pal !== palKey(d) || spec.height !== d.height || (spec.frames ?? "null") !== framesKey(d) || (spec.loops ?? "null") !== loopsKey(d) || anglesChanged(d) || animsChanged(d);
+	return (spec.snap != null && d.eng.head != null && spec.snap !== d.eng.head) || spec.elev !== d.elev || spec.pal !== palKey(d) || (spec.sty ?? "{}") !== styleKey(d) || spec.height !== d.height || (spec.frames ?? "null") !== framesKey(d) || (spec.loops ?? "null") !== loopsKey(d) || anglesChanged(d) || animsChanged(d);
 }
 export function redoList(d) {
 	const out = [];
@@ -129,13 +145,15 @@ export const nextVer = (d) => Math.max(d.verSeq ?? 0, d.versions.at(-1)?.n ?? 0)
 export const verLabel = (v) => v.name || v.note;
 // n, snap: the version number and the asset snapshot come from Rust (project.rs), which keeps the same list
 export function addVersion(d, note, src, n = nextVer(d), snap = null) {
-	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), height: d.height, frames: framesKey(d), anims: [...d.anims], loops: loopsKey(d), snap };
+	const spec = { elev: d.elev, angles: [...d.angles], viewPreset: d.viewPreset ?? null, pal: palKey(d), sty: styleKey(d), height: d.height, frames: framesKey(d), anims: [...d.anims], loops: loopsKey(d), snap };
 	d.verSeq = n;
 	d.versions.push({ n, at: Date.now(), note, src, cost: null, maps: ASSETS.has(`${src}:nm`), spec });
 	d.current = n;
 	d.viewing = null;
 	say(d, { who: "system", text: t("Version v{n}: {note}", { n, note }), version: n });
 	touch(d);
+	// A drawn sheet is a point to come back to: the asset is written to its folder at once
+	saveDoc(d).catch(() => {});
 	return n;
 }
 
@@ -190,15 +208,15 @@ export async function workDir(d) {
 	await io.ensureDir(`${dir}/cands`);
 	// The agent's checks and previews run the engine of this app: tools/zpx.mjs starts this program with --zpx
 	await io.ensureDir(`${dir}/docs`);
+	await io.ensureDir(`${dir}/examples`);
 	const bin = await proj.toolPath();
-	await Promise.all([io.writeText(`${dir}/AGENT.md`, AGENT_ENGINE_MD), io.writeText(`${dir}/docs/authoring.md`, ENGINE_DOC), io.writeText(`${dir}/tools/kit.mjs`, KIT_MJS), io.writeText(`${dir}/tools/asset.mjs`, ASSET_MJS), io.writeText(`${dir}/tools/zpx.mjs`, ZPX_MJS), io.writeText(`${dir}/tools/zpx.json`, JSON.stringify({ bin, pre: ["--zpx"] }))]);
+	const files = workFiles({ agentMd: AGENT_ENGINE_MD, authoringMd: AUTHORING_MD, kit: KIT_MJS, asset: ASSET_MJS, zpx: ZPX_MJS, examples: EXAMPLES });
+	await Promise.all([...Object.entries(files).map(([f, text]) => io.writeText(`${dir}/${f}`, text)), io.writeText(`${dir}/tools/zpx.json`, JSON.stringify({ bin, pre: ["--zpx"] }))]);
 	// Work folders unused for a while are cleaned up at startup: put back the images the agent reads, from the project file
 	const restore = [...d.cands.map((i) => [`cands/cand-${i + 1}.png`, candKey(i, d)]), ...(d.concept != null ? [["concept.png", candKey(d.concept, d)]] : [])];
 	for (const [file, key] of restore) if (ASSETS.has(key) && !(await io.exists(`${dir}/${file}`))) await io.writeBytes(`${dir}/${file}`, dataUrlBytes(ASSETS.get(key).url));
 	return dir;
 }
-// The asset authoring reference as the agent reads it: the part about this repository's build script is left out
-const ENGINE_DOC = `# Authoring an engine asset\n\nThe asset is asset.zpa.json in the work folder. tools/kit.mjs builds one (createKit); tools/asset.mjs loads, changes and saves it.\n\n${AUTHORING_MD.slice(AUTHORING_MD.indexOf("## Coordinates and frame"))}`;
 // job.json of the tasks before the model (plan, palette, candidate prompts). A model or clip task gets its job.json from Rust (project.rs)
 export const jobJson = (d, extra = {}) => JSON.stringify({ brief: d.brief, palette: d.palette?.colors ?? [], elev: d.elev, height: d.height, angles: d.angles, anims: d.anims, frames: d.frames ?? null, ...extra }, null, 1);
 export const bytesToUrl = (bytes, type = "image/png") =>
@@ -273,9 +291,9 @@ export const readJson = async (p) => JSON.parse((await io.readText(p)).replace(/
 export const candPrompt = (d, feedback, refs = []) =>
 	`Read AGENT.md first. Task: candidate image prompts.
 Decide on 4 looks that each interpret the job.json description ("${d.brief}") differently, and write English prompts for the image engine to prompts.json as a JSON array of 4 items [{"prompt": "..."}].
-Put these in each prompt: single subject, front view facing the viewer, centered, plain light background, pixel art game sprite, simple readable shapes, flat colors${d.palette ? `, limited palette using only these colors: ${d.palette.colors.join(" ")}` : ""}.
+Put these in each prompt: a character design illustration (not pixel art) of a single subject, its whole body in view, centered with margin around it, on a plain light background of one color, clean outlines, clear forms and volumes with simple cel shading, no text and no scene${d.palette ? `, colors limited to these: ${d.palette.colors.join(" ")}` : ""}. Choose for each look the view that shows its design best (a three-quarter view often does; any view is fine), with the limbs and held things apart from the body where the design allows.
 Draw exactly what the description says; do not add anything it does not mention. Draw the subject itself only: leave out effects around it or coming from it (sparks, muzzle flashes, spell projectiles, smoke, dust, speed lines, glowing halos), even when the description mentions them; the game adds effects. A subject whose body is fire, light or smoke keeps that body.${refs.length ? `\nThe user attached reference images: ${refs.join(", ")}. Open them. Where the description refers to them, carry what it asks for into the prompts. The image engine also receives these images.` : ""}
-The sprite height is small at ${d.height}px. Have it drawn with big chunks and a clear silhouette that read even at that size.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
+A 3D model is built from the chosen image and the game sprite is drawn from that model, small at ${d.height}px tall. So design for bold shapes and a clear silhouette rather than fine detail, but draw the picture itself as a clean illustration, not in pixels.${d.cands.length ? `\nThere are already ${d.cands.length} candidate images (cand-*.png in cands/). The user wants to keep them and see more. Choose new looks that do not overlap the existing ones.` : ""}${feedback ? `\nUser's words (apply these): ${feedback}` : ""}
 Also write title.txt: a short title for the file in English: 1 to 3 lowercase words joined by hyphens (for example forest-slime); it names the asset folder.
 Do not make images. Write only prompts.json and title.txt, then reply with a single word: "Done".`;
 export const pickPrompt = (nums) => `Task: pick a candidate. Open all the candidate images ${nums.map((n) => `cands/cand-${n}.png`).join(", ")}, weigh the description · palette · how readable each is at a small height, choose one, and write {"suggest": number (one of ${nums.join(", ")}), "why": "one sentence on why you chose it, in the same language as your reply"} to pick.json. Reply in 2–3 sentences comparing the candidates, ending by asking the user to choose in the candidates panel.`;
@@ -672,6 +690,8 @@ async function engineStage(d, x, job, st, ask = {}) {
 	x.job.at = st.id;
 	const files = { concept: d.concept != null ? "concept.png" : null, refs: await writeRefs(d, x.dir), own: await writeOwn(d, x.dir) };
 	await proj.beginStage(d, job.id, st.id, x.dir, files, ask.text || null, (ask.marks ?? []).map((m) => m.label));
+	// The model as the agent writes it, shown in the model stage while the stage runs
+	const stopLive = watchLive(d, x.dir, st.id, renderAll);
 	try {
 		let r = await x.agent(stagePrompt(d, st, ask));
 		let sub = await proj.submitStage(d, job.id, st.id, x.dir);
@@ -685,6 +705,8 @@ async function engineStage(d, x, job, st, ask = {}) {
 	} catch (err) {
 		if (!x.job.cancelled && !err.cancelled) await proj.failStage(d, job.id, st.id, String(err.message ?? err)).catch(() => {});
 		throw err;
+	} finally {
+		stopLive();
 	}
 }
 // The sheet of the current asset and settings as a new version (Rust renders it and records the version)
@@ -803,6 +825,7 @@ export async function engineRestore(d, n) {
 	d.dirs = s.angles.length;
 	d.elev = s.elev;
 	if ((d.palette?.colors ?? []).join() !== s.palette.join()) d.palette = s.palette.length ? { name: d.palette?.name ?? t("Planned palette"), colors: [...s.palette] } : null;
+	d.spriteStyle = s.style && typeof s.style === "object" ? { ...s.style } : {};
 	d.anims = s.clips.map((c) => c.id);
 	const per = {}, loops = {};
 	for (const c of s.clips) {

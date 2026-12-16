@@ -71,6 +71,29 @@ Options:
   `scale` of a shape is one number.
 - `bend`, `twist` (degrees per unit along local y), `inflate` (surface offset).
 
+## Clothing and other soft parts
+
+A garment is recognised by its form, not by its texture: the shape of its hem, its layers, what it covers and
+where it hangs from. Texture (`pattern`, `region`) is lost or turns to noise at sprite sizes; build every one of
+these features as shapes, and add texture last.
+
+- Hang it from the body. A cloak or cape starts on the shoulders and covers their top; the arms come out from
+  under it or through it, never out of its surface. A skirt or robe starts at the waist. Fill the inside (a
+  body or an inner layer of the same color) so that the body does not show through gaps.
+- Layers are separate shapes, stacked from the top down; each one overlaps the next a little and is a little
+  wider, and can have its own value (a darker underside or inner layer) so the layers read.
+- The hem carries the character of the material. A straight cut cloth: a smooth `lathe` or `extrude`. Straw,
+  grass, feathers, fur, rags, leaves, scales of armour: many pieces with pointed or ragged ends, made once and
+  placed around the body with `repeat: { type: "radial" }` (or in a loop with small changes of length and
+  angle, so it does not look machine made). Pieces must be at least a pixel wide at the requested height
+  (`min_px`) or they vanish.
+- Openings (an open front, a slit, a hood's face opening) are cut with `op: "sub"` along the garment's own
+  shape, not with a large unrelated solid that leaves a clean geometric edge.
+- Loose parts (tails of a scarf, the lower layer of a cloak, sleeves, hanging straps) get their own bones with
+  `spring`, so they follow the motion.
+- Check it against the concept from its own view and from the back: `node tools/zpx.mjs compare <angle>`.
+  A cloak that reads as a cone, a dome or a bell where the concept has layers and a ragged edge is wrong.
+
 ## Materials
 
 `k.mat(name, kind, "#rrggbb", opts)`. The kind decides the ramp (how the color changes from shadow to light,
@@ -134,3 +157,5 @@ Look at every output image. Judge the sprite at 64 px first, then 32 and 128. Ch
 every direction (parts that stick out of the body mass), distinct value groups, readable face or focal
 point, no part lost in another of the same color, no broken or floating shapes in any frame of any clip,
 feet that do not slide or sink below the ground, loops that close, the whole motion inside the frame.
+Against the concept (`compare`): the same proportions (head, hands, feet, stance width, held things), the same
+masses, and every garment and part with the outline the concept gives it.

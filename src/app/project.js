@@ -24,7 +24,7 @@ export const clipSpec = (d, a) => {
 	return { id: a, name: animLabel(d, a), desc: animDesc(d, a) ?? "", sec: o.sec ?? null, fps: o.fps ?? d.frames?.fps ?? null, loop: d.loops?.[a] ?? null };
 };
 // The sheet settings as the engine takes them. The frame is square (height × height)
-export const settingsOf = (d) => ({ height: d.height, angles: [...d.angles], elev: d.elev, palette: [...(d.palette?.colors ?? [])], style: {}, clips: d.anims.map((a) => clipSpec(d, a)) });
+export const settingsOf = (d) => ({ height: d.height, angles: [...d.angles], elev: d.elev, palette: [...(d.palette?.colors ?? [])], style: { ...(d.spriteStyle ?? {}) }, clips: d.anims.map((a) => clipSpec(d, a)) });
 export const settingsKey = (d) => JSON.stringify(settingsOf(d));
 
 // d.voxel (a model exists) and d.model (which clips exist, with their output timing) as the rest of the board reads them.

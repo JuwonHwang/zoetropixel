@@ -3,13 +3,14 @@
 // the right panel (settings · history) beside it. The model and animation stages are the engine studio's workspaces
 import { mcpPort } from "./mcp.js";
 import { runAgent, genImage, kill as killProc, AGENT_NAMES, ENGINE_NAMES, withInstall } from "./agent.js";
-import { COMPASS, $, ALT, presetOf, animLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
+import { COMPASS, $, ALT, presetOf, animLabel, dirLabel, slotOf, tagFor, ASSETS, DIR_NAME, MOD, S, animLen, candKey, clock, doc, drawFrame, frameIndex, h, icon, put, sheetOf, verAnims } from "./state.js";
 import * as io from "./io.js";
 import { APP_NAME } from "./io.js";
 import { activate, curVer, fileName, hasSnapshot, newDoc, openAsset, restoreUnsaved, openProjectFolder, pickProjectFolder, prevVer, projectName, recentProjects, showOverview, touch, trashAsset, makeFolder, moveItem, trashFolder, cleanFolderName } from "./files.js";
 import { backupOf } from "./backup.js";
+import { pixelate } from "./pixelate.js";
 import { gameLight, lightHandle, paintFrame, shownSheet } from "./render-panel.js";
-import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady } from "./flow.js";
+import { AGENT_LABEL, effAgent, isAuto, nextVer, verLabel, saveSettings, say, settings, engineRestore, renderReady, setSpriteStyle } from "./flow.js";
 import { agentPanel, animBase, chatEl, chatHost, chatPublish, inspEl } from "./host.js";
 import { timingOf } from "./timing.js";
 import { MENUS, closeDoc, closeMenu, confirmBox, menuBlocked, openExport, openMenu, quit, save, toast } from "./main.js";
@@ -107,7 +108,7 @@ export function renderTitle() {
 export function renderStatus() {
 	const d = doc();
 	if (S.quit) return put($("#statusbar"));
-	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(null));
+	if (S.studio) return put($("#statusbar"), statusContent(), h("span", { className: "grow" }), engineButtons(doc()));
 	if (!d) return put($("#statusbar"), h("span", {}, S.project ? S.project.dir : t("No project folder is open")), h("span", { className: "grow" }), engineButtons(null));
 	const v = curVer(d);
 	const m = v ? sheetOf(v.src) : null;
@@ -120,7 +121,8 @@ export function renderStatus() {
 		engineButtons(d),
 	);
 }
-// App-wide default engine (status bar). Per-doc override is in the chat's tool panel
+// Agent and image engine (status bar): what the open asset uses. The menu sets the app-wide default; an asset that
+// has its own setting (the tool panel) keeps it, and the button says so
 export function engineButtons(d) {
 	const pick =
 		(title, cur, names, set, off = {}) =>
@@ -129,10 +131,16 @@ export function engineButtons(d) {
 	const agents = withInstall(AGENT_LABEL);
 	const engines = withInstall(ENGINE_NAMES);
 	return [
-		h("button", { type: "button", className: "st-engine menu-btn", title: t("Default agent (whole app)"), onclick: pick("Agent", settings.agent, agents, (k) => (settings.agent = k)) }, t("Agent: {name}", { name: t(agents[settings.agent]) })),
-		h("button", { type: "button", className: "st-engine menu-btn", title: t("Default image engine (whole app)"), onclick: pick("Image", settings.engine, engines, (k) => (settings.engine = k), { local: "Not available yet" }) }, t("Image: {name}", { name: t(engines[settings.engine]) })),
+		engineButton(d?.engineOverride?.agent, settings.agent, agents, t("Default agent (whole app)"), "Agent: {name}", pick("Agent", settings.agent, agents, (k) => (settings.agent = k))),
+		engineButton(d?.engineOverride?.engine, settings.engine, engines, t("Default image engine (whole app)"), "Image: {name}", pick("Image", settings.engine, engines, (k) => (settings.engine = k), { local: "Not available yet" })),
 		mcpButton(),
 	];
+}
+// One engine button: the asset's own choice when it has one (marked), else the app default
+function engineButton(own, def, names, defTitle, label, onclick) {
+	const name = t(names[own ?? def]);
+	const title = own ? t("This asset uses {name} (its own setting). The app default is {def}: click to change the default.", { name, def: t(names[def]) }) : defTitle;
+	return h("button", { type: "button", className: "st-engine menu-btn", title, onclick }, own ? t("{label} · this asset", { label: t(label, { name }) }) : t(label, { name }));
 }
 // Address for connected agents (MCP). Click to copy the address and connect command
 function mcpButton() {
@@ -250,7 +258,7 @@ function sheetInfo(d) {
 	const ids = [...new Set([...d.anims, ...Object.keys(base)])];
 	return {
 		timing: { all: f.fps, busy: !!d.job, rows: ids.map((a) => ({ id: a, own: f.per[a]?.fps ?? null, ...timingOf(f, base, a) })) },
-		sheet: { height: d.height, elev: d.elev, view: `${t(VIEW_NAME[presetOf(d).k])} ${d.elev}°`, palette: [...(d.palette?.colors ?? [])], paletteName: d.palette ? t(d.palette.name) : null },
+		sheet: { height: d.height, elev: d.elev, view: `${t(VIEW_NAME[presetOf(d).k])} ${d.elev}°`, palette: [...(d.palette?.colors ?? [])], paletteName: d.palette ? t(d.palette.name) : null, style: { ...(d.spriteStyle ?? {}) } },
 	};
 }
 // S.studio follows what is shown: the studio's keys, menus, title bar and status line are on while it is
@@ -258,7 +266,7 @@ export function syncStudio() {
 	const d = doc();
 	const on = studioOn(d);
 	if (on) setStageWorkspaces(STUDIO_WS[d.stage]), setRenderable(renderReady(d)), setFindings(d.eng?.has_asset ? { model: d.eng.model, clips: Object.fromEntries(d.eng.clips.map((c) => [c.id, { report: c.report ?? [], reported: !!c.reported, current: c.current !== false }])) } : null);
-	if (on) setSheetInfo(sheetInfo(d), chatHost.setTiming, (s) => setStage(d, s));
+	if (on) setSheetInfo(sheetInfo(d), chatHost.setTiming, (s) => setStage(d, s), (k, v) => setSpriteStyle(d, k, v));
 	if (S.studio && !on) flushProjectEdits().catch(() => {});
 	S.studio = on;
 }
@@ -269,6 +277,7 @@ function stageArea(d) {
 function studioArea(d) {
 	if (!d.voxel) {
 		const building = jobPart(d) === "model";
+		if (building && d.live?.views) return h("section", { className: "canvas-area" }, liveModel(d));
 		return h("section", { className: "canvas-area" }, placeholder(building ? t("The agent is building the 3D model.") : t("No 3D model yet. Pick a candidate in the request stage and start."), building));
 	}
 	if (studioOn(d)) return h("section", { className: "studio-host", "aria-label": t(STAGE_LABEL[d.stage]) }, studioScreen());
@@ -279,6 +288,18 @@ function studioArea(d) {
 			.catch((err) => toast(t("Could not open the model: {err}", { err: err.message ?? err })))
 			.finally(() => ((d._studioOpening = null), renderAll()));
 	return h("section", { className: "canvas-area" }, placeholder("", true));
+}
+
+// The model as the agent is building it (live.js): its latest drawing from four directions, updated as it changes
+function liveModel(d) {
+	const L = d.live;
+	return h(
+		"div",
+		{ className: "live-model" },
+		h("p", { className: "live-head" }, h("span", { className: "spinner", "aria-hidden": "true" }), t("The agent is building the 3D model. Change {n} at {time}", { n: L.n, time: clock(L.at) })),
+		h("div", { className: "live-views" }, ...L.views.map((v) => h("figure", {}, h("img", { src: v.url, alt: dirLabel(v.angle), draggable: "false" }), h("figcaption", {}, dirLabel(v.angle))))),
+		L.error ? h("p", { className: "live-error muted small" }, t("The latest change cannot be drawn yet: {err}", { err: L.error })) : null,
+	);
 }
 
 // Stage tabs of the open asset; export and the saved state on the right
@@ -733,7 +754,12 @@ export function imageStage(d, box, r) {
 	}
 	const sel = d.candSel ?? d.concept ?? d.cands[0];
 	const url = ASSETS.get(candKey(sel, d)).url;
-	const fitSize = Math.min(r.width - 64, r.height - 48);
+	// The pixel example beside the picture, at a whole-number zoom about half the stage's height
+	const spriteH = d.height || 32;
+	const px = pixelExample(url, spriteH, d.palette?.colors ?? []);
+	const pxZoom = Math.max(1, Math.floor(Math.min(256, (r.height - 48) / 2) / spriteH));
+	const pxSize = spriteH * pxZoom;
+	const fitSize = Math.min(r.width - 64 - pxSize - 24, r.height - 48);
 	const nat = NATURAL.get(url);
 	d._fit = nat ? fitSize / nat : 1;
 	const zoom = stageView(d).zoom;
@@ -758,7 +784,38 @@ export function imageStage(d, box, r) {
 		const py = Math.round(((e.clientY - rr.top) / rr.height) * 100);
 		addMark(d, { kind: "image", cand: sel, px, py, label: t("{name} · x {px}% · y {py}%", { name: sel === d.concept ? t("Reference image") : t("Candidate {n}", { n: sel + 1 }), px, py }) });
 	});
-	put(box, frame);
+	const example = h(
+		"figure",
+		{ className: "pixel-example", title: t("Reduced from the picture by fixed rules. The sprite itself is drawn from the 3D model.") },
+		px ? h("img", { src: px, alt: t("Pixel example"), draggable: "false", style: `width:${pxSize}px;height:${pxSize}px` }) : h("div", { className: "pixel-example-empty", style: `width:${pxSize}px;height:${pxSize}px` }),
+		h("figcaption", {}, t("Pixel example · {h}px", { h: spriteH })),
+	);
+	put(box, h("div", { className: "concept-row" }, frame, example));
+}
+// A rule-based pixel version of a picture at the sprite height and palette (pixelate.js), as a data URL. Made once
+// per picture, height and palette; null until it is ready (the stage is drawn again then)
+const PIXEL_EXAMPLES = new Map();
+function pixelExample(url, height, colors) {
+	const key = `${height}|${colors.join()}|${url}`;
+	if (PIXEL_EXAMPLES.has(key)) return PIXEL_EXAMPLES.get(key);
+	PIXEL_EXAMPLES.set(key, null);
+	if (PIXEL_EXAMPLES.size > 48) PIXEL_EXAMPLES.delete(PIXEL_EXAMPLES.keys().next().value);
+	const im = new Image();
+	im.onload = () => {
+		// Pictures are read at most 512 px on a side: enough for any sprite height, and quick
+		const k = Math.min(1, 512 / Math.max(im.naturalWidth, im.naturalHeight));
+		const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.naturalWidth * k)), height: Math.max(1, Math.round(im.naturalHeight * k)) });
+		const g = c.getContext("2d", { willReadFrequently: true });
+		g.drawImage(im, 0, 0, c.width, c.height);
+		const s = pixelate(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { height, colors });
+		if (!s) return;
+		const o = Object.assign(document.createElement("canvas"), { width: s.w, height: s.h });
+		o.getContext("2d").putImageData(new ImageData(s.data, s.w, s.h), 0, 0);
+		PIXEL_EXAMPLES.set(key, o.toDataURL("image/png"));
+		renderAll();
+	};
+	im.src = url;
+	return null;
 }
 
 // Canvas input: wheel (with Ctrl · Cmd · Alt) = zoom at cursor; middle button · Space + drag · hand tool = pan; zoom tool = click to zoom (Alt zooms out)
@@ -1032,7 +1089,7 @@ export function versionsPanel(d) {
 								"div",
 								{ className: "ver-actions" },
 								// A version made with an earlier 3D method has no asset to go back to: it can be viewed, not set as current
-								v.n !== d.current && hasSnapshot(d, v.n) ? h("button", { type: "button", className: "small ghost", title: t("Set v{n} as the current version", { n: v.n }), onclick: () => restore(d, v.n) }, icon("undo", 13), t("Undo")) : null,
+								v.n !== d.current && hasSnapshot(d, v.n) ? h("button", { type: "button", className: "small ghost ver-restore", title: t("Set v{n} as the current version", { n: v.n }), onclick: () => restore(d, v.n) }, icon("undo", 13), t("Undo")) : null,
 								h("button", { type: "button", className: "icon small ghost", title: t("Rename"), "aria-label": t("Rename v{n}", { n: v.n }), disabled: !!d.job, onclick: () => editVersionName(d, v.n) }, icon("pencil", 13)),
 								h("button", { type: "button", className: "icon small ghost ver-del", title: t("Delete"), "aria-label": t("Delete v{n}", { n: v.n }), disabled: !!d.job, onclick: () => deleteVersion(d, v.n) }, icon("trash", 13)),
 							),

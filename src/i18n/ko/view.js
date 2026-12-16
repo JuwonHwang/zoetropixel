@@ -31,6 +31,8 @@ export default {
 	"Agent: {name}": "에이전트 {name}",
 	"Default image engine (whole app)": "그림 엔진 기본값 (앱 전체)",
 	"Image: {name}": "그림 {name}",
+	"{label} · this asset": "{label} · 이 에셋",
+	"This asset uses {name} (its own setting). The app default is {def}: click to change the default.": "이 에셋은 {name}을 쓴다(에셋 설정). 앱 기본값은 {def}이고, 누르면 기본값을 바꾼다.",
 	"Not available yet": "준비 중",
 	"Could not start the MCP server. Ports 7319–7328 are all in use.": "MCP 서버를 열지 못했다 (포트 7319~7328 이 모두 쓰이는 중)",
 	"MCP off": "MCP 꺼짐",
@@ -202,4 +204,9 @@ export default {
 	"Set from the prompt": "프롬프트에서 정함",
 	"Changed by you": "직접 바꿈",
 	"Model made by hand": "직접 만든 모델",
+	"Pixel example": "픽셀 예시",
+	"The agent is building the 3D model. Change {n} at {time}": "에이전트가 3D 모델을 만들고 있다. {n}번째 변경 · {time}",
+	"The latest change cannot be drawn yet: {err}": "마지막 변경은 아직 그릴 수 없다: {err}",
+	"Pixel example · {h}px": "픽셀 예시 · {h}px",
+	"Reduced from the picture by fixed rules. The sprite itself is drawn from the 3D model.": "그림을 정해진 규칙으로 줄인 예시다. 실제 스프라이트는 3D 모델에서 그린다.",
 };
