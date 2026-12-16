@@ -4,6 +4,12 @@ Describe a character, and a coding agent turns it into a 3D model, then into pix
 
 ZoetroPixel (zpx for short) is named after the zoetrope, the 19th-century toy that animates frames by spinning them. zpx works the same way: it builds one body and spins it to draw every direction, frame by frame.
 
+## Character modeling
+
+After choosing a concept, **Generate model views (one extra image)** asks the image engine for a front, side, back and detail sheet. This option is off by default. The sheet is saved alongside the references and reused for edits to that design. The original concept takes precedence when the views disagree. In MCP, pass `makeGuide: true` with the candidate number to `cands.choose`.
+
+The [authoring guide](docs/engine/authoring.md#faces-and-body-profiles) shows how to build a bending torso, shape elliptical profiles and draw face details at sprite scale. The studio's small-size rules edit individual mask pixels. Model findings flag hidden or overlapping frontal masks, single-dot eyes on a wider face and abrupt torso gaps. Animation findings flag isolated mask dropouts. These are review prompts. Check all directions at the intended size.
+
 ## Why a 3D model in the middle
 
 Image generators draw each direction and frame separately, so an 8-direction sheet drifts: proportions, colors, and details change from view to view. zpx draws one concept image, has the agent build a **3D model as a document** (`asset.zpa.json`, an asset of the app's own engine: bones, shapes, materials and keyframed clips), and renders every direction and frame from that same model with an orthographic camera. Every sprite comes from the same body.

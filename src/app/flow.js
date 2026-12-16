@@ -693,7 +693,12 @@ async function engineStage(d, x, job, st, ask = {}) {
 	// The model as the agent writes it, shown in the model stage while the stage runs
 	const stopLive = watchLive(d, x.dir, st.id, renderAll);
 	try {
-		let r = await x.agent(stagePrompt(d, st, ask));
+		const restoreGuide = st.id === "fix" && d.concept != null && d.modelGuide?.source === candKey(d.concept, d) && ASSETS.get(d.modelGuide.key);
+		if (restoreGuide) await io.writeBytes(`${x.dir}/model-views.png`, dataUrlBytes(restoreGuide.url));
+		const guide = (st.id === "model" && x.job.guide) || restoreGuide
+			? "\nInspect model-views.png for the front, profile, back and face. Use concept.png as the authority if any details differ. Measure proportions and check previews against both."
+			: "";
+		let r = await x.agent(stagePrompt(d, st, ask) + guide);
 		let sub = await proj.submitStage(d, job.id, st.id, x.dir);
 		for (let turn = 0; !sub.ok && !sub.stale.length && turn < 2; turn++) {
 			x.step(t("{agent}: correct the asset", { agent: agentName(d) }));
@@ -725,6 +730,27 @@ const madeText = (d, n) => (d.anims.length ? t("Made version v{n}: animations {a
 const writeConcept = (d, dir) => (d.concept != null && ASSETS.has(candKey(d.concept, d)) ? io.writeBytes(`${dir}/concept.png`, dataUrlBytes(ASSETS.get(candKey(d.concept, d)).url)) : null);
 // Start, and every later "make the sprite": whatever the project lacks is made, the rest is reused.
 // i: the chosen candidate (first start). A stop or a failure keeps the stages that finished; the next start continues after them
+async function prepareModelGuide(d, x) {
+	const source = candKey(d.concept, d);
+	const path = `${x.dir}/model-views.png`;
+	const saved = d.modelGuide?.source === source && ASSETS.get(d.modelGuide.key);
+	if (saved) {
+		await io.writeBytes(path, dataUrlBytes(saved.url));
+	} else {
+		x.step(t("Generate model views"), "model");
+		const key = `${d.workId}:guide-${crypto.randomUUID()}`;
+		const output = `${x.dir}/${key.split(":").pop()}.png`;
+		await x.image("Create a single wide orthographic model reference sheet of the exact design in the supplied image. Show full front, side and back views at equal scale on a common baseline in neutral pose, plus a separate large face or focal detail close-up. Preserve silhouette, proportions, costume, materials, palette and identity. Plain light background, no labels, no text, no extra accessories.", output, [`${x.dir}/concept.png`]);
+		const bytes = await io.readBytes(output);
+		const url = await bytesToUrl(bytes);
+		await io.writeBytes(path, bytes);
+		addAsset(key, url);
+		d.modelGuide = { source, key };
+		touch(d);
+	}
+	x.job.guide = true;
+}
+
 export function engineBuild(d, i = null) {
 	if (d.job) return;
 	const first = !d.voxel;
@@ -744,6 +770,7 @@ export function engineBuild(d, i = null) {
 			say(d, { who: "system", text: t("Reference image: candidate {n}", { n: i + 1 }) });
 		} else d.phase = "sprite";
 		await writeConcept(d, x.dir);
+		if (first && d.makeGuide) await prepareModelGuide(d, x);
 		await proj.configure(d);
 		x.step();
 		const job = await proj.startJob(d, { kind: "build" });

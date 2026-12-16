@@ -73,6 +73,8 @@ export default {
 	"Candidate {n}": "후보 {n}",
 	"Reference image": "기준 그림",
 	"{name} · x {px}% · y {py}%": "{name} · 가로 {px}% · 세로 {py}%",
+	"Generate model views (one extra image)": "설정화 생성 (이미지 1장 추가)",
+	"Model views": "모델 설정화",
 	"No 3D model yet.": "아직 3D 모델이 없다.",
 	"Animation playback": "애니메이션 재생",
 	"No animations": "애니메이션 없음",

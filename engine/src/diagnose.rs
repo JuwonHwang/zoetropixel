@@ -67,6 +67,35 @@ fn diff(a: &Layers, b: &Layers) -> usize {
     a.baked.chunks(4).zip(b.baked.chunks(4)).filter(|(p, q)| p != q).count()
 }
 
+// A broad torso and a pelvis separated by a nearly empty scanline can look disconnected.
+// Limit this heuristic to a front-facing, named humanoid rig and its central trunk.
+fn check_trunk(asset: &Asset, style: &Style, l: &Layers, out: &mut Vec<Diag>) {
+    let joint = |name: &str| asset.bones.iter().find(|b| b.name.eq_ignore_ascii_case(name)).map(|b| b.pos);
+    let (Some(hips), Some(chest), Some(head)) = (joint("hips"), joint("chest"), joint("head")) else { return };
+    if !(hips[1] < chest[1] && chest[1] < head[1]) || style.elev.abs() > 45.0 { return; }
+    let oblique = style.projection == "oblique";
+    let pivot = if style.pivot_fixed { asset.view.pivot } else { asset.view.at(style.elev, oblique) };
+    let px = l.h as f32 / asset.view.size;
+    let (sin, cos) = style.elev.to_radians().sin_cos();
+    let row = |p: [f32; 3]| pivot[1] * l.h as f32 - px * (p[1] * if oblique { 1.0 } else { cos } - p[2] * sin);
+    let (top, bottom) = (row(head), row(hips));
+    if bottom - top < 6.0 { return; }
+    let radius = ((bottom - top) * 0.3).ceil() as i32;
+    let mut widths = Vec::new();
+    for y in (top.ceil() as i32).max(0)..(bottom.floor() as i32).min(l.h as i32) {
+        let t = (y as f32 - top) / (bottom - top);
+        let x = (pivot[0] * l.w as f32 + px * (head[0] + t * (hips[0] - head[0]))).round() as i32;
+        let width = ((x - radius).max(0)..(x + radius).min(l.w as i32)).filter(|&i| solid(l, i as usize, y as usize)).count();
+        widths.push((y, width));
+    }
+    if let Some(gap) = widths.windows(3).find(|w| w[1].1 * 3 < w[0].1.min(w[2].1)) {
+        let y = gap[1].0 + 1;
+        out.push(Diag::warning("model.trunk_gap", "model",
+            format!("The torso narrows abruptly at row {y} from the top. Inspect the joins between body and clothing profiles."))
+            .with(json!({ "row": y })));
+    }
+}
+
 /// Model findings: the rest pose in every requested direction.
 fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
     let res = s.height as usize;
@@ -77,6 +106,32 @@ fn model(asset: &Asset, s: &RenderSettings, out: &mut Vec<Diag>) {
     for &a in &s.angles {
         let st = Style::layered(asset, &s.style_for(a));
         let Ok(l) = crate::render_still(asset, &st) else { continue };
+        // Only judge frontal placement here. A profile is expected to hide the far eye.
+        if a.rem_euclid(360.0) == 0.0 {
+            check_trunk(asset, &st, &l, out);
+            // A symmetric pair on the same bone is likely the eyes. A dot can be intentional.
+            let dots: Vec<_> = l.mask_pixels.keys().map(|&i| &asset.shapes[i]).filter(|s| {
+                s.part.as_ref().unwrap_or(&s.group) == "face" && s.landmark == Some([1, 1])
+            }).collect();
+            if l.face_span >= 6 && dots.iter().any(|a| a.pos[0] < 0.0 && dots.iter().any(|b|
+                b.pos[0] > 0.0 && a.bone == b.bone && a.material == b.material && a.pos[1] == b.pos[1]
+            )) {
+                out.push(Diag::warning("model.eye_detail", "model",
+                    format!("A {}px face uses single-dot eyes. Try a two-tone 2x2 mask, keeping a gap between eyes.", l.face_span))
+                    .with(json!({ "width": l.face_span })));
+            }
+            let hidden: Vec<_> = l.mask_pixels.iter().filter_map(|(&i, &count)| (count == 0).then_some(i + 1)).collect();
+            if !hidden.is_empty() {
+                out.push(Diag::warning("model.mask_hidden", "model",
+                    format!("Frontal pixel masks on shapes {hidden:?} are fully hidden at {res}px. Check the anchor, hair and surface part."))
+                    .with(json!({ "shapes": hidden, "res": res })));
+            }
+            if l.mask_overlap {
+                out.push(Diag::warning("model.mask_overlap", "model",
+                    format!("Frontal pixel masks overlap at {res}px. Check spacing and the active size ranges."))
+                    .with(json!({ "res": res })));
+            }
+        }
         match rows(&l) {
             Some((t, b)) => tallest = tallest.max(b - t + 1),
             None => empty.push(format!("{a}°")),
@@ -147,6 +202,21 @@ fn clip(asset: &Asset, s: &RenderSettings, name: &str, out: &mut Vec<Diag>) {
     for &a in &s.angles {
         let st = Style::layered(asset, &s.style_for(a));
         let Ok(fr) = sheet::clip_frames(asset, name, &st, fps) else { continue };
+        // Only a one-frame dropout between two visible samples. Turning away is not flicker.
+        if fr.len() >= 3 {
+            let n = fr.len();
+            let lost: Vec<_> = (0..n).filter(|&i| {
+                if !c.looped && (i == 0 || i + 1 == n) { return false; }
+                let visible = |j: usize, shape: &usize| fr[j].mask_pixels.get(shape).is_some_and(|&v| v > 0);
+                fr[i].mask_pixels.iter().any(|(shape, &v)| v == 0 && visible((i + n - 1) % n, shape) && visible((i + 1) % n, shape))
+            }).map(|i| i + 1).collect();
+            if !lost.is_empty() {
+                let frames = ranges(&lost);
+                out.push(Diag::warning("clip.mask_flicker", &sec,
+                    format!("A pixel mask disappears for one frame at {a} degrees, frames {frames}. Inspect the strip for flicker."))
+                    .with(json!({ "angle": a, "frames": frames })));
+            }
+        }
         let hit: Vec<usize> = fr.iter().enumerate().filter(|(_, l)| !edges(l).is_empty()).map(|(i, _)| i + 1).collect();
         if !hit.is_empty() {
             let sides: std::collections::BTreeSet<&str> = fr.iter().flat_map(|l| edges(l)).collect();
