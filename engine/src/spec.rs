@@ -141,7 +141,7 @@ pub enum Prim {
     /// Quadratic Bezier tube with radius ra at a and rb at c.
     Bezier { a: [f32; 3], b: [f32; 3], c: [f32; 3], ra: f32, #[serde(default)] rb: Option<f32> },
     /// 2D profile [[radius, y], ...] turned about local y. `smooth` subdivides it as a spline.
-    Lathe { profile: Vec<[f32; 2]>, #[serde(default)] round: f32, #[serde(default)] smooth: u32 },
+    Lathe { profile: Vec<[f32; 2]>, #[serde(default)] round: f32, #[serde(default)] smooth: u32, #[serde(default = "one")] depth_ratio: f32 },
     /// 2D outline [[x, y], ...] extruded to ±depth along local z. `bevel` thins it toward the outline (blades).
     Extrude { points: Vec<[f32; 2]>, depth: f32, #[serde(default)] round: f32, #[serde(default)] bevel: f32, #[serde(default)] smooth: u32 },
 }
@@ -236,6 +236,9 @@ pub struct Shape {
     pub landmark: Option<[u32; 2]>,
     #[serde(default)]
     pub landmark_max: Option<f32>,
+    /// Screen-space mask, clipped to the same part and facing local +Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landmark_mask: Option<Vec<String>>,
     #[serde(default)]
     pub pattern: Option<Pattern>,
     #[serde(default)]

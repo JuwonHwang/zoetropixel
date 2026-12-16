@@ -52,7 +52,7 @@ function actionsOf(d) {
 			{ act: "refs.add", args: { paths: "list of image file paths" }, how: "reference images that go with the description to the plan and the candidate images" },
 		);
 	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "image.add", args: { path: "image file path" }, how: "the user's own image as a candidate, chosen at once" });
-	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
+	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)", makeGuide: "optional boolean, generate one extra orthographic reference sheet" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
 	if (s === "sprite" || s === "done")
 		A.push(
 			{ act: "view.set", args: { preset: "side | quarter | top (changes only the view angle; used for the next version)", turn: "for side: also sets the left/right pair: 0 | 15 | 30" } },
@@ -164,6 +164,7 @@ const ACTS = {
 		need(d, ["pick"]);
 		const i = Number(a.n) - 1;
 		if (!d.cands.includes(i)) throw err(`no candidate ${a.n}. Available candidates: ${d.cands.map((x) => x + 1).join(", ")}`);
+		if (typeof a.makeGuide === "boolean") d.makeGuide = a.makeGuide;
 		chatHost.chooseCand(i);
 	},
 	"dirs.set": (d, a) => {

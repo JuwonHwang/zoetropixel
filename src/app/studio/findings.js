@@ -6,6 +6,11 @@ const SIDES = { top: "top edge", bottom: "bottom edge", left: "left edge", right
 const sides = (list) => (list ?? []).map((s) => t(SIDES[s] ?? s)).join(", ");
 
 const TEXT = {
+	"model.eye_detail": a => t("The face is {width} pixels wide. Try two-tone eyes with a gap.", a),
+	"model.trunk_gap": a => t("Check the abrupt change in torso width at row {row}.", a),
+	"model.mask_overlap": a => t("Pixel masks overlap in front at {res}px. Check spacing and size ranges.", a),
+	"model.mask_hidden": a => t("Hidden pixel masks at {res}px on shapes {shapes}. Check placement, hair and surface part.", { ...a, shapes: a.shapes.join(", ") }),
+	"clip.mask_flicker": a => t("A pixel mask disappears for a frame at {angle}° (frames {frames}). Check for flicker.", a),
 	"model.empty": (a) => t("Nothing is drawn in the frame at {at}.", { at: (a.at ?? []).join(", ") }),
 	"model.cut": (a) => t("The rest pose reaches the edge of the {res}×{res} px frame and is cut off: {at}. Make the frame span larger or move the pivot.", { res: a.res, at: (a.at ?? []).map((x) => `${x.angle}° (${sides(x.sides)})`).join("; ") }),
 	"model.small": (a) => t("The figure is at most {tallest} px tall in the {res} px frame. Make the frame span smaller.", a),

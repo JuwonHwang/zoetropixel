@@ -18,6 +18,7 @@ export default {
 	"left and right": "왼쪽 · 오른쪽",
 	"{n} directions": "{n}방향",
 	"Still image": "정지 그림",
+	"Generate model views": "정면·측면·후면과 얼굴 설정화 생성",
 	"Reference image: candidate {n}": "기준 그림: 후보 {n}",
 	"Draw sprites": "스프라이트 그리기",
 	"Prepare work folder · settings": "작업 폴더 · 설정 준비",

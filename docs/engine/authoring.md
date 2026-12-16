@@ -42,7 +42,7 @@ height (bigger head or weapon at small sizes). Name left/right pairs with the su
 Primitives: `k.sphere(r)`, `k.ell(rx, ry, rz)`, `k.box(hx, hy, hz, round)`, `k.cap(a, b, ra, rb)` (tapered
 capsule between two points), `k.cone(h, r1, r2, round)` (along y, r1 at the bottom), `k.torus(R, tube)` (around
 y), `k.bez(a, b, c, ra, rb)` (quadratic Bezier tube: tails, horns, tentacles, stems),
-`k.lathe([[radius, y], ...], { smooth, round })` (profile turned about y; `smooth: 3` makes it a spline),
+`k.lathe([[radius, y], ...], { smooth, round, depth_ratio })` (profile turned about y. The local z radius is the x radius times `depth_ratio`, default 1, range 0.1–10. Use `smooth: 2` for a continuous curve),
 `k.extrude([[x, y], ...], depth, { bevel, smooth, round })` (2D outline with thickness ±depth along z; `bevel`
 thins it toward the outline: blades, leaves, wings, fins, plates).
 
@@ -70,6 +70,37 @@ Options:
   are in the shape's local frame, which equals the bone's frame when the shape has no `pos` and `rot`.
   `scale` of a shape is one number.
 - `bend`, `twist` (degrees per unit along local y), `inflate` (surface offset).
+
+## Faces and body profiles
+
+For a rig with separate hip and chest bones, start with `k.group("body", .025)` and
+`k.torso({ hips: "hips", chest: "chest", material: "skin", center: [0, 1.4, 0], height: 1, shoulder: .6, waist: .38, pelvis: .54, depth: .65 })`.
+Center is the bottom center in rest space. The three widths are full widths. Depth is a ratio. The spine joint belongs about 40% of the way up. Adjust the profiles independently for the actual anatomy.
+
+Start with the front and side silhouettes. Measure the widths at the ribs, waist and hips and halve them for the profile radii. Set depth from the side view. Keep the pelvis on its own bone for bending. Overlap adjacent profiles in one blend group and check the join in a bent pose.
+
+```js
+// Example in rest coordinates. Adapt all dimensions to the character.
+k.shape("chest", "skin", k.lathe([
+  [0, -.31], [.21, -.25], [.176, -.09], [.203, .04],
+  [.254, .15], [.287, .25], [.24, .33], [.108, .396], [0, .41]
+], { smooth: 2, depth_ratio: .62 }), { pos: [0, 2.02, .006], group: "body" });
+```
+
+At small sizes measure the exposed face in pixels after projection. Clear the fringe from the eyes and leave a skin pixel between them. For a face about six pixels wide try two 2×2 eyes. Check both side views. Move the anchors apart if the eyes join. For a narrower face use single pixels. For larger sizes model the eyelid, iris and brow as geometry.
+
+```js
+// Define ink, iris and white as flat materials first. The head surface has part or group "face".
+for (const sign of [-1, 1]) {
+  const pos = [.108 * sign, 2.68, .182];
+  const rot = [0, sign * 24, 0];
+  const colors = { x: "ink", i: "iris", w: "white" };
+  k.pixelMark("head", "face", pos, ["x"], colors, { rot, lod: [16, 41] });
+  k.pixelMark("head", "face", pos, ["xx", sign < 0 ? "wi" : "iw"], colors, { rot, lod: [42, 64] });
+}
+```
+
+`pixelMark(bone, part, pos, rows, colors, options)` draws screen-aligned pixels centered on a bone-attached point. Rows run top to bottom. Use equal-width ASCII strings up to 32×32, with dots for transparency. Each symbol creates one masked landmark. Local +Z points out from the face. Set `rot` to match the surface. Only visible pixels of the same part near the anchor receive ink, so give hair a different part. The optional sphere radius controls depth tolerance (default 0.03). Masks appear only within `lod` (default 1–48). Start the matching geometry above that range.
 
 ## Clothing and other soft parts
 
@@ -104,6 +135,9 @@ with hue shift) and the shading bands:
 | `matte` | plain surface, 4 bands |
 | `cloth` | soft terminator, no highlight |
 | `skin` | wrapped light, warm saturated shadows |
+| `portrait` | softer occlusion and wider light wrap for a small face |
+| `hair` | curved highlight band, controlled by gloss |
+| `glossy` | crisp highlights for polished surfaces and glossy fabrics |
 | `metal` | high contrast, highlight band, dark horizon band |
 | `chitin` | glossy shell, tight highlight, strong rim |
 | `wood`, `stone` | low contrast / hard with strong occlusion |

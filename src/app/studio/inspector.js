@@ -51,6 +51,21 @@ function variant(label, get, key, types, fieldsOf, make, base) {
 	const pick = select(obj?.type ?? "", [["", t("None")], ...types.map((x) => [x, t(x)])], (v) => edit((d) => { const s = get(d); if (!v) delete s[key]; else s[key] = s[key] && fieldsOf(v) === fieldsOf(s[key].type) ? { ...s[key], type: v } : make(v, d); }, { structural: true }));
 	return [row(label, pick), obj ? h("div", { className: "zs-sub" }, form((d) => get(d)?.[key], fieldsOf(obj.type), `${base}.${key}`, { gotoMat: A.gotoMaterial })) : null];
 }
+function pixelMaskEditor(get, shape, color) {
+	const cell = (value, x, y) => h("button", {
+		type: "button", "aria-label": `${x + 1}, ${y + 1}`, "aria-pressed": String(value === "#"),
+		style: `flex:0 0 16px;height:16px;padding:0;border:1px solid #8888;background:${value === "#" ? color : "transparent"}`,
+		onclick: () => edit(doc => {
+			const mask = get(doc).landmark_mask;
+			const line = mask[y];
+			mask[y] = line.slice(0, x) + (line[x] === "#" ? "." : "#") + line.slice(x + 1);
+		}, { structural: true }),
+	});
+	const rows = shape.landmark_mask.map((line, y) =>
+		h("div", { style: "display:flex" }, ...[...line].map((v, x) => cell(v, x, y))));
+	return row(t("Pixel mask"), h("div", { style: "overflow:auto" }, ...rows));
+}
+
 function shapeInspector(d, i) {
 	const s = d.shapes[i];
 	const get = (dd) => dd.shapes[i];
@@ -75,7 +90,10 @@ function shapeInspector(d, i) {
 			row(t("Group blend"), num(d.groups?.[grp]?.blend ?? 0, (v) => edit((dd) => ((dd.groups ??= {}), (dd.groups[grp] = { ...(dd.groups[grp] ?? {}), blend: v })), { key: `group.${grp}` }), { step: 0.005, min: 0, unit: "u", def: 0 }), { hint: t("Smooth-union radius between the shapes of group {g}", { g: grp }) }),
 		]),
 		section("shape.deform", t("Deform and copies"), [form(get, SHAPE_DEFORM, base), variant(t("Repeat"), get, "repeat", ["radial", "linear"], (v) => REPEAT_FIELDS[v], (v) => (v === "radial" ? { type: v, n: 4, axis: "y", center: [0, 0, 0] } : { type: v, n: 3, step: [0, 0.2, 0], scale: 1 }), base)], { closed: !(s.bend || s.twist || s.inflate || s.mirror || s.repeat) }),
-		section("shape.pixel", t("Small-size rules"), form(get, SHAPE_PIXEL, base), { closed: !(s.min_px || s.landmark || s.priority) }),
+		section("shape.pixel", t("Small-size rules"), [
+			...form(get, s.landmark_mask ? SHAPE_PIXEL.filter(f => !f.k.startsWith("landmark")) : SHAPE_PIXEL, base),
+			...(s.landmark_mask ? [pixelMaskEditor(get, s, d.materials[s.material]?.color)] : []),
+		], { closed: !(s.min_px || s.landmark || s.priority) }),
 	];
 }
 // The material of the selected shape, edited where the shape is: its main fields and ramp, how many shapes share
