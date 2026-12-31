@@ -1,13 +1,16 @@
 // Palettes: color lists (#rrggbb) read · write · extract from images. UI-agnostic
 import { t } from "../i18n/i18n.js";
 
-const HEX6 = /#?([0-9a-f]{6})\b/gi;
+// A whole token of 6 hex digits, or 8: #rrggbbaa (CSS) or aarrggbb (Paint.NET .txt, no #). Not part of a longer word
+const HEX = /(?<![0-9a-z_#])(#?)([0-9a-f]{8}|[0-9a-f]{6})(?![0-9a-z_])/gi;
 const norm = (h) => `#${h.toLowerCase()}`;
 const uniq = (a) => [...new Set(a)];
 
-// Pasted text · .hex files: collect 6-digit hex values in order
+// Pasted text · .hex · Paint.NET .txt files: collect hex colors in order. Comment lines (; or //) are skipped, so the
+// words and numbers in a header ("; defaced 2024123") don't turn into colors
 export function parseHexList(text) {
-	return uniq([...String(text).matchAll(HEX6)].map((m) => norm(m[1])));
+	const body = String(text).split(/\r?\n/).filter((l) => !/^\s*(?:;|\/\/)/.test(l)).join("\n");
+	return uniq([...body.matchAll(HEX)].map(([, hash, h]) => norm(h.length === 6 ? h : hash ? h.slice(0, 6) : h.slice(2))));
 }
 
 // GIMP .gpl (shared by Aseprite · Lospec): "R G B  name" lines
@@ -31,6 +34,7 @@ export function parsePaletteFile(text, fileName = "") {
 	const base = fileName.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 	if (/^GIMP Palette/i.test(String(text).trimStart())) {
 		const p = parseGpl(String(text).trimStart());
+		if (!p.colors.length) throw new Error(t("No colors found (.hex or .gpl format)."));
 		return { name: p.name || base, colors: p.colors };
 	}
 	const colors = parseHexList(text);

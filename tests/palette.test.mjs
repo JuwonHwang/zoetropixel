@@ -10,6 +10,15 @@ test("hex list: 6-digit colors in order with or without #, duplicates once", () 
 	assert.deepEqual(parseHexList("1a1c2c\n#5D275D, ff0000 #1a1c2c"), ["#1a1c2c", "#5d275d", "#ff0000"]);
 });
 
+test("hex list: Paint.NET .txt (; comments, AARRGGBB) and CSS #rrggbbaa; no colors from words or long numbers", () => {
+	assert.deepEqual(parseHexList("; paint.net Palette File\n; defaced 2024123\n; Colors: 2\nFF112233\nff445566\n"), ["#112233", "#445566"]);
+	assert.deepEqual(parseHexList("#11223380 // decaf\nbeaded deadbeefcafe 0a0b0c"), ["#112233", "#beaded", "#0a0b0c"]);
+});
+
+test("an empty .gpl is refused like an empty .hex", () => {
+	assert.throws(() => parsePaletteFile("GIMP Palette\nName: Empty\n#\n", "e.gpl"), /No colors found/);
+});
+
 test(".gpl read/write round-trips", () => {
 	const text = toGpl("Forest", ["#102030", "#ffeedd"]);
 	assert.deepEqual(parseGpl(text), { name: "Forest", colors: ["#102030", "#ffeedd"] });

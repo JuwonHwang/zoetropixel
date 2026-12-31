@@ -573,12 +573,12 @@ const Export: FC = () => {
 				</select>
 			</Field>
 			<div className="flex flex-wrap gap-x-4 gap-y-3">
-				{d.anims.length ? (
+				{e.animList.length ? (
 				<Field label={t("Animation")}>
 					<div className="flex flex-wrap gap-1">
-						{d.anims.map((a) => (
+						{e.animList.map((a) => (
 							<Chip key={a} on={e.anims.includes(a)} onClick={() => host.exToggleAnim(a)}>
-								{d.animNames[a]}
+								{d.animNames[a] ?? a}
 							</Chip>
 						))}
 					</div>

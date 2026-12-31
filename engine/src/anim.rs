@@ -343,6 +343,11 @@ impl<'a> Player<'a> {
             let goal = e.lerp(V3::from(target), w[0].clamp(0.0, 1.0));
             let (la, lb) = ((b - a).len(), (e - b).len());
             let to = goal - a;
+            // A bone scaled to nothing (a vanish key), a tip on its joint or a goal on the shoulder leaves no
+            // triangle to solve (and f32::clamp would panic on min > max): keep the forward pose
+            if la < 2e-3 || lb < 2e-3 || to.len() < 1e-6 {
+                continue;
+            }
             let d = to.len().clamp((la - lb).abs() + 1e-3, la + lb - 1e-3);
             let dir = to.norm();
             let hint = pole.map(|p| mats[*u].r.apply(p)).unwrap_or(b - a);
@@ -382,10 +387,14 @@ impl<'a> Player<'a> {
         let dt = 1.0 / FPS;
         for pass in 0..passes {
             let mut last_tq = f32::NAN;
+            let mut last_ghosts = false;
+            // A clip that plays once ends on its final pose: its n frames run from 0 to the full duration (a loop
+            // stops one step short, since its next frame is the first again). Steps on `on` keep that last frame.
+            let once = !c.looped && n > 1;
             for f in 0..n {
-                let tp = f as f32 * dt;
+                let tp = if once { c.duration * f as f32 / (n - 1) as f32 } else { f as f32 * dt };
                 let on = c.on.max(1) as f32;
-                let tq = if c.on > 1 { (tp * FPS / on + 1e-3).floor() * on / FPS } else { tp };
+                let tq = if c.on > 1 && !(once && f + 1 == n) { (tp * FPS / on + 1e-3).floor() * on / FPS } else { tp };
                 let mut mats = self.pose(tq);
                 // spring bones: the tip is a damped point mass pulled toward its animated position
                 for (si, (b, s)) in springs.iter().enumerate() {
@@ -424,7 +433,8 @@ impl<'a> Player<'a> {
                 if pass + 1 < passes {
                     continue;
                 }
-                let mut fr = Frame { mats, ghosts: vec![], pose_t: tq, held: (tq - last_tq).abs() < 1e-6 };
+                let mut fr = Frame { mats, ghosts: vec![], pose_t: tq, held: false };
+                let same_pose = (tq - last_tq).abs() < 1e-6;
                 last_tq = tq;
                 for sm in &c.smears {
                     if tp < sm.from || tp > sm.to {
@@ -437,6 +447,10 @@ impl<'a> Player<'a> {
                         fr.ghosts.push(Ghost { bones: self.rig.subtree[b].clone(), mats: self.pose((tp - back).max(sm.from - sm.span)), age: j as f32 / nsm as f32 });
                     }
                 }
+                // A held frame repeats the previous picture, so only when nothing moved: springs run every frame
+                // and smear ghosts follow real time, whatever step the pose is on
+                fr.held = same_pose && springs.is_empty() && fr.ghosts.is_empty() && !last_ghosts;
+                last_ghosts = !fr.ghosts.is_empty();
                 out.push(fr);
             }
         }

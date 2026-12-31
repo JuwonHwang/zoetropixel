@@ -456,16 +456,33 @@ impl Default for Style {
 }
 impl Style {
     /// Asset style defaults with the given overrides layered on top.
+    /// A value that does not fit its field (`"bands": "3"`) is skipped on its own and the rest still applies:
+    /// failing the whole style would also drop the per-direction res, angle and elev and draw every direction
+    /// alike at the default size. `bad_fields` reports such values.
     pub fn layered(asset: &Asset, over: &serde_json::Value) -> Style {
         let mut v = serde_json::to_value(Style::default()).unwrap();
         for src in [&asset.style, over] {
-            if let (Some(o), Some(s)) = (v.as_object_mut(), src.as_object()) {
+            if let Some(s) = src.as_object() {
                 for (k, x) in s {
-                    o.insert(k.clone(), x.clone());
+                    if Style::fits(k, x) {
+                        v.as_object_mut().unwrap().insert(k.clone(), x.clone());
+                    }
                 }
             }
         }
         serde_json::from_value(v).unwrap_or_default()
+    }
+
+    /// Whether `key: value` is a valid style field on its own (unknown keys are ignored, so they fit).
+    fn fits(key: &str, value: &serde_json::Value) -> bool {
+        let mut v = serde_json::to_value(Style::default()).unwrap();
+        v.as_object_mut().unwrap().insert(key.to_string(), value.clone());
+        serde_json::from_value::<Style>(v).is_ok()
+    }
+
+    /// Keys of a style object whose values do not fit their field.
+    pub fn bad_fields(style: &serde_json::Value) -> Vec<String> {
+        style.as_object().map(|o| o.iter().filter(|(k, x)| !Style::fits(k, x)).map(|(k, _)| k.clone()).collect()).unwrap_or_default()
     }
 }
 

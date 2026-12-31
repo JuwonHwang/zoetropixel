@@ -99,6 +99,10 @@ impl RenderSettings {
         if !(self.style.is_object() || self.style.is_null()) {
             return Err("style must be an object".into());
         }
+        let bad = crate::spec::Style::bad_fields(&self.style);
+        if !bad.is_empty() {
+            return Err(format!("style: wrong type of value for {}", bad.join(", ")));
+        }
         for c in &self.palette {
             if !is_hex(c) {
                 return Err(format!("palette color {c} is not #rrggbb"));
@@ -464,6 +468,13 @@ pub fn structure(asset: &Value) -> Result<Asset, Vec<Diag>> {
     }
     if a.materials.len() > 32 {
         out.push(Diag::error("asset.material", "model", format!("{} materials; the engine stores at most 32", a.materials.len())));
+    }
+    if !(a.style.is_object() || a.style.is_null()) {
+        out.push(Diag::error("asset.style", "model", "style must be an object".into()));
+    }
+    let bad = crate::spec::Style::bad_fields(&a.style);
+    if !bad.is_empty() {
+        out.push(Diag::error("asset.style", "model", format!("style: wrong type of value for {} (see the style fields in the authoring guide)", bad.join(", "))));
     }
     if !(a.view.size > 0.0) || !a.view.size.is_finite() {
         out.push(Diag::error("asset.view", "model", "view.size must be a positive number".into()));
