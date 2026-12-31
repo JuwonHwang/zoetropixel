@@ -24,7 +24,7 @@
 
 ## 3. Codex 협업
 
-Codex CLI(`codex exec`, 읽기 전용)를 실제로 두 번 호출했다. 원문은 `docs/engine/reviews/`에 있다.
+Codex CLI(`codex exec`, 읽기 전용)를 실제로 두 번 호출했다.
 
 - 설계 검토(`codex-design-review.md`). 채택: 작은 특징이 픽셀 블록을 직접 차지하는 landmark, AO는 환경광에만·투영 그림자는 직사광에만, 뼈대별 스냅 금지(루트만), 주광 우세의 제한된 실시간 조명, 미리보기와 최종 출력에 같은 엔진 사용. 채택하지 않음: 메시 래스터라이저 혼합 방식(SDF 직접 추적을 유지했다).
 - 시각 검토(`codex-visual-review.md`, 실제 렌더 이미지 11장 첨부). 반영: 그림자 탐색이 외곽선 텍셀을 차폐물로 보던 문제, 탐색이 점광 위치를 지나치던 문제, 스펙큘러가 광원 세기를 무시하던 문제. 반영하지 못함: 윤곽 추적 기반 계단 정리, 작은 해상도의 특징 크기 규칙 확장, 윤곽을 따라가는 띠 감소, 광원 색의 램프 양자화, 16bit 깊이의 런타임 사용.
@@ -228,4 +228,4 @@ python3 -m http.server --directory runtime 5391   # http://127.0.0.1:5391/index.
 node runtime/bench-chrome.mjs "http://127.0.0.1:5391/index.html?bench=1" gpu.json
 ```
 
-문서: `docs/engine/authoring.md`(에셋 작성), `docs/engine/runtime.md`(게임에서 사용), `docs/engine/reviews/`(Codex 검토 원문), `docs/engine/data/`(측정 원자료).
+문서: `docs/engine/authoring.md`(에셋 작성), `docs/engine/runtime.md`(게임에서 사용), `docs/engine/data/`(측정 원자료).
