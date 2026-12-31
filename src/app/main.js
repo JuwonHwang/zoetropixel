@@ -10,9 +10,9 @@ import { checkInstalled } from "./agent.js";
 import { mount as mountChat, mountInspector } from "../chat/mount";
 import * as io from "./io.js";
 import { invoke } from "@tauri-apps/api/core";
-import { $, ALT, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, kbd, put, sheetOf, tagFor } from "./state.js";
+import { $, ALT, ASSETS, DIRS, EXT, ENGINE_KEY, GAME_DIR_KEY, MOD, S, doc, frameIndex, frameMs, h, kbd, put, sheetOf, tagFor, verAnims } from "./state.js";
 import { LAST_PROJECT_KEY, curVer, dropProject, pristine, fileName, openProjectFolder, showOverview, pickProjectFolder, recentProjects, refreshAssets, saveAll, saveDoc, touch } from "./files.js";
-import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob } from "./flow.js";
+import { exportDirs, promptAction, realBuild, runPromptAction, say, stopJob, verAngles } from "./flow.js";
 import { gameLight } from "./render-panel.js";
 import { info } from "./log.js";
 import { listen } from "@tauri-apps/api/event";
@@ -111,8 +111,9 @@ export function openExport(d) {
 	if (!d) return;
 	if (!d.versions.length) return toast(t("There is no version to export."));
 	// With the game-light preview on, the export has the unshaded color and the normal map by default
-	const live = !!gameLight(d) && !!d.versions.find((v) => v.n === d.current)?.maps;
-	d.ex = { engine: localStorage.getItem(ENGINE_KEY) ?? "basic", fmt: live ? "png" : "pix", albedo: live, normal: live, ver: d.current, anims: [...d.anims], name: "", auto: true, dir: localStorage.getItem(GAME_DIR_KEY), exists: false, busy: false, done: null };
+	const cur = d.versions.find((v) => v.n === d.current) ?? d.versions.at(-1);
+	const live = !!gameLight(d) && !!cur.maps;
+	d.ex = { engine: localStorage.getItem(ENGINE_KEY) ?? "basic", fmt: live ? "png" : "pix", albedo: live, normal: live, ver: cur.n, anims: verAnims(cur.src), name: "", auto: true, dir: localStorage.getItem(GAME_DIR_KEY), exists: false, busy: false, done: null };
 	d.ex.name = exportNames(d, d.ex)[0];
 	checkExport(d);
 	renderAll();
@@ -148,9 +149,12 @@ function exportError(err) {
 }
 export async function runExport(d) {
 	const e = d.ex;
-	if (!e || e.done || e.busy || !e.name.trim() || (d.anims.length && !e.anims.length)) return;
+	const v = e && d.versions.find((x) => x.n === e.ver);
+	// The version's own animations and directions: settings changed since it was drawn don't match its frames
+	const va = v ? verAnims(v.src) : [];
+	const anims = e ? e.anims.filter((a) => va.includes(a)) : [];
+	if (!e || !v || e.done || e.busy || !e.name.trim() || (va.length && !anims.length)) return;
 	if (!e.dir && !(await pickGameDir(d))) return;
-	const v = d.versions.find((x) => x.n === e.ver);
 	e.busy = true;
 	renderAll();
 	try {
@@ -165,7 +169,7 @@ export async function runExport(d) {
 		if (v.maps && normal) urls.normal = ASSETS.get(`${v.src}:nm`)?.url;
 		for (const k of Object.keys(urls)) if (!urls[k]) delete urls[k];
 		const kind = e.engine === "godot" ? "godot" : e.fmt;
-		const body = await exportBlob({ meta: sheetOf(v.src), anims: d.anims.length ? e.anims : [], dirs: exportDirs(d).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal }, urls);
+		const body = await exportBlob({ meta: sheetOf(v.src), anims: va.length ? anims : [], dirs: exportDirs(d, verAngles(d, v)).map(({ key, name }) => ({ key, name })), kind, main, data, albedo, normal }, urls);
 		await invoke("export_game", body);
 		e.done = main;
 		say(d, { who: "system", text: t("Exported: {files} (v{ver})", { files: `${main}${files.length > 1 ? ` · ${files.slice(1).map(fname).join(" · ")}` : ""}`, ver: e.ver }) });
@@ -273,7 +277,7 @@ export function closeMenu(redraw = true) {
 	if (redraw) for (const b of document.querySelectorAll(".menu-btn")) b.setAttribute("aria-expanded", "false");
 }
 export function showKeys() {
-	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("Asset tree")], [`${ALT}1 – ${ALT}4`, t("Request · Model · Animation · Sheet")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], [`${MOD}Enter`, t("Send")]];
+	const rows = [[`${MOD}N`, t("New asset")], [`${MOD}O`, t("Open project folder")], [`${MOD}S`, t("Save now")], [`${MOD}E`, t("Export")], [`${MOD}W`, t("Close")], [`${MOD}B`, t("Asset tree")], [`${ALT}1 – ${ALT}4`, t("Request · Model · Animation · Sheet")], ["Space", t("Play · Pause")], ["← →", t("Previous · Next frame")], ["[ ]", t("Rotate direction")], ["G", t("All 8 directions")], ["C", t("Compare with previous version")], ["M", t("Mark")], [t("Wheel"), t("Zoom at cursor")], [t("Space + drag · middle button"), t("Pan")], ["Enter", t("Send")], [`${MOD}Enter`, t("Start (in the prompt)")]];
 	dialog({ title: t("Keyboard shortcuts"), body: [h("table", { className: "keys" }, ...rows.map(([k, what]) => h("tr", {}, h("td", {}, kbd(k)), h("td", {}, what))))], buttons: [{ label: t("Close"), value: null, primary: true }] });
 }
 
@@ -399,11 +403,16 @@ addEventListener("dragstart", (e) => {
 });
 addEventListener("contextmenu", (e) => !e.target.closest("input, textarea") && e.preventDefault());
 // Work folders (<app data>/work/<id>) pile up: one per file the agent ever ran on, saved or not.
-// Keep those of open assets; delete the rest after 30 days untouched. An asset opened later gets its folder back:
-// workDir rewrites the tools and restores images from the asset
+// Keep those of open assets and of every asset in the open and recent project folders (the agent's own notes such as
+// design.md live only there, and the saved agent session refers to them); delete the rest after 30 days untouched.
+// An asset opened later gets its tools and images back from workDir, but not those notes
 const WORK_MAX_AGE_DAYS = 30;
 async function pruneWork(alsoKeep = []) {
-	const keep = [...S.docs.map((d) => d.workId), ...alsoKeep].filter(Boolean);
+	const dirs = [...new Set([S.project?.dir, ...recentProjects].filter(Boolean))];
+	const listed = await Promise.all(dirs.map((dir) => (dir === S.project?.dir ? Promise.resolve({ assets: S.project.assets }) : invoke("project_folder_list", { dir }).catch(() => null))));
+	// A recent folder that can't be listed now (a drive not mounted) might still hold assets: don't prune at all then
+	if (listed.some((x) => !x)) return console.warn("Work folders not cleaned up: a recent project folder could not be listed");
+	const keep = [...S.docs.map((d) => d.workId), ...listed.flatMap((x) => (x.assets ?? []).map((a) => a.card?.work)), ...alsoKeep].filter(Boolean);
 	try {
 		await io.pruneWork(keep, WORK_MAX_AGE_DAYS);
 	} catch (err) {

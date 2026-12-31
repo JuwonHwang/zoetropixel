@@ -36,9 +36,11 @@ export const kill = (id) => invoke("proc_kill", { id }).catch(() => {});
 function stepLabel(name, input = {}) {
 	const f = (p) => String(p ?? "").split(/[\\/]/).pop();
 	const cmd = String(input.command ?? "");
-	if (/studio\.mjs\s+check/.test(cmd)) return t("Check model");
-	if (/studio\.mjs\s+preview\s+(\w+)/.test(cmd)) return t("Animation preview ({anim})", { anim: /preview\s+(\w+)/.exec(cmd)[1] });
-	if (/studio\.mjs\s+preview/.test(cmd)) return t("Render preview");
+	// tools/zpx.mjs (src/agent/zpx.mjs): validate · strip <clip> · turnaround, sizes, view, compare
+	if (/zpx\.mjs["']?\s+validate/.test(cmd)) return t("Check model");
+	const strip = /zpx\.mjs["']?\s+strip\s+["']?([\w-]+)/.exec(cmd);
+	if (strip) return t("Animation preview ({anim})", { anim: strip[1] });
+	if (/zpx\.mjs["']?\s+(?:turnaround|sizes|view|compare)/.test(cmd)) return t("Render preview");
 	if (name === "Write") return t("Write {file}", { file: f(input.file_path) });
 	if (name === "Edit" || name === "MultiEdit") return t("Edit {file}", { file: f(input.file_path) });
 	if (name === "Read") return /\.png$/i.test(input.file_path ?? "") ? t("View {file}", { file: f(input.file_path) }) : t("Read {file}", { file: f(input.file_path) });

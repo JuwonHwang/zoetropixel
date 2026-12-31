@@ -77,7 +77,7 @@ export type DocVM = {
 	shown: { n: number; src: string; len: number; ms: number; anims: string[] } | null;
 	prev: number | null;
 	view: { anim: string; dir: Dir; all: boolean; compare: boolean; playing: boolean };
-	ex: { names: string[]; engine: string; fmt: string; albedo: boolean; normal: boolean; maps: boolean; ver: number; anims: string[]; dirNames: string[]; skipped: number; name: string; dir: string | null; busy: boolean; ext: string; warn: boolean; summary: string; done: string | null } | null;
+	ex: { names: string[]; engine: string; fmt: string; albedo: boolean; normal: boolean; maps: boolean; ver: number; anims: string[]; animList: string[]; dirNames: string[]; skipped: number; name: string; dir: string | null; busy: boolean; ext: string; warn: boolean; summary: string; done: string | null } | null;
 };
 export type Snapshot = {
 	id: number;

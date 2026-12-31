@@ -6,7 +6,7 @@ import { ASSETS, VIEW_PRESETS, sidePair, animDesc, animIds, animLabel, motionId,
 import { curVer, prevVer, touch } from "./files.js";
 import { rerender } from "./render-panel.js";
 import { anglesChanged, framesKey, loopsKey, nextVer, specAnims, specOf, verLabel } from "./flow.js";
-import { AGENT_LABEL, isAuto, redoList, reachedPanels, redrawCands, askedPanel, effAgent, effEngine, exportDirs, openPanel, say, settings, startFeedback, startStepFeedback, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, removeOwnImage, pickRefs, engineBuild, engineRender } from "./flow.js";
+import { AGENT_LABEL, isAuto, redoList, reachedPanels, redrawCands, askedPanel, effAgent, effEngine, exportDirs, verAngles, openPanel, say, settings, startFeedback, startStepFeedback, stopJob, realPalette, realSuggestAnims, realSuggestBrief, setBrief, startFromForm, realBuild, realPlan, startCands, removeRef, markUser, promptAction, runPromptAction, pickOwnImage, removeOwnImage, pickRefs, engineBuild, engineRender } from "./flow.js";
 import { renderAll, toggleTool } from "./view.js";
 import { nodeName, selectNode, setStage, validNode } from "./nodes.js";
 import { checkExport, closeExport, exportFiles, exportNames, openExport, pickGameDir, runExport, toast } from "./main.js";
@@ -175,7 +175,10 @@ export const chatHost = {
 			if (!ok) put("sec", null);
 			else {
 				const fps = cur.fps ?? ENGINE_FPS;
-				put("sec", secVal(Math.min(MAX_FRAMES, Math.round(v)) / fps));
+				// Not secVal: its 0.05 s floor and 1/100 s steps turn 1 frame at 30 fps into 2, and 1 or 2 at 60 fps into 3.
+				// n / fps (at least one 60 fps engine frame) gives back exactly n frames
+				const n = Math.max(1, Math.min(MAX_FRAMES, Math.round(v)));
+				put("sec", Math.min(10, Math.max(1 / 60, Math.round((n / fps) * 1e4) / 1e4)));
 				if (cur.fps == null) put("fps", fps);
 			}
 		} else put(key, ok ? (key === "fps" ? fpsVal(v) : secVal(v)) : null);
@@ -301,6 +304,13 @@ export const chatHost = {
 		// Until the name is edited by hand, it follows the suggested name when engine or version changes
 		if (k === "name") d.ex.auto = false;
 		else if (d.ex.auto && (k === "engine" || k === "ver")) d.ex.name = exportNames(d, d.ex)[0];
+		// Another version: offer its own animations, keeping those still chosen (all of them if none carries over)
+		if (k === "ver") {
+			const nv = d.versions.find((x) => x.n === v);
+			const va = nv ? verAnims(nv.src) : [];
+			const kept = d.ex.anims.filter((a) => va.includes(a));
+			d.ex.anims = kept.length ? kept : va;
+		}
 		// Normal-map lighting needs unshaded color as the base: turning on the normal map turns it on too
 		if (k === "normal" && v) d.ex.albedo = true;
 		checkExport(d);
@@ -400,11 +410,11 @@ export function docVM(d) {
 	const p = prevVer(d);
 	const e = d.ex;
 	let summary = "", exMaps = false;
+	const ev = e ? (d.versions.find((x) => x.n === e.ver) ?? v) : null;
 	if (e) {
-		const ev = d.versions.find((x) => x.n === e.ver) ?? v;
 		exMaps = !!ev.maps;
-		const nd = exportDirs(d).length;
-		const frames = e.anims.length ? e.anims.reduce((s, a) => s + animLen(ev.src, a) * nd, 0) : nd;
+		const nd = exportDirs(d, verAngles(d, ev)).length;
+		const frames = verAnims(ev.src).length && e.anims.length ? e.anims.filter((a) => verAnims(ev.src).includes(a)).reduce((s, a) => s + animLen(ev.src, a) * nd, 0) : nd;
 		const files = exportFiles({ ...e, dir: "", albedo: e.albedo && exMaps, normal: e.normal && exMaps }).map((f) => f.split("/").pop());
 		summary = `${files.join(" + ")} · ${sheetOf(ev.src).w}×${sheetOf(ev.src).h} · ${t("{n} frames", { n: frames })}`;
 	}
@@ -456,7 +466,7 @@ export function docVM(d) {
 		shown: v ? { n: v.n, src: v.src, len: animLen(v.src, d.view.anim), ms: sheetOf(v.src).ms[0], anims: verAnims(v.src) } : null,
 		prev: p?.n ?? null,
 		view: { anim: d.view.anim, dir: d.view.dir, all: d.view.all, compare: d.view.compare, playing: d.view.playing },
-		ex: e ? { ...e, names: exportNames(d, e), ext: e.engine === "godot" ? ".png · .tres" : EXT[e.fmt], maps: exMaps, warn: !!e.exists, summary, dirNames: exportDirs(d).map((x) => dirLabel(x.angle)), skipped: d.angles.length - exportDirs(d).length } : null,
+		ex: e ? { ...e, names: exportNames(d, e), ext: e.engine === "godot" ? ".png · .tres" : EXT[e.fmt], maps: exMaps, warn: !!e.exists, summary, animList: verAnims(ev.src), dirNames: exportDirs(d, verAngles(d, ev)).map((x) => dirLabel(x.angle)), skipped: 0 } : null,
 	};
 }
 export function chatPublish() {

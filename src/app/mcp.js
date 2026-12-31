@@ -4,7 +4,7 @@ import { STAGE_IDS, selectNode, setStage } from "./nodes.js";
 import { t } from "../i18n/i18n.js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
+import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf, verAnims } from "./state.js";
 import { activate, newDoc, openAsset, openProjectFolder, saveDoc, showOverview, curVer, hasSnapshot, touch } from "./files.js";
 import { effAgent, effEngine, AGENT_LABEL, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
 import { BLANK_MODEL, renderAll, addMark, layoutStage } from "./view.js";
@@ -208,7 +208,10 @@ const ACTS = {
 			if (!d.versions.some((v) => v.n === Number(a.version))) throw err(`no version v${a.version}`);
 			e.ver = Number(a.version);
 		}
-		if (a.anims) e.anims = a.anims.filter((x) => d.anims.includes(x));
+		// The chosen version's own animations (settings changed since it was drawn don't match its frames)
+		const va = verAnims(d.versions.find((v) => v.n === e.ver).src);
+		e.anims = a.anims ? a.anims.filter((x) => va.includes(x)) : va;
+		if (a.anims && va.length && !e.anims.length) throw err(`v${e.ver} has none of these animations. It has: ${va.join(", ")}`);
 		if (a.name) (e.name = String(a.name)), (e.auto = false);
 		await runBoardExport(d);
 		const done = e.done;
@@ -651,6 +654,8 @@ export async function startMcp() {
 		}
 		invoke("mcp_reply", { id, body: out });
 	});
+	// Only now can a request be answered: until this, the server refuses requests at once instead of holding them
+	await invoke("mcp_ready").catch(() => {});
 	mcpPort = await invoke("mcp_port").catch(() => null);
 	return mcpPort;
 }

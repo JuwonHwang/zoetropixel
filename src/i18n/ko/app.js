@@ -35,6 +35,8 @@ export default {
 	"Rotate direction": "방향 돌리기",
 	"Mark · Hand · Zoom": "표시 · 손 · 확대",
 	"Send": "보내기",
+	"A version is being restored. Try again when it is done.": "버전을 복원하는 중이다. 끝난 뒤에 다시 시도한다.",
+	"Start (in the prompt)": "시작 (프롬프트에서)",
 	"Cancel": "취소",
 	"{path} is open in another tab. Close that tab, then save.": "{path}은 다른 탭에 열려 있다. 그 탭을 닫고 저장한다.",
 	"Could not save: {err}": "저장하지 못했다: {err}",

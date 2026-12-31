@@ -1154,7 +1154,11 @@ export function restore(d, n) {
 		return renderAll();
 	}
 	if (d.job) return toast(t("Versions cannot be restored while a job is running."));
-	return engineRestore(d, n).then(
+	// One restore at a time, and no job starts until it is done (realJob checks d.restoring): its settings land after
+	// the await and would otherwise change a job's settings halfway or race a second restore
+	if (d.restoring) return;
+	d.restoring = true;
+	return engineRestore(d, n).finally(() => (d.restoring = false)).then(
 		() => {
 			d.current = n;
 			d.viewing = null;

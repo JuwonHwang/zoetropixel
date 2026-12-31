@@ -405,13 +405,13 @@ pub fn to_gif(sheet: &Sheet, sel: &Selection, scale: usize) -> Result<Vec<u8>, S
     {
         let mut enc = gif::Encoder::new(&mut out, w as u16, h as u16, &flat).map_err(|e| e.to_string())?;
         enc.set_repeat(gif::Repeat::Infinite).map_err(|e| e.to_string())?;
-        for (idx, f) in frames.iter().zip(&sel.frames) {
+        let ms: Vec<f64> = sel.frames.iter().map(|f| f.ms as f64).collect();
+        for (i, delay) in crate::export::gif_schedule(&ms) {
             let mut fr = gif::Frame::default();
             fr.width = w as u16;
             fr.height = h as u16;
-            fr.buffer = std::borrow::Cow::Borrowed(idx);
-            // GIF delays are in 1/100 s
-            fr.delay = (f.ms / 10.0).round().clamp(0.0, u16::MAX as f64) as u16;
+            fr.buffer = std::borrow::Cow::Borrowed(&frames[i]);
+            fr.delay = delay;
             fr.dispose = gif::DisposalMethod::Background;
             fr.transparent = Some(0);
             enc.write_frame(&fr).map_err(|e| e.to_string())?;
