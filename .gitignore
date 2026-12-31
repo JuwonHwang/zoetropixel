@@ -9,3 +9,6 @@ src-tauri/icons/Square*
 src-tauri/icons/StoreLogo.png
 .DS_Store
 runtime/demo/
+.env
+.env.*
+.claude/

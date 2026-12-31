@@ -2,6 +2,7 @@
 name = "zpx_engine"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "ZoetroPixel engine: implicit-surface modeling, animation and pixel-art rendering"
 
 [lib]
