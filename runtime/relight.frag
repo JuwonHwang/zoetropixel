@@ -39,13 +39,18 @@ Kind kindOf(int k) {
 	if (k == 5) return Kind(0.12, 0.10, 0.34, 0.72, 0.0, 0.0, 1.0);   // wood
 	if (k == 6) return Kind(0.00, 0.12, 0.38, 0.72, 0.0, 0.0, 1.4);   // stone
 	if (k == 7) return Kind(0.60, 0.07, 0.28, 0.60, 40.0, 0.50, 0.5); // liquid
+	if (k == 10) return Kind(0.18, 0.10, 0.34, 0.72, 8.0, 0.46, 0.9);
+	if (k == 11) return Kind(0.04, 0.10, 0.37, 0.76, 22.0, 0.38, 1.0);
+	if (k == 12) return Kind(0.46, 0.04, 0.24, 0.76, 0.0, 0.0, 0.45);
 	return Kind(0.08, 0.10, 0.34, 0.70, 0.0, 0.0, 1.0);               // matte
 }
 int levelOf(int kind, Kind k, float tone, float spec, float nz, float ry, bool hiRes, float gloss) {
 	if (kind == 9) return 0;
 	if (kind == 8) return nz > 0.80 ? 2 : nz > 0.50 ? 1 : nz > 0.22 ? 0 : -1;
 	int l = tone < k.deep ? -2 : tone < k.shadow ? -1 : tone < k.light ? 0 : 1;
-	if (k.specP > 0.0 && gloss > 0.0) {
+	if (kind == 10 && gloss > 0.0) {
+		if (spec > 0.12 && abs(ry) < 0.20) l = spec > k.specThr ? 2 : 1;
+	} else if (k.specP > 0.0 && gloss > 0.0) {
 		if (spec > k.specThr) l = 2;
 		else if (kind == 3 && spec > k.specThr * 0.45 && l < 1) l += 1;
 		if (kind == 3 && l >= 0 && l < 2 && ry > -0.30 && ry < -0.02) l -= 1;

@@ -44,7 +44,7 @@ fn blit(dst: &mut [u8], dw: usize, src: &[u8], sw: usize, sh: usize, x0: usize, 
 /// Runs one command; `args` excludes the program name.
 pub fn run(args: Vec<String>) {
     if args.len() < 2 {
-        eprintln!("usage: zpx still|sizes|clip|export|bench <asset.json> ...");
+        eprintln!("usage: zpx still|sizes|clip|export|relight|flicker|bench|validate|turnaround|strip <asset.json> ...");
         std::process::exit(2);
     }
     if args[0] == "bench" {
@@ -102,7 +102,7 @@ pub fn run(args: Vec<String>) {
         }
         "clip" => {
             let st = style_of(&asset, &args);
-            let name = &args[2];
+            let Some(name) = args.get(2).filter(|n| !n.starts_with("--")) else { fail("usage: clip <asset.json> <clip> --out dir".into()) };
             let t0 = std::time::Instant::now();
             let c = render_clip(&asset, name, &st).unwrap_or_else(|e| fail(e));
             let ms = t0.elapsed().as_secs_f64() * 1000.0;

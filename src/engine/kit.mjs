@@ -32,7 +32,32 @@ export function createKit(name, opt = {}) {
 		cone: (h, r1, r2, round = 0) => ({ type: "cone", h, r1, r2, round }),
 		torus: (r, tube) => ({ type: "torus", r, tube }),
 		bez: (a, b, c, ra, rb = ra) => ({ type: "bezier", a, b, c, ra, rb }),
-		lathe: (profile, o = {}) => ({ type: "lathe", profile, round: o.round ?? 0, smooth: o.smooth ?? 0 }),
+		lathe: (profile, o = {}) => ({ type: "lathe", profile, round: o.round ?? 0, smooth: o.smooth ?? 0, ...(o.depth_ratio != null ? { depth_ratio: o.depth_ratio } : {}) }),
+		// Rest-space dimensions. The two profiles overlap at the waist so the spine can bend.
+		torso({ hips, chest, material, group = "body", center = [0, 0, 0], height, shoulder, waist, pelvis, depth = 0.65 }) {
+			if (![height, shoulder, waist, pelvis].every(v => Number.isFinite(v) && v > 0) || !(depth >= 0.1 && depth <= 10))
+				throw new Error("torso requires positive height and full widths, and a depth ratio from 0.1 to 10");
+			const section = (bone, rows) => k.shape(bone, material,
+				k.lathe(rows.map(([width, y]) => [width / 2, y * height]), { smooth: 2, depth_ratio: depth }),
+				{ group, pos: [...center] });
+			section(hips, [[0, 0], [pelvis * .8, .07], [pelvis, .2], [waist, .39], [waist * .8, .45], [0, .46]]);
+			section(chest, [[0, .3], [waist * .88, .34], [waist, .4], [shoulder * .84, .69], [shoulder, .85], [shoulder * .86, .92], [shoulder * .36, .99], [0, 1]]);
+			return k;
+		},
+		// One screen-space mask per material, all sharing a projected anchor.
+		pixelMark(bone, part, pos, rows, colors, { lod = [1, 48], rot = [0, 0, 0], radius = 0.03 } = {}) {
+			const w = rows[0]?.length, h = rows.length;
+			if (!w || w > 32 || h > 32 || rows.some(row => row.length !== w || /[^!-~]/.test(row)))
+				throw new Error("pixelMark needs equal-width printable ASCII rows up to 32x32");
+			const symbols = [...new Set(rows.join(""))].filter(c => c !== ".");
+			if (!symbols.length || symbols.some(c => !Object.hasOwn(colors, c) || !Object.hasOwn(A.materials, colors[c])))
+				throw new Error("pixelMark needs a defined material for each non-dot symbol");
+			for (const c of symbols) {
+				const landmark_mask = rows.map(row => [...row].map(x => x === c ? "#" : ".").join(""));
+				k.shape(bone, colors[c], k.sphere(radius), { pos, rot, part, group: part, lod, landmark: [w, h], landmark_max: lod[1], landmark_mask });
+			}
+			return k;
+		},
 		extrude: (points, depth, o = {}) => ({ type: "extrude", points, depth, round: o.round ?? 0, bevel: o.bevel ?? 0, smooth: o.smooth ?? 0 }),
 		spring(bone, o = {}) {
 			A.springs.push({ bone, ...o });
@@ -68,6 +93,14 @@ export function checkAsset(A) {
 		bones.add(b.name);
 	}
 	for (const [i, s] of (A.shapes ?? []).entries()) {
+		if (s.prim?.type === "lathe" && s.prim.depth_ratio != null && !(s.prim.depth_ratio >= 0.1 && s.prim.depth_ratio <= 10))
+			out.push(`shape ${i}: lathe depth_ratio must be between 0.1 and 10`);
+		if (s.landmark_mask != null) {
+			const [w, h] = s.landmark ?? [];
+			if (!Array.isArray(s.landmark_mask) || !(w >= 1 && w <= 32 && h >= 1 && h <= 32) || s.landmark_mask.length !== h ||
+				s.landmark_mask.some(row => typeof row !== "string" || row.length !== w || /[^#.]/.test(row)))
+				out.push(`shape ${i}: landmark_mask must match landmark dimensions (1..32) and contain only # or .`);
+		}
 		if (!bones.has(s.bone)) out.push(`shape ${s.name ?? i}: bone ${s.bone} does not exist`);
 		if (!A.materials?.[s.material]) out.push(`shape ${s.name ?? i}: material ${s.material} does not exist`);
 		if (s.region && !A.materials?.[s.region.material]) out.push(`shape ${s.name ?? i}: region material ${s.region.material} does not exist`);

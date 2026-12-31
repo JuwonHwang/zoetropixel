@@ -168,7 +168,9 @@ export function startCreate(d) {
 	realCands(d);
 }
 // Export directions: sheet key and export name (nearest of 8 directions; if two share a slot, the key itself)
-export const exportDirs = (d) => d.angles.map((a) => ({ angle: a, key: dirKeyOf(a), name: d.angles.filter((b) => slotOf(b) === slotOf(a)).length > 1 ? dirKeyOf(a) : slotOf(a) }));
+export const exportDirs = (d, angles = d.angles) => angles.map((a) => ({ angle: a, key: dirKeyOf(a), name: angles.filter((b) => slotOf(b) === slotOf(a)).length > 1 ? dirKeyOf(a) : slotOf(a) }));
+// The directions a version was drawn with (its frames are tagged with them), not the settings changed since
+export const verAngles = (d, v) => (v?.spec?.angles?.length ? v.spec.angles : d.angles);
 export const viewName = (e) => (Math.abs(e) <= 5 ? t("Side view") : e >= 80 ? t("Top-down") : e <= -80 ? t("From below") : e >= 20 && e <= 45 ? t("Quarter view {e}°", { e }) : e > 0 ? t("Looking down {e}°", { e }) : t("Looking up {e}°", { e: -e }));
 // Feedback mid-step: redo only that step and stop again
 export function startStepFeedback(d) {
@@ -231,12 +233,19 @@ export const markText = (marks) => (marks.length ? `\nMarks (places the user cli
 
 // One task: records steps · stop · final message in the chat
 export async function realJob(d, kind, stage, body) {
+	if (d.restoring) return toast(t("A version is being restored. Try again when it is done."));
 	const job = { kind, steps: [], stage, started: Date.now(), procs: new Set(), cancelled: false, cost: 0 };
 	job.before = snapshot(d, kind);
 	d.job = job;
 	d.follow = true;
 	if (stage) d.stage = stage;
 	renderAll();
+	const halt = () => {
+		if (job.cancelled) throw Object.assign(new Error("Pause"), { cancelled: true });
+	};
+	// A process that starts after Stop (Stop came while it was being started) is killed at once: stopJob has
+	// already killed the ones it knew of
+	const track = (id) => (job.cancelled ? killProc(id) : job.procs.add(id));
 	const ctx = {
 		dir: null,
 		job,
@@ -250,17 +259,19 @@ export async function realJob(d, kind, stage, body) {
 			renderAll();
 		},
 		async agent(prompt) {
+			halt();
 			const backend = effAgent(d);
 			if (d.agentSession?.backend !== backend) d.agentSession = null;
 			job.live = true;
-			const r = await runAgent({ backend, cwd: ctx.dir, prompt: `${prompt}\n\n${replyRule()}`, session: d.agentSession?.id, onStep: (l) => !job.cancelled && ctx.step(l), onStart: (id) => job.procs.add(id) }).finally(() => (job.live = false));
+			const r = await runAgent({ backend, cwd: ctx.dir, prompt: `${prompt}\n\n${replyRule()}`, session: d.agentSession?.id, onStep: (l) => !job.cancelled && ctx.step(l), onStart: track }).finally(() => (job.live = false));
 			if (job.cancelled) throw Object.assign(new Error("Pause"), { cancelled: true });
 			if (r.session) d.agentSession = { backend, id: r.session };
 			job.cost += r.cost ?? 0;
 			return r;
 		},
 		async image(prompt, out, refs = []) {
-			const r = await genImage({ engine: effEngine(d), cwd: ctx.dir, prompt, out, refs, onStart: (id) => job.procs.add(id) });
+			halt();
+			const r = await genImage({ engine: effEngine(d), cwd: ctx.dir, prompt, out, refs, onStart: track });
 			if (job.cancelled) throw Object.assign(new Error("Pause"), { cancelled: true });
 			return r;
 		},
@@ -434,14 +445,23 @@ export function realPalette(d, text) {
 		return r.text;
 	});
 }
-// If the text asks for a tool rather than a fix, open that panel (mock: decided by keywords)
+// If the whole message asks for a tool rather than a fix ("export", "show the model", "모델 보여줘"), open that panel.
+// Only a message that is nothing but the request counts: a fix that merely mentions one of these words
+// ("make the model open its mouth", "모델 입을 열어줘", "칼을 키워줘, 내보내기 전에") goes to the agent
+const PANEL_WHAT = [
+	["cands", /^(?:후보|그림|이미지|candidates?|images?|pictures?)$/i],
+	["voxel", /^(?:복셀|모델|3d\s*모델|voxels?|(?:3d\s+)?model)$/i],
+	["anim", /^(?:동작|애니메이션|재생|방향|프레임|animations?|directions?|frames?)$/i],
+];
 export function askedPanel(text) {
-	if (/내보내|\bexport/i.test(text)) return "export";
-	if (!/(보여|열어|보자|볼래|보기|\bshow\b|\bopen\b|let me see)/i.test(text)) return null;
-	if (/후보|그림|candidate|image|picture/i.test(text)) return "cands";
-	if (/복셀|모델|voxel|model/i.test(text)) return "voxel";
-	if (/동작|애니메이션|재생|방향|프레임|animation|play|direction|frame/i.test(text)) return "anim";
-	return null;
+	const s = String(text).trim().replace(/[.!?。]+$/, "").trim();
+	if (/^(?:(?:please|now|ok|okay)[\s,]+)?export(?:\s+(?:it|this|that|the\s+sheet|the\s+sprites?|now))?(?:[\s,]+please)?$/i.test(s)) return "export";
+	if (/^(?:이제\s*|그럼\s*)?(?:이거\s*|시트\s*)?(?:를\s*|을\s*)?내보내(?:기|자|줘|줘요|주세요|기\s*(?:해|해줘|하자|할게))?$/.test(s)) return "export";
+	const en = /^(?:(?:please|ok|okay)[\s,]+)?(?:show|open|let\s+me\s+see)\s+(?:me\s+)?(?:the\s+)?(.+?)(?:[\s,]+please)?$/i.exec(s);
+	const ko = /^(.+?)\s*(?:을|를)?\s*(?:좀\s*)?(?:보여|열어|보자|볼래|보기)(?:줘|줘요|주세요|봐)?$/.exec(s);
+	const what = (en ?? ko)?.[1]?.trim();
+	if (!what) return null;
+	return PANEL_WHAT.find(([, re]) => re.test(what))?.[0] ?? null;
 }
 
 // ---------- Plan: the agent reads the prompt (with reference images and the user's own images) and fills the settings ----------
@@ -693,7 +713,12 @@ async function engineStage(d, x, job, st, ask = {}) {
 	// The model as the agent writes it, shown in the model stage while the stage runs
 	const stopLive = watchLive(d, x.dir, st.id, renderAll);
 	try {
-		let r = await x.agent(stagePrompt(d, st, ask));
+		const restoreGuide = st.id === "fix" && d.concept != null && d.modelGuide?.source === candKey(d.concept, d) && ASSETS.get(d.modelGuide.key);
+		if (restoreGuide) await io.writeBytes(`${x.dir}/model-views.png`, dataUrlBytes(restoreGuide.url));
+		const guide = (st.id === "model" && x.job.guide) || restoreGuide
+			? "\nInspect model-views.png for the front, profile, back and face. Use concept.png as the authority if any details differ. Measure proportions and check previews against both."
+			: "";
+		let r = await x.agent(stagePrompt(d, st, ask) + guide);
 		let sub = await proj.submitStage(d, job.id, st.id, x.dir);
 		for (let turn = 0; !sub.ok && !sub.stale.length && turn < 2; turn++) {
 			x.step(t("{agent}: correct the asset", { agent: agentName(d) }));
@@ -725,6 +750,27 @@ const madeText = (d, n) => (d.anims.length ? t("Made version v{n}: animations {a
 const writeConcept = (d, dir) => (d.concept != null && ASSETS.has(candKey(d.concept, d)) ? io.writeBytes(`${dir}/concept.png`, dataUrlBytes(ASSETS.get(candKey(d.concept, d)).url)) : null);
 // Start, and every later "make the sprite": whatever the project lacks is made, the rest is reused.
 // i: the chosen candidate (first start). A stop or a failure keeps the stages that finished; the next start continues after them
+async function prepareModelGuide(d, x) {
+	const source = candKey(d.concept, d);
+	const path = `${x.dir}/model-views.png`;
+	const saved = d.modelGuide?.source === source && ASSETS.get(d.modelGuide.key);
+	if (saved) {
+		await io.writeBytes(path, dataUrlBytes(saved.url));
+	} else {
+		x.step(t("Generate model views"), "model");
+		const key = `${d.workId}:guide-${crypto.randomUUID()}`;
+		const output = `${x.dir}/${key.split(":").pop()}.png`;
+		await x.image("Create a single wide orthographic model reference sheet of the exact design in the supplied image. Show full front, side and back views at equal scale on a common baseline in neutral pose, plus a separate large face or focal detail close-up. Preserve silhouette, proportions, costume, materials, palette and identity. Plain light background, no labels, no text, no extra accessories.", output, [`${x.dir}/concept.png`]);
+		const bytes = await io.readBytes(output);
+		const url = await bytesToUrl(bytes);
+		await io.writeBytes(path, bytes);
+		addAsset(key, url);
+		d.modelGuide = { source, key };
+		touch(d);
+	}
+	x.job.guide = true;
+}
+
 export function engineBuild(d, i = null) {
 	if (d.job) return;
 	const first = !d.voxel;
@@ -744,6 +790,7 @@ export function engineBuild(d, i = null) {
 			say(d, { who: "system", text: t("Reference image: candidate {n}", { n: i + 1 }) });
 		} else d.phase = "sprite";
 		await writeConcept(d, x.dir);
+		if (first && d.makeGuide) await prepareModelGuide(d, x);
 		await proj.configure(d);
 		x.step();
 		const job = await proj.startJob(d, { kind: "build" });

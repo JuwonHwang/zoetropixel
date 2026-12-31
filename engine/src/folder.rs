@@ -121,6 +121,8 @@ pub struct Card {
     pub dirs: Option<usize>,
     /// Picture for the card: a file of the asset folder and the part of it to show (x, y, w, h; none: the whole image).
     pub thumb: Option<Thumb>,
+    /// The asset's work folder id (doc.workId): the app keeps that folder while the asset is in a project it knows.
+    pub work: String,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Thumb {
@@ -155,6 +157,7 @@ fn card(dir: &Path) -> Card {
         height: doc["height"].as_u64(),
         dirs: doc["angles"].as_array().map(|a| a.len()),
         thumb,
+        work: work.to_string(),
     }
 }
 /// The assets of a project: every folder that holds pipeline.json (not searched below an asset, hidden folders,

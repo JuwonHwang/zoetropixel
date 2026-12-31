@@ -4,15 +4,12 @@ use crate::render::{Ctx, Layers, KINDS, RAMP_MAX};
 use crate::spec::Asset;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::BufWriter;
 use std::path::Path;
 
 pub fn write_png(path: &Path, w: usize, h: usize, data: &[u8], color: png::ColorType, depth: png::BitDepth, srgb: bool) -> Result<(), String> {
-    if let Some(p) = path.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
-    }
-    let f = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut enc = png::Encoder::new(BufWriter::new(f), w as u32, h as u32);
+    // encoded in memory and swapped in whole: a failed encode leaves no broken file behind
+    let mut bytes = Vec::new();
+    let mut enc = png::Encoder::new(&mut bytes, w as u32, h as u32);
     enc.set_color(color);
     enc.set_depth(depth);
     if srgb {
@@ -21,7 +18,9 @@ pub fn write_png(path: &Path, w: usize, h: usize, data: &[u8], color: png::Color
     // a data texture carries no gAMA, sRGB or ICC chunk: decoders that honor such a chunk would convert the bytes.
     // Its meaning is recorded in the meta JSON (conventions.color_space).
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;
-    wr.write_image_data(data).map_err(|e| e.to_string())
+    wr.write_image_data(data).map_err(|e| e.to_string())?;
+    wr.finish().map_err(|e| e.to_string())?;
+    crate::folder::write_atomic(path, &bytes)
 }
 pub fn png_bytes(w: usize, h: usize, rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -179,6 +178,29 @@ pub fn write_set(dir: &Path, base: &str, asset: &Asset, ctx: &Ctx, frames: &[Lay
 }
 
 /// Animated GIF of RGBA frames at an integer scale, on an optional background color (None = transparent).
+/// Which frames a GIF keeps and each one's delay (1/100 s), for frames shown `ms` each.
+/// Browsers show a delay under 2 (20 ms) as 100 ms, so no kept frame gets less: a frame that would start less than
+/// 2 cs after the previous kept one is dropped (60 fps becomes about 50 fps). Delays come from the running total,
+/// so rounding never adds up and the GIF lasts as long as the frames.
+pub fn gif_schedule(ms: &[f64]) -> Vec<(usize, u16)> {
+    let mut start = 0.0;
+    let mut kept: Vec<(usize, i64)> = Vec::new();
+    for (i, m) in ms.iter().enumerate() {
+        let cs = (start / 10.0f64).round() as i64;
+        if kept.last().map_or(true, |&(_, at)| cs - at >= 2) {
+            kept.push((i, cs));
+        }
+        start += m.max(0.0);
+    }
+    let end = (start / 10.0).round() as i64;
+    (0..kept.len())
+        .map(|k| {
+            let next = kept.get(k + 1).map_or(end, |n| n.1);
+            (kept[k].0, (next - kept[k].1).clamp(2, u16::MAX as i64) as u16)
+        })
+        .collect()
+}
+
 pub fn write_gif(path: &Path, frames: &[&[u8]], w: usize, h: usize, scale: usize, bg: Option<[u8; 3]>) -> Result<(), String> {
     use std::collections::HashMap;
     let mut pal: Vec<[u8; 3]> = vec![bg.unwrap_or([0, 0, 0])];
@@ -226,21 +248,24 @@ pub fn write_gif(path: &Path, frames: &[&[u8]], w: usize, h: usize, scale: usize
     }
     let mut flat: Vec<u8> = pal.iter().flatten().copied().collect();
     flat.resize(256 * 3, 0);
-    let file = fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = gif::Encoder::new(BufWriter::new(file), (w * scale) as u16, (h * scale) as u16, &flat).map_err(|e| e.to_string())?;
-    enc.set_repeat(gif::Repeat::Infinite).map_err(|e| e.to_string())?;
-    // GIF delays are in 1/100 s; 60 fps is written as alternating 2,2,1 (average 1/60 s)
-    for (i, im) in imgs.iter().enumerate() {
-        let mut fr = gif::Frame::default();
-        fr.width = (w * scale) as u16;
-        fr.height = (h * scale) as u16;
-        fr.buffer = std::borrow::Cow::Borrowed(im);
-        fr.delay = if i % 3 == 2 { 1 } else { 2 };
-        fr.dispose = gif::DisposalMethod::Background;
-        if bg.is_none() {
-            fr.transparent = Some(0);
+    // encoded in memory and swapped in whole, like write_png
+    let mut bytes = Vec::new();
+    {
+        let mut enc = gif::Encoder::new(&mut bytes, (w * scale) as u16, (h * scale) as u16, &flat).map_err(|e| e.to_string())?;
+        enc.set_repeat(gif::Repeat::Infinite).map_err(|e| e.to_string())?;
+        // the frames are 60 fps engine frames
+        for (i, delay) in gif_schedule(&vec![1000.0 / crate::anim::FPS as f64; imgs.len()]) {
+            let mut fr = gif::Frame::default();
+            fr.width = (w * scale) as u16;
+            fr.height = (h * scale) as u16;
+            fr.buffer = std::borrow::Cow::Borrowed(&imgs[i]);
+            fr.delay = delay;
+            fr.dispose = gif::DisposalMethod::Background;
+            if bg.is_none() {
+                fr.transparent = Some(0);
+            }
+            enc.write_frame(&fr).map_err(|e| e.to_string())?;
         }
-        enc.write_frame(&fr).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    crate::folder::write_atomic(path, &bytes)
 }

@@ -204,8 +204,9 @@ struct ProcExit {
 
 #[tauri::command]
 fn proc_run(app: tauri::AppHandle, procs: State<Procs>, id: String, program: String, args: Vec<String>, cwd: String) -> Result<(), String> {
-    let mut cmd = Command::new(&program);
-    cmd.args(&args).current_dir(&cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (exe, lead) = resolve_program(&program).unwrap_or_else(|| (PathBuf::from(&program), Vec::new()));
+    let mut cmd = Command::new(&exe);
+    cmd.args(&lead).args(&args).current_dir(&cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -260,11 +261,58 @@ fn proc_run(app: tauri::AppHandle, procs: State<Procs>, id: String, program: Str
     Ok(())
 }
 
-// Find an executable on PATH. On Windows only .exe is checked, like Command::new
+fn path_dirs() -> Vec<PathBuf> {
+    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default()
+}
+
+// How to start a program named on PATH: the executable, and arguments that go before the caller's.
+// Windows: Command::new finds only <name>.exe, but npm and pnpm install CLIs (codex, claude) as <name>.cmd shims.
+// A .cmd can't be handed a prompt safely (cmd.exe rewrites quotes, % and line breaks), so run the shim's
+// JavaScript entry with node instead, as the shim itself would.
+fn resolve_program(program: &str) -> Option<(PathBuf, Vec<String>)> {
+    if cfg!(windows) {
+        for dir in path_dirs() {
+            let exe = dir.join(format!("{program}.exe"));
+            if exe.is_file() {
+                return Some((exe, Vec::new()));
+            }
+            for ext in ["cmd", "bat"] {
+                let shim = dir.join(format!("{program}.{ext}"));
+                if shim.is_file() {
+                    if let Some(r) = shim_target(&shim) {
+                        return Some(r);
+                    }
+                }
+            }
+        }
+        None
+    } else {
+        path_dirs().into_iter().map(|d| d.join(program)).find(|p| p.is_file()).map(|p| (p, Vec::new()))
+    }
+}
+
+// The node script an npm (cmd-shim) or pnpm shim runs: the quoted "%dp0%\…\x.js" or "%~dp0\…\x.js" in it,
+// run with the node.exe beside the shim if there is one, else node from PATH
+fn shim_target(shim: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let dir = shim.parent()?;
+    let text = fs::read_to_string(shim).ok()?;
+    let script = text.split('"').skip(1).step_by(2).find_map(|q| {
+        let rel = q.strip_prefix("%dp0%").or_else(|| q.strip_prefix("%~dp0"))?;
+        let rel = rel.trim_start_matches(['\\', '/']);
+        let lower = rel.to_ascii_lowercase();
+        let js = [".js", ".cjs", ".mjs"].iter().any(|e| lower.ends_with(e));
+        let path = dir.join(rel);
+        (js && path.is_file()).then_some(path)
+    })?;
+    let local = dir.join("node.exe");
+    let node = if local.is_file() { local } else { path_dirs().into_iter().map(|d| d.join("node.exe")).find(|p| p.is_file())? };
+    Some((node, vec![script.to_string_lossy().into_owned()]))
+}
+
+// Whether proc_run can start the program (on Windows also through an npm shim)
 #[tauri::command]
 fn program_exists(program: String) -> bool {
-    let name = if cfg!(windows) { format!("{program}.exe") } else { program };
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(&name).is_file()))
+    resolve_program(&program).is_some()
 }
 
 #[tauri::command]
@@ -443,6 +491,12 @@ pub fn run() {
         .manage(Opens::default())
         .manage(mcp::Mcp::default())
         .manage(project::Projects::default())
+        // A (re)loading page drops its MCP listener: fail requests waiting on it and hold new ones until mcp_ready
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<mcp::Mcp>().page_reset();
+            }
+        })
         .setup(|app| {
             log::info!("{} {} starting", app.package_info().name, app.package_info().version);
             // headless: no Dock icon and no menu bar of its own, so the app never comes to the front
@@ -474,6 +528,7 @@ pub fn run() {
             take_opens,
             open_log_dir,
             mcp::mcp_reply,
+            mcp::mcp_ready,
             mcp::mcp_port,
             capture::capture_window,
             engine::engine_render,
@@ -528,4 +583,32 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shim_target;
+    use std::fs;
+
+    // The .cmd npm writes for a global install (cmd-shim), and the one pnpm writes
+    #[test]
+    fn npm_and_pnpm_shims() {
+        let dir = std::env::temp_dir().join(format!("zpx-shim-{}", std::process::id()));
+        let pkg = dir.join("node_modules").join("@openai").join("codex").join("bin");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("codex.js"), "").unwrap();
+        fs::write(dir.join("node.exe"), "").unwrap();
+        let npm = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+        fs::write(dir.join("codex.cmd"), npm).unwrap();
+        let (node, lead) = shim_target(&dir.join("codex.cmd")).unwrap();
+        assert_eq!(node, dir.join("node.exe"));
+        assert_eq!(lead, vec![dir.join("node_modules\\@openai\\codex\\bin\\codex.js").to_string_lossy().into_owned()]);
+        let pnpm = "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n) ELSE (\r\n  node  \"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n)\r\n";
+        fs::write(dir.join("codex2.cmd"), pnpm).unwrap();
+        assert!(shim_target(&dir.join("codex2.cmd")).is_some());
+        // A .cmd that runs no node script is not ours to start
+        fs::write(dir.join("other.cmd"), "@echo off\r\n\"%~dp0\\tool.exe\" %*\r\n").unwrap();
+        assert!(shim_target(&dir.join("other.cmd")).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

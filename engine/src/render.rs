@@ -9,7 +9,7 @@ use crate::spec::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
-pub const KINDS: [&str; 10] = ["matte", "cloth", "skin", "metal", "chitin", "wood", "stone", "liquid", "energy", "flat"];
+pub const KINDS: [&str; 13] = ["matte", "cloth", "skin", "metal", "chitin", "wood", "stone", "liquid", "energy", "flat", "hair", "glossy", "portrait"];
 pub const RAMP_MAX: usize = 8;
 
 /// Shading constants of a material class. The runtime shader uses the same table (see relight.rs).
@@ -37,15 +37,18 @@ pub fn kind_params(kind: u8) -> KindParams {
         5 => k(0.12, 0.10, 0.34, 0.72, 0.0, 0.0, 0.3, 1.0),
         6 => k(0.00, 0.12, 0.38, 0.72, 0.0, 0.0, 0.3, 1.4),
         7 => k(0.60, 0.07, 0.28, 0.60, 40.0, 0.50, 1.2, 0.5),
+        10 => k(0.18, 0.10, 0.34, 0.72, 8.0, 0.46, 0.6, 0.9),
+        11 => k(0.04, 0.10, 0.37, 0.76, 22.0, 0.38, 1.0, 1.0),
+        12 => k(0.46, 0.04, 0.24, 0.76, 0.0, 0.0, 0.2, 0.45),
         _ => k(0.08, 0.10, 0.34, 0.70, 0.0, 0.0, 0.5, 1.0),
     }
 }
 fn ramp_rule(kind: u8, st: &Style, m: &Material) -> RampRule {
     let (dd, dl, hd, hl, cd, cl) = match kind {
         1 => (0.120, 0.095, 16.0, 11.0, 1.00, 0.85),
-        2 => (0.105, 0.080, 16.0, 10.0, 1.10, 0.80),
+        2 | 12 => (0.105, 0.080, 16.0, 10.0, 1.10, 0.80),
         3 => (0.150, 0.130, 20.0, 14.0, 0.98, 0.55),
-        4 => (0.130, 0.105, 18.0, 12.0, 1.02, 0.70),
+        4 | 11 => (0.130, 0.105, 18.0, 12.0, 1.02, 0.70),
         5 => (0.110, 0.080, 12.0, 8.0, 0.98, 0.85),
         6 => (0.120, 0.090, 16.0, 6.0, 0.92, 0.80),
         7 => (0.105, 0.100, 22.0, 20.0, 1.05, 0.60),
@@ -62,7 +65,7 @@ fn ramp_rule(kind: u8, st: &Style, m: &Material) -> RampRule {
         hue_light: hl * st.hue_shift,
         chroma_dark: cd,
         chroma_light: cl,
-        shadow_hue: m.shadow_hue.unwrap_or(if kind == 2 { 10.0 } else { st.shadow_hue }),
+        shadow_hue: m.shadow_hue.unwrap_or(if matches!(kind, 2 | 12) { 10.0 } else { st.shadow_hue }),
         light_hue: m.light_hue.unwrap_or(st.light_hue),
     }
 }
@@ -112,6 +115,8 @@ fn mirror_name(n: &str) -> String {
 }
 
 pub struct Landmark {
+    pub shape: usize,
+    pub mask: Option<Vec<String>>,
     pub c: V3,
     pub size: [u32; 2],
     pub mat: u16,
@@ -162,6 +167,18 @@ impl Ctx {
         let mut part_idx = HashMap::new();
         let mut kinds = Vec::new();
         for s in &asset.shapes {
+            if let crate::spec::Prim::Lathe { depth_ratio, .. } = &s.prim {
+                if !(0.1..=10.0).contains(depth_ratio) {
+                    return Err("lathe depth_ratio must be in 0.1..=10".into());
+                }
+            }
+            if let Some(rows) = &s.landmark_mask {
+                let [w, h] = s.landmark.unwrap_or_default();
+                if !(1..=32).contains(&w) || !(1..=32).contains(&h) || rows.len() != h as usize
+                    || rows.iter().any(|row| row.len() != w as usize || !row.bytes().all(|b| matches!(b, b'#' | b'.'))) {
+                    return Err("landmark_mask must match landmark dimensions (1..32) and contain only # or .".into());
+                }
+            }
             if !mat_idx.contains_key(&s.material) {
                 return Err(format!("shape {}: material {} does not exist", s.name, s.material));
             }
@@ -254,7 +271,7 @@ impl Ctx {
             let part = self.part_idx[s.part.as_ref().unwrap_or(&s.group)];
             let group = self.group_idx[&s.group];
             let k = s.blend.unwrap_or(asset.groups.get(&s.group).map(|g| g.blend).unwrap_or(0.0));
-            let is_mark = s.landmark.is_some() && res <= s.landmark_max.unwrap_or(48.0);
+            let is_mark = s.landmark_mask.is_some() || (s.landmark.is_some() && res <= s.landmark_max.unwrap_or(48.0));
             let thin = kind.thin() * s.scale;
             // thickness used by smear ghosts; a lathe has no single thickness, so a quarter of its bound stands in
             let gthin = if thin > 1e3 { kind.bound().1 * s.scale * 0.25 } else { thin };
@@ -325,8 +342,8 @@ impl Ctx {
                         let fwd = base.mul(*inst).mul(local);
                         let (lc, lr) = kind.bound();
                         if is_mark {
-                            if vi == 0 {
-                                marks.push(Landmark { c: fwd.apply(lc), size: s.landmark.unwrap(), mat, part, reach: lr * s.scale * 2.5 + px });
+                            if vi == 0 && (s.landmark_mask.is_none() || fwd.r.apply(v3(0.0, 0.0, 1.0)).norm().z > 0.05) {
+                                marks.push(Landmark { shape: si, mask: s.landmark_mask.clone(), c: fwd.apply(lc), size: s.landmark.unwrap(), mat, part, reach: lr * s.scale * 2.5 + px });
                             }
                             continue;
                         }
@@ -388,6 +405,10 @@ pub struct Layers {
     pub motion: Vec<u8>,
     /// Ramp index per pixel (255 = empty); used by tests and metrics.
     pub index: Vec<u8>,
+    /// Active, camera-facing pixel masks and the number of pixels surviving occlusion.
+    pub mask_pixels: std::collections::BTreeMap<usize, usize>,
+    pub mask_overlap: bool,
+    pub face_span: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -622,7 +643,12 @@ fn level_of(kind: u8, k: &KindParams, tone: f32, spec: f32, nz: f32, ry: f32, hi
             } else {
                 1
             };
-            if k.spec_p > 0.0 && gloss > 0.0 {
+            if kind == 10 && gloss > 0.0 {
+                // A broad ribbon along the curved locks where the reflection crosses the light.
+                if spec > 0.12 && ry.abs() < 0.20 {
+                    l = if spec > k.spec_thr { 2 } else { 1 };
+                }
+            } else if k.spec_p > 0.0 && gloss > 0.0 {
                 if spec > k.spec_thr {
                     l = 2;
                 } else if kind == 3 && spec > k.spec_thr * 0.45 && l < 1 {
@@ -871,7 +897,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
         }
         q.n = n;
         let kp = kind_params(m.kind);
-        if m.kind >= 8 || !c.shadow {
+        if matches!(m.kind, 8 | 9) || !c.shadow {
             q.tone = 1.0;
             return;
         }
@@ -936,7 +962,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
         }
         let f = |t: f32| level_of(m.kind, &kp, t, q.spec, q.n.z, ry, res >= 96, m.gloss);
         let mut l = f(tone);
-        if use_stable && m.kind < 8 {
+        if use_stable && !matches!(m.kind, 8 | 9) {
             // reprojection: where this surface point was on screen in the previous frame, and the band it had there.
             // A point whose tone sits within the margin of a threshold keeps that band, so a band edge stays on
             // its pixels through sub-pixel motion and light changes too small to matter.
@@ -955,7 +981,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
         }
         q.base = l;
         // reflected light on the far side of round forms
-        if st.rim > 0.0 && res >= 40 && m.kind < 8 && q.bounce > 0.72 && q.n.z < 0.8 {
+        if st.rim > 0.0 && res >= 40 && !matches!(m.kind, 8 | 9) && q.bounce > 0.72 && q.n.z < 0.8 {
             if l == -2 || (l == -1 && kp.rim * st.rim >= 1.0) {
                 l += 1;
             }
@@ -964,7 +990,13 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
     });
 
     // landmarks: a feature claims its exact pixel block when the surface under it is visible
+    let mut mask_pixels = std::collections::BTreeMap::new();
+    let mut mask_owner = HashMap::new();
+    let mut mask_overlap = false;
     for lm in &marks {
+        if lm.mask.as_ref().is_some_and(|rows| rows.iter().any(|row| row.contains('#'))) {
+            mask_pixels.entry(lm.shape).or_insert(0usize);
+        }
         let cx = lm.c.x / px + ox;
         let cy = oy - lm.c.y / px;
         let (w, h) = (lm.size[0] as i32, lm.size[1] as i32);
@@ -977,6 +1009,16 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
                 let q = &mut buf[y as usize * res + x as usize];
                 if q.prim == NONE || q.p.z > lm.c.z + lm.reach || q.p.z < lm.c.z - lm.reach {
                     continue;
+                }
+                if let Some(rows) = &lm.mask {
+                    if q.part != lm.part || rows[(y - y0) as usize].as_bytes()[(x - x0) as usize] != b'#' {
+                        continue;
+                    }
+                    if let Some(previous) = mask_owner.insert((x, y), lm.shape) {
+                        mask_overlap |= previous != lm.shape;
+                        *mask_pixels.get_mut(&previous).unwrap() -= 1;
+                    }
+                    *mask_pixels.get_mut(&lm.shape).unwrap() += 1;
                 }
                 q.mat = lm.mat;
                 q.part = lm.part;
@@ -1066,7 +1108,10 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
     lap("levels+clean");
     // colors
     let n = res * res;
-    let mut out = Layers { w: res, h: res, baked: vec![0; n * 4], albedo: vec![0; n * 4], normal: vec![0; n * 4], normal_geo: vec![0; n * 4], depth: vec![0; n], ao: vec![0; n], emission: vec![0; n * 4], material: vec![0; n * 4], motion: vec![0; n * 4], index: vec![255; n] };
+    let face_span = ctx.part_idx.get("face").map_or(0, |part| {
+        buf.chunks(res).map(|row| row.iter().filter(|q| q.prim != NONE && q.part == *part).count()).max().unwrap_or(0)
+    });
+    let mut out = Layers { mask_pixels, mask_overlap, face_span, w: res, h: res, baked: vec![0; n * 4], albedo: vec![0; n * 4], normal: vec![0; n * 4], normal_geo: vec![0; n * 4], depth: vec![0; n], ao: vec![0; n], emission: vec![0; n * 4], material: vec![0; n * 4], motion: vec![0; n * 4], index: vec![255; n] };
     let idx_of = |q: &Px| -> usize {
         let m = &ctx.mats[q.mat as usize];
         (m.base as i32 + q.level as i32).clamp(0, m.ramp.len() as i32 - 1) as usize
@@ -1113,7 +1158,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
                     let diff_part = a.part != b.part;
                     if (diff_part && gap > 0.8) || (!diff_part && gap > 3.0 && res >= 48) {
                         let close = dist2(color[i].unwrap(), color[j].unwrap()).sqrt() < 0.10;
-                        if force || close || (gap > 5.0 && res >= 64 && ctx.mats[a.mat as usize].kind < 8) {
+                        if force || close || (gap > 5.0 && res >= 64 && !matches!(ctx.mats[a.mat as usize].kind, 8 | 9)) {
                             lines.push(i);
                             break;
                         }
@@ -1149,7 +1194,7 @@ pub fn render(ctx: &Ctx, asset: &Asset, frame: &Frame, stable: Option<&mut Stabl
         } else {
             put(&mut out.emission, i, [0, 0, 0]);
         }
-        let unlit = m.kind >= 8 || q.fixed;
+        let unlit = matches!(m.kind, 8 | 9) || q.fixed;
         out.material[i * 4] = q.mat as u8;
         out.material[i * 4 + 1] = (m.gloss.clamp(0.0, 1.0) * 255.0) as u8;
         out.material[i * 4 + 2] = q.line | if unlit { 4 } else { 0 };

@@ -4,7 +4,7 @@ import { STAGE_IDS, selectNode, setStage } from "./nodes.js";
 import { t } from "../i18n/i18n.js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf } from "./state.js";
+import { S, doc, ASSETS, animIds, animLabel, DIR_NAME, DIRS, candKey, library, sheetOf, verAnims } from "./state.js";
 import { activate, newDoc, openAsset, openProjectFolder, saveDoc, showOverview, curVer, hasSnapshot, touch } from "./files.js";
 import { effAgent, effEngine, AGENT_LABEL, viewName, IMAGE_EXT, addOwnImage, addRefs, fileUrl, realPlan, startCands } from "./flow.js";
 import { BLANK_MODEL, renderAll, addMark, layoutStage } from "./view.js";
@@ -52,7 +52,7 @@ function actionsOf(d) {
 			{ act: "refs.add", args: { paths: "list of image file paths" }, how: "reference images that go with the description to the plan and the candidate images" },
 		);
 	if (["brief", "setup", "pick"].includes(s) && !d.voxel) A.push({ act: "image.add", args: { path: "image file path" }, how: "the user's own image as a candidate, chosen at once" });
-	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
+	if (s === "pick") A.push({ act: "cands.choose", args: { n: "candidate number (from 1)", makeGuide: "optional boolean, generate one extra orthographic reference sheet" }, how: "start from that candidate: 3D model → motion poses → sprite sheet in one job, with a plan first if there is none (several minutes)" }, { act: null, how: "if none fit, say what to change and 4 more candidates are drawn and appended (earlier candidates stay)" });
 	if (s === "sprite" || s === "done")
 		A.push(
 			{ act: "view.set", args: { preset: "side | quarter | top (changes only the view angle; used for the next version)", turn: "for side: also sets the left/right pair: 0 | 15 | 30" } },
@@ -164,6 +164,7 @@ const ACTS = {
 		need(d, ["pick"]);
 		const i = Number(a.n) - 1;
 		if (!d.cands.includes(i)) throw err(`no candidate ${a.n}. Available candidates: ${d.cands.map((x) => x + 1).join(", ")}`);
+		if (typeof a.makeGuide === "boolean") d.makeGuide = a.makeGuide;
 		chatHost.chooseCand(i);
 	},
 	"dirs.set": (d, a) => {
@@ -207,7 +208,10 @@ const ACTS = {
 			if (!d.versions.some((v) => v.n === Number(a.version))) throw err(`no version v${a.version}`);
 			e.ver = Number(a.version);
 		}
-		if (a.anims) e.anims = a.anims.filter((x) => d.anims.includes(x));
+		// The chosen version's own animations (settings changed since it was drawn don't match its frames)
+		const va = verAnims(d.versions.find((v) => v.n === e.ver).src);
+		e.anims = a.anims ? a.anims.filter((x) => va.includes(x)) : va;
+		if (a.anims && va.length && !e.anims.length) throw err(`v${e.ver} has none of these animations. It has: ${va.join(", ")}`);
 		if (a.name) (e.name = String(a.name)), (e.auto = false);
 		await runBoardExport(d);
 		const done = e.done;
@@ -650,6 +654,8 @@ export async function startMcp() {
 		}
 		invoke("mcp_reply", { id, body: out });
 	});
+	// Only now can a request be answered: until this, the server refuses requests at once instead of holding them
+	await invoke("mcp_ready").catch(() => {});
 	mcpPort = await invoke("mcp_port").catch(() => null);
 	return mcpPort;
 }

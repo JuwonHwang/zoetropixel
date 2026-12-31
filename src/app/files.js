@@ -16,7 +16,7 @@ import { t } from "../i18n/i18n.js";
 const call = (cmd, args) => invoke(cmd, args).catch((e) => Promise.reject(e instanceof Error ? e : new Error(typeof e === "string" ? e : (e?.message ?? String(e)))));
 
 // The doc fields written to pipeline.json (everything else is state of the open tab)
-const DOC_KEEP = ["workId", "autoName", "method", "agentSession", "engineOverride", "candKeys", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "spriteSpec", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "spriteStyle", "refs", "mine", "plan", "src", "loops", "savedAt"];
+const DOC_KEEP = ["workId", "autoName", "method", "agentSession", "engineOverride", "candKeys", "makeGuide", "modelGuide", "candRound", "brief", "setupStep", "style", "palette", "elev", "spriteSet", "height", "dirs", "angles", "anims", "customAnims", "animSuggest", "phase", "suggest", "prompt", "cands", "concept", "why", "voxel", "versions", "current", "thread", "created", "spriteSpec", "shading", "frames", "verSeq", "viewPreset", "sideTurn", "candPal", "candTarget", "spriteStyle", "refs", "mine", "plan", "src", "loops", "savedAt"];
 export const docOf = (d) => Object.fromEntries(DOC_KEEP.map((k) => [k, d[k]]));
 
 // ---------- Project ----------

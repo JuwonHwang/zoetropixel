@@ -60,7 +60,7 @@ pub enum Kind {
     Bezier(V3, V3, V3, f32, f32),
     /// Triangle a, b, c with thickness radius (effect ribbons).
     Tri(V3, V3, V3, f32),
-    Lathe(Arc<Poly>, f32),
+    Lathe(Arc<Poly>, f32, f32),
     Extrude(Arc<Poly>, f32, f32, f32),
 }
 
@@ -103,12 +103,12 @@ impl Kind {
             Prim::Cone { h, r1, r2, round } => Kind::Cone(*h * 0.5, *r1, *r2, *round),
             Prim::Torus { r, tube } => Kind::Torus(*r, *tube),
             Prim::Bezier { a, b, c, ra, rb } => Kind::Bezier(V3::from(*a), V3::from(*b), V3::from(*c), *ra, rb.unwrap_or(*ra)),
-            Prim::Lathe { profile, round, smooth } => {
+            Prim::Lathe { profile, round, smooth, depth_ratio } => {
                 let mut pts = catmull(profile, false, *smooth);
                 // mirrored across the axis so the polygon is closed and symmetric
                 let mut back: Vec<[f32; 2]> = pts.iter().rev().map(|q| [-q[0], q[1]]).collect();
                 pts.append(&mut back);
-                Kind::Lathe(Arc::new(Poly::new(pts)), *round)
+                Kind::Lathe(Arc::new(Poly::new(pts)), *round, *depth_ratio)
             }
             Prim::Extrude { points, depth, round, bevel, smooth } => Kind::Extrude(Arc::new(Poly::new(catmull(points, true, *smooth))), *depth, *round, *bevel),
         }
@@ -130,13 +130,14 @@ impl Kind {
                 let m = (*a + *b + *c) * (1.0 / 3.0);
                 (m, (*a - m).len().max((*b - m).len()).max((*c - m).len()) + r)
             }
-            Kind::Lathe(p, round) => {
+            Kind::Lathe(p, round, ratio) => {
                 let (mut lo, mut hi, mut r) = (f32::MAX, f32::MIN, 0f32);
                 for q in &p.pts {
                     lo = lo.min(q[1]);
                     hi = hi.max(q[1]);
                     r = r.max(q[0].abs());
                 }
+                r *= ratio.max(1.0);
                 let c = (lo + hi) * 0.5;
                 (v3(0.0, c, 0.0), (((hi - lo) * 0.5).powi(2) + r * r).sqrt() + round)
             }
@@ -162,7 +163,7 @@ impl Kind {
             Kind::Cone(h, r1, r2, _) => h.min((r1 + r2) * 0.5),
             Kind::Torus(_, t) => *t,
             Kind::Bezier(_, _, _, ra, rb) => (ra + rb) * 0.5,
-            Kind::Lathe(_, _) => 1e9,
+            Kind::Lathe(..) => 1e9,
             Kind::Tri(_, _, _, r) => *r,
             Kind::Extrude(_, d, round, _) => d + round,
         }
@@ -214,7 +215,10 @@ impl Kind {
                 let d2 = if outside { edge(ba, pa).min(edge(cb, pb)).min(edge(ac, pc)) } else { nor.dot(pa).powi(2) / nor.dot(nor).max(1e-12) };
                 d2.sqrt() - r
             }
-            Kind::Lathe(pts, round) => pts.dist([(p.x * p.x + p.z * p.z).sqrt(), p.y]) - round,
+            Kind::Lathe(pts, round, ratio) => {
+                let z = p.z / ratio;
+                pts.dist([(p.x * p.x + z * z).sqrt(), p.y]) * ratio.min(1.0) - round
+            }
             Kind::Extrude(pts, depth, round, bevel) => {
                 let d2 = pts.dist([p.x, p.y]);
                 let h = if *bevel > 0.0 { depth * (0.12 + 0.88 * (-d2 / bevel).clamp(0.0, 1.0)) } else { *depth };

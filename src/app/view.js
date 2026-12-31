@@ -761,15 +761,16 @@ export function imageStage(d, box, r) {
 	const pxSize = spriteH * pxZoom;
 	const fitSize = Math.min(r.width - 64 - pxSize - 24, r.height - 48);
 	const nat = NATURAL.get(url);
-	d._fit = nat ? fitSize / nat : 1;
+	d._fit = nat ? Math.max(1, fitSize) / Math.max(nat.w, nat.h) : 1;
 	const zoom = stageView(d).zoom;
-	const size = zoom && nat ? nat * zoom : fitSize;
-	const imgEl = h("img", { src: url, alt: t("Candidate {n}", { n: sel + 1 }), draggable: "false", style: `width:${size}px;height:${size}px${size > (nat ?? Infinity) ? ";image-rendering:pixelated" : ""}` });
+	const scale = zoom || d._fit;
+	const frameSize = nat ? `width:${nat.w * scale}px;height:${nat.h * scale}px` : `width:${fitSize}px;height:${fitSize}px`;
+	const imgEl = h("img", { src: url, alt: t("Candidate {n}", { n: sel + 1 }), draggable: "false", style: `width:100%;height:100%;object-fit:contain${scale > 1 ? ";image-rendering:pixelated" : ""}` });
 	// The source size is needed to show zoom as % (once)
-	if (!nat) imgEl.addEventListener("load", () => (NATURAL.set(url, imgEl.naturalWidth), renderAll()), { once: true });
+	if (!nat) imgEl.addEventListener("load", () => (NATURAL.set(url, { w: imgEl.naturalWidth, h: imgEl.naturalHeight }), renderAll()), { once: true });
 	const frame = h(
 		"div",
-		{ className: "concept", style: `width:${size}px;height:${size}px` },
+		{ className: "concept", style: frameSize },
 		imgEl,
 		...pinsFor(
 			d,
@@ -790,6 +791,15 @@ export function imageStage(d, box, r) {
 		px ? h("img", { src: px, alt: t("Pixel example"), draggable: "false", style: `width:${pxSize}px;height:${pxSize}px` }) : h("div", { className: "pixel-example-empty", style: `width:${pxSize}px;height:${pxSize}px` }),
 		h("figcaption", {}, t("Pixel example · {h}px", { h: spriteH })),
 	);
+	if (!d.voxel && !d.job) {
+		example.append(h("label", { style: "cursor:pointer;white-space:normal;max-width:220px" },
+			h("input", { type: "checkbox", checked: d.makeGuide, onchange: e => {
+				d.makeGuide = e.target.checked;
+				touch(d);
+			} }), t("Generate model views (one extra image)")));
+	}
+	const guide = d.modelGuide?.source === candKey(sel, d) && ASSETS.get(d.modelGuide.key);
+	if (guide) example.append(h("img", { src: guide.url, alt: t("Model views"), style: "max-width:180px;max-height:112px;object-fit:contain" }));
 	put(box, h("div", { className: "concept-row" }, frame, example));
 }
 // A rule-based pixel version of a picture at the sprite height and palette (pixelate.js), as a data URL. Made once
@@ -1144,7 +1154,11 @@ export function restore(d, n) {
 		return renderAll();
 	}
 	if (d.job) return toast(t("Versions cannot be restored while a job is running."));
-	return engineRestore(d, n).then(
+	// One restore at a time, and no job starts until it is done (realJob checks d.restoring): its settings land after
+	// the await and would otherwise change a job's settings halfway or race a second restore
+	if (d.restoring) return;
+	d.restoring = true;
+	return engineRestore(d, n).finally(() => (d.restoring = false)).then(
 		() => {
 			d.current = n;
 			d.viewing = null;

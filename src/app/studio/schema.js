@@ -32,7 +32,7 @@ export const PRIM_FIELDS = {
 	cone: [R("h", "Height", { req: true }), R("r1", "Bottom radius", { req: true }), R("r2", "Top radius", { req: true }), R("round", "Corner radius")],
 	torus: [R("r", "Ring radius", { req: true }), R("tube", "Tube radius", { req: true })],
 	bezier: [P3("a", "Start", { req: true }), P3("b", "Control point", { req: true }), P3("c", "End", { req: true }), R("ra", "Start radius", { req: true }), R("rb", "End radius", { opt: true, def: 0.1, auto: "Same as start" })],
-	lathe: [{ k: "profile", label: "Profile", type: "points", mirror: true, labels: ["R", "Y"], min: 2, req: true }, R("round", "Corner radius"), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]], hint: "Subdivides the profile as a spline" }],
+	lathe: [R("depth_ratio", "Depth ratio", { min: 0.1, max: 10, unit: "" }), { k: "profile", label: "Profile", type: "points", mirror: true, labels: ["R", "Y"], min: 2, req: true }, R("round", "Corner radius"), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]], hint: "Subdivides the profile as a spline" }],
 	extrude: [{ k: "points", label: "Outline", type: "points", closed: true, labels: ["X", "Y"], min: 3, req: true }, R("depth", "Half depth", { req: true }), R("round", "Corner radius"), R("bevel", "Bevel", { hint: "Thins the shape toward its outline (blades)" }), { k: "smooth", label: "Smoothing", type: "seg", options: [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]] }],
 };
 export const SHAPE_PLACE = [

@@ -141,7 +141,7 @@ pub enum Prim {
     /// Quadratic Bezier tube with radius ra at a and rb at c.
     Bezier { a: [f32; 3], b: [f32; 3], c: [f32; 3], ra: f32, #[serde(default)] rb: Option<f32> },
     /// 2D profile [[radius, y], ...] turned about local y. `smooth` subdivides it as a spline.
-    Lathe { profile: Vec<[f32; 2]>, #[serde(default)] round: f32, #[serde(default)] smooth: u32 },
+    Lathe { profile: Vec<[f32; 2]>, #[serde(default)] round: f32, #[serde(default)] smooth: u32, #[serde(default = "one")] depth_ratio: f32 },
     /// 2D outline [[x, y], ...] extruded to ±depth along local z. `bevel` thins it toward the outline (blades).
     Extrude { points: Vec<[f32; 2]>, depth: f32, #[serde(default)] round: f32, #[serde(default)] bevel: f32, #[serde(default)] smooth: u32 },
 }
@@ -236,6 +236,9 @@ pub struct Shape {
     pub landmark: Option<[u32; 2]>,
     #[serde(default)]
     pub landmark_max: Option<f32>,
+    /// Screen-space mask, clipped to the same part and facing local +Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landmark_mask: Option<Vec<String>>,
     #[serde(default)]
     pub pattern: Option<Pattern>,
     #[serde(default)]
@@ -453,16 +456,33 @@ impl Default for Style {
 }
 impl Style {
     /// Asset style defaults with the given overrides layered on top.
+    /// A value that does not fit its field (`"bands": "3"`) is skipped on its own and the rest still applies:
+    /// failing the whole style would also drop the per-direction res, angle and elev and draw every direction
+    /// alike at the default size. `bad_fields` reports such values.
     pub fn layered(asset: &Asset, over: &serde_json::Value) -> Style {
         let mut v = serde_json::to_value(Style::default()).unwrap();
         for src in [&asset.style, over] {
-            if let (Some(o), Some(s)) = (v.as_object_mut(), src.as_object()) {
+            if let Some(s) = src.as_object() {
                 for (k, x) in s {
-                    o.insert(k.clone(), x.clone());
+                    if Style::fits(k, x) {
+                        v.as_object_mut().unwrap().insert(k.clone(), x.clone());
+                    }
                 }
             }
         }
         serde_json::from_value(v).unwrap_or_default()
+    }
+
+    /// Whether `key: value` is a valid style field on its own (unknown keys are ignored, so they fit).
+    fn fits(key: &str, value: &serde_json::Value) -> bool {
+        let mut v = serde_json::to_value(Style::default()).unwrap();
+        v.as_object_mut().unwrap().insert(key.to_string(), value.clone());
+        serde_json::from_value::<Style>(v).is_ok()
+    }
+
+    /// Keys of a style object whose values do not fit their field.
+    pub fn bad_fields(style: &serde_json::Value) -> Vec<String> {
+        style.as_object().map(|o| o.iter().filter(|(k, x)| !Style::fits(k, x)).map(|(k, _)| k.clone()).collect()).unwrap_or_default()
     }
 }
 
