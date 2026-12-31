@@ -23,7 +23,7 @@
 
 ## 1. 기존 UI/UX의 문제점
 
-기존 화면 캡처는 `docs/ux/before/`에 있다. Codex의 분석 원문은 `docs/ux/reviews/codex-ux-analysis.md`다.
+기존 화면 캡처는 `docs/ux/before/`에 있다.
 
 | 영역 | 문제 |
 | --- | --- |
