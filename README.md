@@ -44,7 +44,7 @@ ZoetroPixel (**zpx** for short) works differently. It's named after the **zoetro
 ## 🚀 Quick start
 
 1. **Install an agent CLI** you already use and log in: [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex CLI](https://github.com/openai/codex). No extra API key is needed.
-2. **[Download ZoetroPixel](https://github.com/JuwonHwang/zoetropixel/releases)** for Windows or macOS (see [Install](#-install) for the first-launch warning).
+2. **[Download ZoetroPixel for Windows x64](https://github.com/JuwonHwang/zoetropixel/releases/latest)** or [build from source on macOS](#-development).
 3. **File → Open project folder** (a folder in your game's repo), then **File → New asset…**
 4. Type *"a wandering samurai with a straw hat and a curved blade"*, press **Make a plan**, pick a candidate, and press **Start**.
 5. Review the model, add animations, and **Export** PNG + JSON, Godot 4 `SpriteFrames`, `.pix` or GIF to your game.
@@ -128,11 +128,11 @@ albedo, normal, geometric normal, depth, AO, emission, material, motion, packed 
 
 ## 📥 Install
 
-First install an agent CLI and log in (see [Requirements](#-requirements)). Then download the installer for your system from the [Releases](https://github.com/JuwonHwang/zoetropixel/releases) page. The builds are not signed by a registered developer, so your system warns the first time you open them.
+First install an agent CLI and log in (see [Requirements](#-requirements)). The [latest release](https://github.com/JuwonHwang/zoetropixel/releases/latest) includes an unsigned Windows x64 installer. Windows may show a SmartScreen warning.
 
 ### Windows
 
-1. Download `ZoetroPixel_<version>_x64-setup.exe` and run it. If SmartScreen says it protected your PC, choose **More info → Run anyway**.
+1. Download `ZoetroPixel_<version>_x64-setup.exe` from the release assets. Check its SHA-256 against the release notes before running it.
 2. It installs for the current user only (no admin rights needed) into `%LOCALAPPDATA%\ZoetroPixel` and adds a Start menu shortcut.
 3. Start **ZoetroPixel** from the Start menu.
 
@@ -140,9 +140,7 @@ To update, run the newer installer over the old one. To uninstall, use **Setting
 
 ### macOS (11 or later)
 
-1. Download `ZoetroPixel_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel), open it, and drag **ZoetroPixel** to **Applications**.
-2. Open it from Applications. macOS refuses the first time because the developer is not verified. Go to **System Settings → Privacy & Security**, scroll to the message about ZoetroPixel, and choose **Open Anyway**. Alternatively, run `xattr -dr com.apple.quarantine /Applications/ZoetroPixel.app` in Terminal once.
-3. Allow access to your project folders when asked.
+For macOS, [build from source](#-development) with `npm run bundle` on a Mac. Open the resulting DMG and drag **ZoetroPixel** to **Applications**.
 
 The app finds `claude` and `codex` through your login shell's `PATH` (as Terminal does), so CLIs installed with Homebrew, npm, or the Claude installer work when the app is opened from Finder or the Dock.
 
@@ -230,7 +228,9 @@ npm install
 npm run app      # dev window (Vite dev server + Tauri), runs as "ZoetroPixel Dev"
 npm run app:headless  # the dev app without a visible window, for an agent driving it over MCP (port 7339)
 npm run bundle   # installer for the current OS (see below)
-npm test         # exporter, palette, timing, and renderer tests
+npm test         # JavaScript tests for image processing, palettes, timing and other app logic
+cargo test --release --manifest-path engine/Cargo.toml  # renderer, exports and projects
+cargo test --manifest-path src-tauri/Cargo.toml         # desktop integration
 ```
 
 `npm run bundle` builds for the system it runs on, into `src-tauri/target/release/bundle/`: `nsis/*.exe` on Windows, `dmg/*.dmg` and `macos/ZoetroPixel.app` on macOS. A Mac builds for its own chip; for the other one, `rustup target add x86_64-apple-darwin` (or `aarch64-apple-darwin`) and run `npm run bundle -- --target <that target>`. The macOS app is ad-hoc signed (`signingIdentity: "-"` in `src-tauri/tauri.macos.conf.json`), which Apple silicon needs to run it at all.

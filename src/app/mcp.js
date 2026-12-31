@@ -17,7 +17,7 @@ import { rerender } from "./render-panel.js";
 import { framePos } from "./sheet.js";
 import { BUILTIN, ST as STUDIO, studioSave, studioSet, studioState, flushProjectEdits } from "./studio.js";
 
-const VERSION = "0.1.0";
+import { version as VERSION } from "../../package.json";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 export let mcpPort = null;
 
